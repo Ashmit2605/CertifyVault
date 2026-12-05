@@ -13,6 +13,7 @@
     "compile:blockchain": "hardhat compile",
     "deploy:blockchain": "hardhat run scripts/deploy.cjs --network polygonAmoy",
     "db:generate": "drizzle-kit generate",
+    "db:check": "drizzle-kit check",
     "db:migrate": "drizzle-kit migrate",
     "db:push": "drizzle-kit push"
   },

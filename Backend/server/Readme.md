@@ -56,10 +56,15 @@ PORT=5000
 CLERK_SECRET_KEY=sk_test_your_secret_key_here
 FRONTEND_URL=http://localhost:5173
 CLERK_AUTHORIZED_PARTIES=http://localhost:5173
-DATABASE_URL=postgresql://postgres:password@localhost:5432/certificate_db
+POSTGRES_USER=certifyvault_local
+POSTGRES_PASSWORD=<generated-64-character-hex-value>
+POSTGRES_DB=certifyvault_local
+POSTGRES_PORT=5432
+DATABASE_URL=postgresql://certifyvault_local:<same-generated-hex-value>@127.0.0.1:5432/certifyvault_local
 ```
 
 > Do not commit `.env` to source control.
+> For staging and production, inject secrets from the deployment platform's secret manager instead of copying a developer `.env` file. Use HTTPS frontend origins, a TLS-enabled database connection, dedicated signing keys, and a persistent private storage volume. Do not reuse test keys or registrar wallets in production.
 
 The website also needs `VITE_CLERK_PUBLISHABLE_KEY`, `VITE_API_URL=http://localhost:5000/api`, and optionally `VITE_BLOCKCHAIN_EXPLORER_URL` for transaction links.
 
@@ -107,6 +112,29 @@ cd Backend/server
 npm install
 ```
 
+## Local PostgreSQL with Docker Compose
+
+Docker Compose is for local development and disposable integration testing only. It binds PostgreSQL to `127.0.0.1` and uses a named volume; it is not a production database deployment.
+
+1. If `.env` does not already exist, copy `.env.example` to `.env`. Never overwrite an existing `.env`.
+2. Generate a password containing only hexadecimal characters, for example:
+
+   ```powershell
+   node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
+   ```
+
+3. Set `POSTGRES_PASSWORD` and the password part of `DATABASE_URL` to that same generated value in the ignored `.env` file.
+4. Start the database and wait for its health check:
+
+   ```bash
+   docker compose --env-file .env up -d db
+   docker compose --env-file .env ps
+   ```
+
+5. From `Backend/server`, run `npm run db:check`, review/apply the journaled migrations with `npm run db:migrate`, then start the API with `npm run dev`. The API readiness endpoint reports HTTP 503 until the database responds.
+
+Do not run `docker compose down -v` unless you intend to permanently delete the local database volume. Do not copy local signing keys or test credentials to a production environment.
+
 ## Local Development
 
 ```bash
@@ -125,6 +153,8 @@ npm start
 ## Database / Drizzle
 
 Run these commands from `Backend/server`, where the backend `.env` and `package.json` are located. `db:generate` creates a SQL migration but does not apply it; `db:migrate` applies pending migrations to the PostgreSQL database selected by `DATABASE_URL`.
+
+The checked-in Drizzle journal is the authoritative migration sequence. Run `npm run db:check` to validate snapshot consistency, review every generated SQL file, and test it against a disposable or staging database before production. Do not manually execute SQL files that are not listed in `src/db/migrations/meta/_journal.json`; do not use `db:push` in a deployed environment. Back up the target database and verify its current migration history before applying migrations.
 
 Generate a migration from schema changes:
 
@@ -146,7 +176,7 @@ npm run db:push
 
 ## API Endpoints
 
-- `GET /api/health` — health check
+- `GET /api/health` — API and PostgreSQL readiness check (503 if PostgreSQL is unavailable)
 - `POST /api/auth/register` — create a profile for an authenticated Clerk account; accepts `role` (`issuer`, `holder`, or `verifier`) and requires `institutionName` for issuer accounts
 - `GET /api/auth/me` — return the authenticated user's active profile
 - `GET /api/auth/admin/accounts?role=issuer|verifier` — list issuer or verifier accounts for administrator review (admin only)
@@ -162,10 +192,10 @@ npm run db:push
 - `GET /api/issuer/claim-requests`, `POST /api/issuer/claim-requests/:id/decision` — review institution-discovery requests
 - `POST|GET|DELETE /api/issuer/credentials/:id/invitations` — queue, inspect, and revoke claim invitations
 - `POST /api/issuer/import-jobs`, `GET /api/issuer/import-jobs/:id` — create and inspect durable bulk jobs
-- `GET /api/me/credentials`, `GET /api/me/credentials/:id`, `GET /api/me/credentials/:id/pdf`, and `GET /api/me/credentials/:id/export` — claimed-holder wallet and owner-only document/export access
-- `PATCH /api/me/credentials/:id/sharing`, `POST|GET /api/me/credentials/:id/share-links`, `DELETE /api/me/credentials/:id/share-links/:linkId` — holder privacy and link controls
-- `POST /api/credentials/discover`, `POST /api/credential-claims/verify-token`, `POST /api/credential-claims/complete` — claim discovery and explicit invitation claim completion
-- `GET /api/me/passkeys`, registration/authentication options and verification routes, and `DELETE /api/me/passkeys/:id` — passkey lifecycle for holders
+- `GET /api/holder/credentials`, `GET /api/holder/credentials/:certificateId`, `GET /api/holder/credentials/:certificateId/pdf`, and `GET /api/holder/credentials/:certificateId/export` — claimed-holder wallet and owner-only document/export access
+- `PATCH /api/holder/credentials/:certificateId/sharing`, `POST|GET /api/holder/credentials/:certificateId/share-links`, `DELETE /api/holder/credentials/:certificateId/share-links/:linkId` — holder privacy and link controls
+- `POST /api/claims/discover`, `POST /api/credential-claims/verify-token`, `POST /api/credential-claims/complete` — claim discovery and explicit invitation claim completion
+- `GET /api/holder/passkeys`, registration/authentication options and verification routes, and `DELETE /api/holder/passkeys/:authenticatorId` — passkey lifecycle for holders
 - `GET /api/public/credentials/:publicId` — minimized public credential details after signed proof, lifecycle, and applicable chain-proof verification
 - `GET /api/public/credentials/:publicId/download?share=...` — policy-checked PDF download, only when public policy or a permitted share link allows it
 - `GET /api/verification/:certificateId?token=...` and `POST /api/verification` with `{ "certificateId": "...", "token": "..." }` — signed-token, lifecycle, and on-chain verification
@@ -175,10 +205,11 @@ The issued PDF is finalized with its QR before SHA-256 is calculated. Files rema
 
 The frontend waits until Clerk reports an active session before requesting its session JWT and calling the API. It sends tokens using `Authorization: Bearer <token>`. The API validates them with `CLERK_SECRET_KEY` and the configured allowed frontend origins, obtains the user's canonical email and name from Clerk, and stores the Clerk user ID in the PostgreSQL `users` table. Passwords, email verification, OAuth, and reset codes stay with Clerk and are never stored by this API. A user's role is assigned only when their profile is first created and cannot be changed by later registration requests. New issuer and verifier accounts remain inactive until an administrator activates them; only active accounts can access their dashboards and protected API routes, and only active issuers can issue certificates. Admin accounts must be provisioned by a trusted operator and cannot be self-registered.
 
-After changing the Drizzle schema, generate and apply the database migration:
+After changing the Drizzle schema, generate, review, and validate the migration before applying it to a staging database:
 
 ```bash
 npm run db:generate
+npm run db:check
 npm run db:migrate
 ```
 
@@ -186,9 +217,9 @@ npm run db:migrate
 
 - This backend uses Node ESM and explicit `.js` file extensions for imports.
 - The server is intentionally structured to keep blockchain logic in service layers rather than routes.
-- Apply the committed forward migration with `npm run db:migrate` after configuring PostgreSQL.
+- `GET /api/health` is a readiness check: it returns HTTP 503 when PostgreSQL is unavailable and does not expose database connection details.
 - Compile and test the registry locally with `npm run compile:blockchain` and `npm run test:blockchain`; run service tests with `npm test`.
 - Deploy to the configured test network with `npm run deploy:blockchain`, then set the printed address as `BLOCKCHAIN_CONTRACT_ADDRESS`. The deployment account is the contract owner and initial registrar. If using a separate backend registrar, authorize it from the owner account using `setRegistrar`.
 - Hardhat loads `Backend/server/.env` for blockchain commands. Before deployment, set `BLOCKCHAIN_RPC_URL` to a Polygon Amoy RPC endpoint and `BLOCKCHAIN_PRIVATE_KEY` to a funded test wallet key; the deployment script checks the key format and confirms the RPC chain ID matches `BLOCKCHAIN_CHAIN_ID`. Never share or commit the private key. Use a supported Node.js LTS release for Hardhat.
-- Local filesystem storage is an MVP. Production requires a persistent, access-controlled volume, backups, and appropriate retention. Configure HTTPS for public QR verification and retain old QR public keys during key rotation.
-- Bulk CSV issuance is currently processed as independent records in batches capped at 50; durable background jobs for large batches are not included.
+- Local filesystem storage is an MVP; the application does not encrypt PDF files at rest. Production requires encrypted, persistent, access-controlled storage, backups, and appropriate retention. Configure HTTPS for public QR verification and retain old QR public keys during key rotation.
+- Bulk CSV imports are persisted as jobs and processed by a background worker; each job reports row-level status and failures. PDF splitting and OCR are not supported.

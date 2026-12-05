@@ -16,6 +16,7 @@ import {
   startBulkImportWorker,
   startInvitationOutboxWorker,
 } from "./services/credential-lifecycle.service.js";
+import { pool } from "./db/index.js";
 
 const app = express();
 
@@ -55,11 +56,14 @@ const limiter = rateLimit({
 });
 
 app.use("/api", limiter);
-app.get("/api/health", (req, res) => {
-  res.json({
-    status: "OK",
-    message: "Certificate Verification API running",
-  });
+app.get("/api/health", async (_req, res) => {
+  try {
+    await pool.query("SELECT 1");
+    res.json({ status: "ok", database: "connected" });
+  } catch (error) {
+    console.error("Readiness check failed:", error);
+    res.status(503).json({ status: "unavailable", database: "unavailable" });
+  }
 });
 
 app.use("/api/auth", authRoutes);

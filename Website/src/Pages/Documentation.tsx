@@ -5,7 +5,7 @@ import {
   Rocket, Network, RefreshCw, ShieldCheck, Code2, Lock,
   FileSignature, FileOutput, Hash, Archive, Link2, QrCode,
   User, Eye, CheckCircle2, ArrowRight, ChevronRight,
-  Terminal, Globe, Database, Cpu, AlertTriangle, BookOpen,
+  Terminal, Globe, Database, BookOpen,
   Zap, Shield, Key, GitBranch,
 } from 'lucide-react'
 
@@ -23,9 +23,9 @@ const navSections = [
 const quickStart = [
   { icon: User,          label: 'Issuer',          desc: 'Institution registers and configures their profile.' },
   { icon: FileSignature, label: 'Issue Certificate',desc: 'Fill in recipient details and certificate metadata.' },
-  { icon: FileOutput,    label: 'Generate PDF',     desc: 'A tamper-evident PDF is rendered from the template.' },
+  { icon: FileOutput,    label: 'Generate PDF',     desc: 'A PDF is rendered with a stable credential URL and signed verification proof.' },
   { icon: Hash,          label: 'SHA-256 Hash',     desc: 'A cryptographic fingerprint of the document is created.' },
-  { icon: Archive,       label: 'Secure Storage',   desc: 'PDF and metadata are stored in encrypted object storage.' },
+  { icon: Archive,       label: 'Private PDF Storage', desc: 'PDFs are stored on a private backend filesystem and served only through authorized routes.' },
   { icon: Link2,         label: 'Blockchain Proof', desc: 'The hash is anchored on-chain for immutable proof.' },
   { icon: QrCode,        label: 'QR Generated',     desc: 'A unique QR code linking to the verification page is embedded.' },
   { icon: User,          label: 'Holder',           desc: 'Recipient receives and manages their certificate.' },
@@ -37,44 +37,46 @@ const quickStart = [
 const lifecycle = [
   {
     n: '01', title: 'Issue', icon: FileSignature, color: '#0050f5',
-    desc: 'The institution creates the certificate through the issuer dashboard, selecting a template and filling in recipient details.',
-    details: ['Template selection', 'Recipient metadata', 'Digital signature applied', 'PDF rendered'],
+    desc: 'An active issuer creates a certificate through the issuer dashboard using the current built-in PDF layout.',
+    details: ['Recipient metadata', 'Issuer-bound proof generated', 'PDF rendered', 'Lifecycle state recorded'],
   },
   {
     n: '02', title: 'Protect', icon: Shield, color: '#16a34a',
     desc: 'The certificate is stored securely and its integrity fingerprint is generated using SHA-256 hashing.',
-    details: ['AES-256 encrypted storage', 'SHA-256 fingerprint', 'Metadata indexed', 'Audit log created'],
+    details: ['Private backend file storage', 'SHA-256 fingerprint', 'Metadata persisted', 'Audit event recorded'],
   },
   {
     n: '03', title: 'Anchor', icon: Link2, color: '#d97706',
-    desc: 'The integrity proof is recorded on the blockchain, creating an immutable and publicly verifiable record.',
-    details: ['Hash submitted to chain', 'Transaction ID stored', 'Block confirmation', 'Timestamp recorded'],
+    desc: 'When a registry is configured, the PDF digest is registered and the certificate is issued only after required confirmation.',
+    details: ['PDF digest submitted', 'Transaction reference stored', 'Configured confirmations checked', 'Failure remains visible'],
   },
   {
     n: '04', title: 'Verify', icon: CheckCircle2, color: '#7c3aed',
     desc: 'A verifier validates via QR, certificate data, cryptographic integrity check, and blockchain proof lookup.',
-    details: ['QR / ID lookup', 'Hash recomputed', 'Blockchain proof checked', 'AI fraud analysis'],
+    details: ['QR / ID lookup', 'Signed proof checked', 'Current lifecycle checked', 'Blockchain proof checked when configured'],
   },
 ]
 
 /* ─── Architecture layers ─────────────────────────────── */
 const archLayers = [
   { icon: Globe,    label: 'Frontend',              sub: 'React + TypeScript — Issuer, Holder & Verifier dashboards' },
-  { icon: Terminal, label: 'Node.js / Express API', sub: 'REST endpoints, JWT auth, business logic' },
-  { icon: Database, label: 'PostgreSQL',            sub: 'Relational data — users, certificates, audit logs' },
-  { icon: Archive,  label: 'Object Storage',        sub: 'Encrypted PDF & asset storage' },
-  { icon: Cpu,      label: 'Python AI Service',     sub: 'Fraud detection & anomaly scoring' },
-  { icon: GitBranch,label: 'Blockchain Service',    sub: 'On-chain hash anchoring & proof retrieval' },
+  { icon: Terminal, label: 'Node.js / Express API', sub: 'REST endpoints, Clerk session validation, role-based authorization' },
+  { icon: Database, label: 'PostgreSQL',            sub: 'Drizzle-managed users, credentials, lifecycle state, and audit records' },
+  { icon: Archive,  label: 'Private PDF Storage',   sub: 'Backend-managed local files; production requires persistent protected storage' },
+  { icon: GitBranch,label: 'EVM Registry',          sub: 'Optional configured network records credential identifiers and document digests' },
 ]
 
 /* ─── API endpoints ───────────────────────────────────── */
 const apiEndpoints = [
-  { method: 'POST', path: '/api/certificates/issue',        desc: 'Issue a new certificate',              auth: true },
-  { method: 'GET',  path: '/api/certificates/:id',          desc: 'Retrieve certificate by ID',           auth: false },
-  { method: 'GET',  path: '/api/verify/:id',                desc: 'Verify certificate integrity',         auth: false },
-  { method: 'POST', path: '/api/certificates/:id/revoke',   desc: 'Revoke an issued certificate',         auth: true },
-  { method: 'GET',  path: '/api/certificates/:id/blockchain',desc: 'Get blockchain proof for certificate', auth: false },
-  { method: 'GET',  path: '/api/holders/:id/certificates',  desc: 'List all certificates for a holder',   auth: true },
+  { method: 'GET', path: '/api/health', desc: 'API and PostgreSQL readiness', auth: false },
+  { method: 'POST', path: '/api/certificates/issue', desc: 'Issue a credential (active issuer)', auth: true },
+  { method: 'GET', path: '/api/certificates', desc: 'List issuer-owned certificates', auth: true },
+  { method: 'GET', path: '/api/certificates/:certificateId', desc: 'Read issuer-owned certificate details', auth: true },
+  { method: 'POST', path: '/api/certificates/:certificateId/revoke', desc: 'Revoke an issuer-owned credential', auth: true },
+  { method: 'GET', path: '/api/issuer/dashboard/stats', desc: 'Read issuer dashboard totals', auth: true },
+  { method: 'GET', path: '/api/holder/credentials', desc: 'List credentials claimed by the holder', auth: true },
+  { method: 'GET', path: '/api/public/credentials/:publicId', desc: 'Read policy-minimized public verification details', auth: false },
+  { method: 'POST', path: '/api/verification', desc: 'Verify a credential using its signed proof', auth: false },
 ]
 
 const methodColor: Record<string, string> = {
@@ -86,12 +88,12 @@ const methodColor: Record<string, string> = {
 
 /* ─── Security features ───────────────────────────────── */
 const securityFeatures = [
-  { icon: Key,          title: 'JWT Authentication',    desc: 'All protected endpoints require a signed JWT token with role-based claims.' },
-  { icon: Lock,         title: 'AES-256 Encryption',    desc: 'Certificate PDFs and sensitive metadata are encrypted at rest.' },
-  { icon: Hash,         title: 'SHA-256 Integrity',     desc: 'Every certificate has a cryptographic fingerprint that detects any tampering.' },
-  { icon: GitBranch,    title: 'Blockchain Anchoring',  desc: 'Hashes are anchored on-chain, making forgery mathematically infeasible.' },
-  { icon: AlertTriangle,title: 'AI Fraud Detection',    desc: 'A Python ML service scores each verification for anomalous patterns.' },
-  { icon: Zap,          title: 'Rate Limiting',         desc: 'API endpoints are rate-limited to prevent abuse and brute-force attacks.' },
+  { icon: Key,          title: 'Clerk Session Validation', desc: 'Protected API routes validate Clerk bearer tokens and enforce active account roles.' },
+  { icon: Lock,         title: 'Private PDF Access', desc: 'PDFs are not served as static files; issuer, holder, and share-link policies gate downloads.' },
+  { icon: Hash,         title: 'SHA-256 Integrity', desc: 'The final PDF digest is checked when authorized files are downloaded.' },
+  { icon: GitBranch,    title: 'Signed Proofs and Registry', desc: 'Ed25519 verification proofs are checked; on-chain status is used when registry configuration is available.' },
+  { icon: Shield,       title: 'Minimized Public Data', desc: 'Public verification returns limited fields, with a recipient name only when holder sharing settings allow it; it never exposes storage paths or signing keys.' },
+  { icon: Zap,          title: 'Rate Limiting', desc: 'API requests are rate-limited; production deployment still requires monitoring and operational controls.' },
 ]
 
 /* ─── Helpers ─────────────────────────────────────────── */
@@ -275,14 +277,13 @@ export default function DocumentationPage() {
                 )
               })}
             </div>
-            <CodeBlock code={`// Simplified request flow
-Client → POST /api/verify/:id
-  → Express API validates JWT
-  → Fetch certificate from PostgreSQL
-  → Recompute SHA-256 hash
-  → Query Blockchain Service for proof
-  → Run AI fraud score (Python)
-  → Return { valid, hash, blockchainProof, fraudScore }`} />
+            <CodeBlock code={`// Public credential-page flow (no bearer token in the URL)
+Client → GET /api/public/credentials/:certificateId
+  → Validate the stored signed proof and current lifecycle state
+  → Check the registry proof when configured
+  → Return minimized credential details and PDF-sharing policy
+
+// PDF bytes are served separately and only when policy allows access.`} />
           </section>
 
           {/* ── Lifecycle ── */}
@@ -327,12 +328,12 @@ Client → POST /api/verify/:id
 
           {/* ── Verification ── */}
           <section>
-            <SectionHeading id="verification" icon={ShieldCheck} label="Verification" sub="Multi-layer verification ensures every certificate is genuine." />
+            <SectionHeading id="verification" icon={ShieldCheck} label="Verification" sub="Verification reports signed-proof, lifecycle, integrity, and configured registry status." />
             <div className="grid sm:grid-cols-3 gap-4 mb-6">
               {[
                 { label: 'QR Code Scan', desc: 'Scan the embedded QR to instantly open the verification page.', icon: QrCode },
                 { label: 'Certificate ID', desc: 'Enter the unique certificate ID manually on the verify page.', icon: Hash },
-                { label: 'Blockchain Proof', desc: 'On-chain hash lookup confirms the certificate has not been altered.', icon: Link2 },
+                { label: 'Registry Status', desc: 'If a registry is configured, its recorded digest is checked against the certificate record.', icon: Link2 },
               ].map(({ label, desc, icon: Icon }) => (
                 <div key={label} className="rounded-xl border p-4" style={{ borderColor: 'rgba(0,15,62,0.08)', background: 'var(--bg-2)' }}>
                   <div className="w-9 h-9 rounded-lg flex items-center justify-center mb-3" style={{ background: 'var(--light-blue)' }}>
@@ -343,27 +344,32 @@ Client → POST /api/verify/:id
                 </div>
               ))}
             </div>
-            <CodeBlock code={`// Verification response shape
+            <CodeBlock code={`// GET /api/public/credentials/:certificateId
 {
-  "valid": true,
-  "certificateId": "cv_abc123",
-  "issuedTo": "Jane Doe",
-  "issuedBy": "MIT",
-  "issuedAt": "2024-06-01T10:00:00Z",
-  "hash": "e3b0c44298fc1c149afb...",
-  "blockchainProof": {
-    "txHash": "0xabc...",
-    "blockNumber": 18204512,
-    "confirmedAt": "2024-06-01T10:01:05Z"
-  },
-  "fraudScore": 0.02,
-  "revoked": false
+  "success": true,
+  "data": {
+    "certificateId": "CV-2026-001245",
+    "valid": true,
+    "status": "issued",
+    "signedProofValid": true,
+    "blockchainProofStatus": "confirmed",
+    "credential": {
+      "title": "Certificate of Completion",
+      "issueDate": "2026-06-01",
+      "institutionName": "Example Institution"
+    },
+    "sharing": {
+      "visibility": "public",
+      "pdfDownloadPolicy": "private",
+      "canDownloadPdf": false
+    }
+  }
 }`} />
           </section>
 
           {/* ── API Reference ── */}
           <section>
-            <SectionHeading id="api" icon={Code2} label="API Reference" sub="Base URL: https://api.certifyvault.io/v1" />
+            <SectionHeading id="api" icon={Code2} label="API Reference" sub="Base URL is configured with VITE_API_URL (local default: http://localhost:5000/api)." />
             <div className="rounded-2xl border overflow-hidden" style={{ borderColor: 'rgba(0,15,62,0.08)' }}>
               <table className="w-full text-sm">
                 <thead>
@@ -391,7 +397,7 @@ Client → POST /api/verify/:id
                       <td className="px-4 py-3 hidden md:table-cell text-xs" style={{ color: 'var(--navy)', opacity: 0.6 }}>{ep.desc}</td>
                       <td className="px-4 py-3">
                         {ep.auth
-                          ? <span className="text-xs font-semibold px-2 py-0.5 rounded-full" style={{ background: '#fef3c7', color: '#d97706' }}>JWT</span>
+                          ? <span className="text-xs font-semibold px-2 py-0.5 rounded-full" style={{ background: '#fef3c7', color: '#d97706' }}>Clerk auth</span>
                           : <span className="text-xs font-semibold px-2 py-0.5 rounded-full" style={{ background: '#dcfce7', color: '#16a34a' }}>Public</span>
                         }
                       </td>
@@ -400,17 +406,20 @@ Client → POST /api/verify/:id
                 </tbody>
               </table>
             </div>
-            <CodeBlock code={`// Example: Issue a certificate
+            <CodeBlock code={`// Example: Issue a certificate (active issuer)
 POST /api/certificates/issue
-Authorization: Bearer <jwt_token>
+Authorization: Bearer <clerk_session_token>
 Content-Type: application/json
 
 {
-  "recipientName": "Jane Doe",
-  "recipientEmail": "jane@example.com",
-  "courseName": "BSc Computer Science",
-  "issueDate": "2024-06-01",
-  "templateId": "tpl_xyz"
+  "studentName": "Jane Doe",
+  "certificateNumber": "CERT-2026-001",
+  "certificateType": "degree",
+  "title": "Bachelor of Science",
+  "course": "Computer Science",
+  "grade": "A",
+  "issueDate": "2026-06-01",
+  "expiryDate": null
 }`} />
           </section>
 
@@ -445,7 +454,7 @@ Content-Type: application/json
           <section className="rounded-2xl p-8 text-center" style={{ background: 'linear-gradient(135deg, var(--navy) 0%, #002a7a 100%)' }}>
             <h2 className="text-2xl font-bold mb-3 text-white">Ready to explore CertifyVault?</h2>
             <p className="text-sm mb-6" style={{ color: 'rgba(255,255,255,0.6)' }}>
-              Start issuing, managing, and verifying certificates on a blockchain-backed platform.
+              Issue and manage credentials, with verification and configured registry status available to holders and verifiers.
             </p>
             <Link to="/app/login">
               <button
