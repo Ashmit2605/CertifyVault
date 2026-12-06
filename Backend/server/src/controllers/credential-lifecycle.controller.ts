@@ -11,11 +11,13 @@ import {
   getHolderCredential,
   getHolderStructuredCredential,
   getImportJob,
+  listImportJobs,
   listHolderClaimRequests,
   listHolderCredentials,
   listHolderInvitations,
   listHolderShareLinks,
   listIssuerClaimRequests,
+  listRecipientCertificates,
   listRecipientRecords,
   completeInvitationClaim,
   requestCredentialDiscovery,
@@ -107,6 +109,20 @@ export async function listRecipients(req: Request, res: Response, next: NextFunc
       typeof req.query.search === "string" ? req.query.search : undefined,
     );
     res.json({ success: true, data: { recipients } });
+  } catch (error) {
+    handleError(error, res, next);
+  }
+}
+
+export async function getRecipientCertificates(req: Request, res: Response, next: NextFunction) {
+  const recipientId = Number(req.params.recipientId);
+  if (!Number.isSafeInteger(recipientId) || recipientId < 1) {
+    res.status(400).json({ success: false, message: "Recipient ID is invalid." });
+    return;
+  }
+  try {
+    const certs = await listRecipientCertificates(clerkUserId(res), recipientId);
+    res.json({ success: true, data: { certificates: certs } });
   } catch (error) {
     handleError(error, res, next);
   }
@@ -395,6 +411,15 @@ export async function createImportJob(req: Request, res: Response, next: NextFun
     );
     const job = await getImportJob(userId, queued.id);
     res.status(202).json({ success: true, data: { job } });
+  } catch (error) {
+    handleError(error, res, next);
+  }
+}
+
+export async function listActiveImportJobs(_req: Request, res: Response, next: NextFunction) {
+  try {
+    const jobs = await listImportJobs(clerkUserId(res));
+    res.json({ success: true, data: { jobs } });
   } catch (error) {
     handleError(error, res, next);
   }

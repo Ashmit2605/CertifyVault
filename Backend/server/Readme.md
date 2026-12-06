@@ -185,7 +185,7 @@ npm run db:push
 - `GET /api/certificates` — issuer-scoped search, status filter, and pagination
 - `GET /api/certificates/:certificateId` — issuer-scoped details
 - `GET /api/certificates/:certificateId/download` — authorized download with SHA-256 integrity verification
-- `POST /api/certificates/:certificateId/registration/retry` — retry or reconcile a pending/failed registration
+- `POST /api/certificates/:certificateId/registration/retry` — submit or reconcile a pending/failed registration; newly submitted transactions return immediately and are confirmed by the background worker
 - `POST /api/certificates/:certificateId/revoke` — issuer-scoped revocation with a required reason
 - `GET /api/issuer/dashboard/stats` and `GET /api/issuer/audit-logs` — actual issuer data
 - `GET|POST /api/issuer/recipients`, `POST /api/issuer/recipients/:id/verify-contact` — issuer-scoped recipient records and explicit contact attestations
@@ -216,7 +216,7 @@ npm run db:migrate
 ## Notes
 
 - This backend uses Node ESM and explicit `.js` file extensions for imports.
-- The server is intentionally structured to keep blockchain logic in service layers rather than routes.
+- The server is intentionally structured to keep blockchain logic in service layers rather than routes. Submitted certificate registrations are reconciled by a background worker; a retry response may remain `pending_registration` until configured chain confirmations complete.
 - `GET /api/health` is a readiness check: it returns HTTP 503 when PostgreSQL is unavailable and does not expose database connection details.
 - Compile and test the registry locally with `npm run compile:blockchain` and `npm run test:blockchain`; run service tests with `npm test`.
 - Deploy to the configured test network with `npm run deploy:blockchain`, then set the printed address as `BLOCKCHAIN_CONTRACT_ADDRESS`. The deployment account is the contract owner and initial registrar. If using a separate backend registrar, authorize it from the owner account using `setRegistrar`.

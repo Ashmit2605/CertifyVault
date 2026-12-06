@@ -305,6 +305,14 @@ export async function queueIssuerClaimInvitation(
   );
 }
 
+export async function listActiveBulkImportJobs(
+  token: string,
+): Promise<{ id: number; status: string; totalDocuments: number; completedDocuments: number; failedDocuments: number; createdAt: string }[]> {
+  const data = getData(await certificateRequest("/issuer/import-jobs", token));
+  if (!Array.isArray(data.jobs)) throw new Error("The issuer service returned an invalid job list.");
+  return data.jobs as { id: number; status: string; totalDocuments: number; completedDocuments: number; failedDocuments: number; createdAt: string }[];
+}
+
 export async function createBulkImportJob(
   token: string,
   idempotencyKey: string,
@@ -722,6 +730,38 @@ export async function getPublicCredential(
       canDownloadPdf: data.sharing.canDownloadPdf,
     },
   };
+}
+
+export type AnalyticsDays = 7 | 30 | 90 | 365;
+
+export interface AnalyticsData {
+  window: { days: number; unit: string; from: string; to: string };
+  issuanceTrend: { bucket: string; value: number }[];
+  revocationTrend: { bucket: string; value: number }[];
+  claimTrend: { bucket: string; claimed: number; requested: number; rejected: number }[];
+  typeBreakdown: { type: string; count: number }[];
+  statusBreakdown: { status: string; count: number }[];
+  blockchain: { confirmed: number; submitted: number; failed: number; notSubmitted: number };
+}
+
+export async function getIssuerAnalytics(
+  token: string,
+  days: AnalyticsDays,
+): Promise<AnalyticsData> {
+  const data = getData(
+    await certificateRequest(`/issuer/analytics?days=${days}`, token),
+  );
+  if (
+    !Array.isArray(data.issuanceTrend) ||
+    !Array.isArray(data.revocationTrend) ||
+    !Array.isArray(data.claimTrend) ||
+    !Array.isArray(data.typeBreakdown) ||
+    !Array.isArray(data.statusBreakdown) ||
+    typeof data.blockchain !== "object" || data.blockchain === null
+  ) {
+    throw new Error("The analytics service returned an invalid response.");
+  }
+  return data as unknown as AnalyticsData;
 }
 
 export async function downloadPublicCredentialPdf(

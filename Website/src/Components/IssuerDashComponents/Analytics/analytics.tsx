@@ -1,110 +1,101 @@
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { useAuth } from "@clerk/clerk-react";
 import {
-  LineChart, Line, BarChart, Bar, PieChart, Pie, Cell,
+  BarChart, Bar, LineChart, Line, PieChart, Pie, Cell,
   XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer,
 } from "recharts";
-import { Link as LinkIcon, Clock, CheckCircle2 } from "lucide-react";
+import { CheckCircle2, Clock, Link as LinkIcon, Loader2, RefreshCw, XCircle } from "lucide-react";
 import { PageHeader } from "../../../Pages/IssuerDashLayout/IssuerDashLayout";
+import {
+  getIssuerAnalytics,
+  type AnalyticsData,
+  type AnalyticsDays,
+} from "../../../utils/certificateApi";
 
-/* ══════════════════════════════════════════════════════
-   1. THEME + MOCK DATA
-   Keep this for web, not mobile-heavy.
-   ══════════════════════════════════════════════════════ */
+/* ─── theme ────────────────────────────────────────────────────── */
 
-const COLORS = {
-  brand: "#0050F5",
-  navy: "#000F3E",
+const C = {
+  brand:   "#0050F5",
+  navy:    "#000F3E",
   emerald: "#10B981",
-  amber: "#F59E0B",
-  rose: "#F43F5E",
-  grid: "#EEF2F9",
-  axis: "#94A3B8",
+  amber:   "#F59E0B",
+  rose:    "#F43F5E",
+  violet:  "#8B5CF6",
+  cyan:    "#06B6D4",
+  slate:   "#64748B",
+  grid:    "#EEF2F9",
+  axis:    "#94A3B8",
 };
 
-const PIE_COLORS = ["#0050F5", "#10B981", "#F59E0B", "#F43F5E", "#8B5CF6", "#06B6D4", "#64748B"];
+const PIE_PALETTE = [C.brand, C.emerald, C.amber, C.rose, C.violet, C.cyan, C.slate];
 
-// 🔧 Replace all mock arrays below with data from your Analytics API endpoints.
-
-const issuedTrend = [
-  { month: "Feb", issued: 210 },
-  { month: "Mar", issued: 260 },
-  { month: "Apr", issued: 240 },
-  { month: "May", issued: 310 },
-  { month: "Jun", issued: 290 },
-  { month: "Jul", issued: 340 },
-  { month: "Aug", issued: 312 },
-];
-
-const verificationTrend = [
-  { month: "Feb", successful: 180, failed: 12, suspicious: 4 },
-  { month: "Mar", successful: 210, failed: 15, suspicious: 6 },
-  { month: "Apr", successful: 195, failed: 10, suspicious: 3 },
-  { month: "May", successful: 250, failed: 18, suspicious: 8 },
-  { month: "Jun", successful: 230, failed: 14, suspicious: 5 },
-  { month: "Jul", successful: 275, failed: 20, suspicious: 9 },
-  { month: "Aug", successful: 260, failed: 16, suspicious: 7 },
-];
-
-const certificateTypes = [
-  { type: "Degree", count: 420 },
-  { type: "Diploma", count: 260 },
-  { type: "Bonafide", count: 180 },
-  { type: "Course", count: 150 },
-  { type: "Internship", count: 110 },
-  { type: "Achievement", count: 90 },
-  { type: "Custom", count: 38 },
-];
-
-const fraudDetection = [
-  { month: "Feb", high: 2, medium: 5, low: 9 },
-  { month: "Mar", high: 3, medium: 6, low: 11 },
-  { month: "Apr", high: 1, medium: 4, low: 8 },
-  { month: "May", high: 4, medium: 7, low: 13 },
-  { month: "Jun", high: 2, medium: 5, low: 10 },
-  { month: "Jul", high: 5, medium: 8, low: 14 },
-  { month: "Aug", high: 3, medium: 6, low: 12 },
-];
-
-const revocationsByReason = [
-  { reason: "Fraud", count: 14 },
-  { reason: "Incorrect info", count: 9 },
-  { reason: "Duplicate", count: 7 },
-  { reason: "Issued in error", count: 5 },
-  { reason: "Disciplinary/legal", count: 3 },
-];
-
-const blockchainTxTrend = [
-  { day: "6 Aug", tx: 42 },
-  { day: "7 Aug", tx: 58 },
-  { day: "8 Aug", tx: 51 },
-  { day: "9 Aug", tx: 66 },
-  { day: "10 Aug", tx: 60 },
-  { day: "11 Aug", tx: 74 },
-  { day: "12 Aug", tx: 69 },
-];
-
-const blockchainStats = {
-  totalTx: 1284,
-  successRate: "99.4%",
-  avgConfirmTime: "3.2s",
+const TYPE_LABELS: Record<string, string> = {
+  degree: "Degree", diploma: "Diploma", bonafide: "Bonafide",
+  course: "Course", internship: "Internship", training: "Training",
+  achievement: "Achievement", custom: "Custom",
 };
 
-const RANGE_OPTIONS = ["Last 7 days", "Last 30 days", "Last 90 days"] as const;
+const STATUS_LABELS: Record<string, string> = {
+  issued: "Issued",
+  pending_registration: "Pending reg.",
+  registration_failed: "Reg. failed",
+  revocation_pending: "Revocation pending",
+  revoked: "Revoked",
+  expired: "Expired",
+};
 
-/* ══════════════════════════════════════════════════════
-   2. SHARED CARD SHELL
-   ══════════════════════════════════════════════════════ */
+const STATUS_COLORS: Record<string, string> = {
+  issued: C.emerald,
+  pending_registration: C.amber,
+  registration_failed: C.rose,
+  revocation_pending: C.amber,
+  revoked: C.slate,
+  expired: C.slate,
+};
+
+/* ─── helpers ──────────────────────────────────────────────────── */
+
+const axisProps = {
+  tick: { fontSize: 11, fill: C.axis },
+  tickLine: false,
+  axisLine: { stroke: C.grid },
+};
+
+const tooltipStyle = {
+  fontSize: 12,
+  borderRadius: 10,
+  border: `1px solid ${C.grid}`,
+  boxShadow: "0 4px 12px rgba(0,15,62,0.08)",
+};
+
+/** Format a bucket label for display on the X-axis. */
+function fmtBucket(bucket: string, unit: string): string {
+  if (unit === "month") {
+    const [y, m] = bucket.split("-");
+    return new Date(Number(y), Number(m) - 1).toLocaleString("en", { month: "short", year: "2-digit" });
+  }
+  if (unit === "week") {
+    const d = new Date(bucket);
+    return d.toLocaleString("en", { month: "short", day: "numeric" });
+  }
+  // day
+  const d = new Date(bucket);
+  return d.toLocaleString("en", { month: "short", day: "numeric" });
+}
+
+const RANGE_OPTIONS: { label: string; days: AnalyticsDays }[] = [
+  { label: "Last 7 days",  days: 7 },
+  { label: "Last 30 days", days: 30 },
+  { label: "Last 90 days", days: 90 },
+  { label: "Last year",    days: 365 },
+];
+
+/* ─── shared card shell ────────────────────────────────────────── */
 
 function ChartCard({
-  title,
-  description,
-  children,
-  className = "",
+  title, description, children, className = "",
 }: {
-  title: string;
-  description?: string;
-  children: React.ReactNode;
-  className?: string;
+  title: string; description?: string; children: React.ReactNode; className?: string;
 }) {
   return (
     <div className={`bg-white rounded-2xl border border-slate-100 shadow-sm p-5 ${className}`}>
@@ -117,165 +108,293 @@ function ChartCard({
   );
 }
 
-const axisProps = {
-  tick: { fontSize: 11, fill: COLORS.axis },
-  tickLine: false,
-  axisLine: { stroke: COLORS.grid },
-};
+/* ─── skeleton ─────────────────────────────────────────────────── */
 
-const tooltipStyle = {
-  fontSize: 12,
-  borderRadius: 10,
-  border: `1px solid ${COLORS.grid}`,
-  boxShadow: "0 4px 12px rgba(0,15,62,0.08)",
-};
+function ChartSkeleton({ height = 220 }: { height?: number }) {
+  return (
+    <div
+      className="w-full rounded-xl bg-slate-100 animate-pulse"
+      style={{ height }}
+    />
+  );
+}
 
-/* ══════════════════════════════════════════════════════
-   3. ANALYTICS PAGE (default export — route: /issuerdashboard/analytics)
-   ══════════════════════════════════════════════════════ */
+/* ─── analytics page ───────────────────────────────────────────── */
 
 export default function Analytics() {
-  const [range, setRange] = useState<(typeof RANGE_OPTIONS)[number]>("Last 30 days");
+  const { getToken } = useAuth();
+  const [days, setDays] = useState<AnalyticsDays>(30);
+  const [committedDays, setCommittedDays] = useState<AnalyticsDays>(30);
+  const [data, setData] = useState<AnalyticsData | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
 
-  // 🔧 Swap in a real fetch keyed on `range`; mock data is static here.
-  const typesTotal = useMemo(() => certificateTypes.reduce((s, t) => s + t.count, 0), []);
+  // Debounce the selector: only commit after the user stops changing for 400 ms.
+  useEffect(() => {
+    const id = window.setTimeout(() => setCommittedDays(days), 400);
+    return () => window.clearTimeout(id);
+  }, [days]);
+
+  const load = useCallback(async (selectedDays: AnalyticsDays) => {
+    setLoading(true);
+    setError("");
+    try {
+      const token = await getToken();
+      if (!token) throw new Error("Your secure session is unavailable.");
+      setData(await getIssuerAnalytics(token, selectedDays));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Analytics could not be loaded.");
+    } finally {
+      setLoading(false);
+    }
+  }, [getToken]);
+
+  // Only fire when committedDays changes, not on every render.
+  useEffect(() => { void load(committedDays); }, [committedDays, load]);
+
+  const unit = data?.window.unit ?? "day";
+
+  // Derived series with display labels
+  const issuanceSeries = (data?.issuanceTrend ?? []).map((r) => ({
+    label: fmtBucket(r.bucket, unit), issued: r.value,
+  }));
+
+  const revocationSeries = (data?.revocationTrend ?? []).map((r) => ({
+    label: fmtBucket(r.bucket, unit), revoked: r.value,
+  }));
+
+  const claimSeries = (data?.claimTrend ?? []).map((r) => ({
+    label: fmtBucket(r.bucket, unit),
+    claimed: r.claimed, requested: r.requested, rejected: r.rejected,
+  }));
+
+  const typeSeries = (data?.typeBreakdown ?? []).map((r) => ({
+    type: TYPE_LABELS[r.type] ?? r.type, count: r.count,
+  }));
+  const typesTotal = typeSeries.reduce((s, r) => s + r.count, 0);
+
+  const statusSeries = (data?.statusBreakdown ?? []).map((r) => ({
+    status: STATUS_LABELS[r.status] ?? r.status,
+    count: r.count,
+    color: STATUS_COLORS[r.status] ?? C.slate,
+  }));
+
+  const bc = data?.blockchain;
+  const bcTotal = bc ? bc.confirmed + bc.submitted + bc.failed + bc.notSubmitted : 0;
+  const bcSuccessRate = bcTotal > 0 ? `${((bc!.confirmed / bcTotal) * 100).toFixed(1)}%` : "—";
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between flex-wrap gap-3">
-        <PageHeader title="Analytics" description="Trends across issuance, verification, fraud, and on-chain activity." />
-
-        <div className="relative">
-          <select
-            value={range}
-            onChange={(e) => setRange(e.target.value as (typeof RANGE_OPTIONS)[number])}
-            className="pl-3 pr-8 py-2 rounded-lg bg-brand-light text-sm font-medium text-navy outline-none appearance-none cursor-pointer"
-          >
-            {RANGE_OPTIONS.map((r) => (
-              <option key={r}>{r}</option>
-            ))}
-          </select>
+      {/* header row */}
+      <div className="overflow-hidden rounded-2xl border border-slate-100 bg-white shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-3 px-6 py-4 border-b border-[#E2E6F0]">
+          <div>
+            <h1 className="text-xl font-semibold text-navy">Analytics</h1>
+            <p className="mt-1 text-sm text-slate-500">
+              Trends across issuance, claims, and on-chain activity.
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <select
+              value={days}
+              onChange={(e) => setDays(Number(e.target.value) as AnalyticsDays)}
+              className="pl-3 pr-8 py-2 rounded-lg bg-brand-light text-sm font-medium text-navy outline-none appearance-none cursor-pointer focus:ring-2 focus:ring-brand/40"
+            >
+              {RANGE_OPTIONS.map((o) => (
+                <option key={o.days} value={o.days}>{o.label}</option>
+              ))}
+            </select>
+            <button
+              onClick={() => void load(committedDays)}
+              disabled={loading}
+              className="inline-flex items-center justify-center h-9 w-9 rounded-lg border border-slate-200 text-slate-500 hover:bg-slate-50 transition-colors disabled:opacity-40"
+              aria-label="Refresh"
+            >
+              <RefreshCw size={14} className={loading ? "animate-spin" : ""} />
+            </button>
+          </div>
         </div>
+
+        {error && (
+          <p role="alert" className="mx-6 mt-4 rounded-lg bg-rose-50 px-4 py-3 text-sm text-rose-700">
+            {error}
+          </p>
+        )}
       </div>
 
       <div className="grid xl:grid-cols-2 gap-6">
-        {/* 1. Certificates Issued */}
-        <ChartCard title="Certificates Issued" description="Volume of certificates issued over time">
-          <ResponsiveContainer width="100%" height={220}>
-            <LineChart data={issuedTrend}>
-              <CartesianGrid stroke={COLORS.grid} vertical={false} />
-              <XAxis dataKey="month" {...axisProps} />
-              <YAxis {...axisProps} />
-              <Tooltip contentStyle={tooltipStyle} />
-              <Line type="monotone" dataKey="issued" stroke={COLORS.brand} strokeWidth={2.5} dot={false} />
-            </LineChart>
-          </ResponsiveContainer>
-        </ChartCard>
 
-        {/* 2. Verification Trends */}
-        <ChartCard title="Verification Trends" description="Successful vs. failed vs. suspicious checks">
-          <ResponsiveContainer width="100%" height={220}>
-            <LineChart data={verificationTrend}>
-              <CartesianGrid stroke={COLORS.grid} vertical={false} />
-              <XAxis dataKey="month" {...axisProps} />
-              <YAxis {...axisProps} />
-              <Tooltip contentStyle={tooltipStyle} />
-              <Legend wrapperStyle={{ fontSize: 12 }} />
-              <Line type="monotone" dataKey="successful" name="Successful" stroke={COLORS.emerald} strokeWidth={2} dot={false} />
-              <Line type="monotone" dataKey="failed" name="Failed" stroke={COLORS.rose} strokeWidth={2} dot={false} />
-              <Line type="monotone" dataKey="suspicious" name="Suspicious" stroke={COLORS.amber} strokeWidth={2} dot={false} />
-            </LineChart>
-          </ResponsiveContainer>
-        </ChartCard>
-
-        {/* 3. Certificate Types */}
-        <ChartCard title="Certificate Types" description={`Breakdown across ${typesTotal.toLocaleString()} certificates`}>
-          <div className="flex items-center gap-4">
-            <ResponsiveContainer width="55%" height={220}>
-              <PieChart>
-                <Pie data={certificateTypes} dataKey="count" nameKey="type" innerRadius={55} outerRadius={85} paddingAngle={2}>
-                  {certificateTypes.map((_, i) => (
-                    <Cell key={i} fill={PIE_COLORS[i % PIE_COLORS.length]} />
-                  ))}
-                </Pie>
+        {/* 1. Issuance trend */}
+        <ChartCard
+          title="Certificates Issued"
+          description="Volume of certificates issued in the selected window"
+        >
+          {loading ? <ChartSkeleton /> : (
+            <ResponsiveContainer width="100%" height={220}>
+              <LineChart data={issuanceSeries}>
+                <CartesianGrid stroke={C.grid} vertical={false} />
+                <XAxis dataKey="label" {...axisProps} />
+                <YAxis {...axisProps} allowDecimals={false} />
                 <Tooltip contentStyle={tooltipStyle} />
-              </PieChart>
+                <Line type="monotone" dataKey="issued" name="Issued" stroke={C.brand} strokeWidth={2.5} dot={false} />
+              </LineChart>
             </ResponsiveContainer>
-            <div className="flex-1 space-y-1.5">
-              {certificateTypes.map((t, i) => (
-                <div key={t.type} className="flex items-center justify-between text-xs">
-                  <span className="flex items-center gap-2 text-slate-600">
-                    <span className="w-2.5 h-2.5 rounded-full" style={{ background: PIE_COLORS[i % PIE_COLORS.length] }} />
-                    {t.type}
-                  </span>
-                  <span className="font-semibold text-navy">{t.count}</span>
+          )}
+        </ChartCard>
+
+        {/* 2. Claim activity */}
+        <ChartCard
+          title="Claim Activity"
+          description="Credential claims by outcome over time"
+        >
+          {loading ? <ChartSkeleton /> : (
+            <ResponsiveContainer width="100%" height={220}>
+              <BarChart data={claimSeries}>
+                <CartesianGrid stroke={C.grid} vertical={false} />
+                <XAxis dataKey="label" {...axisProps} />
+                <YAxis {...axisProps} allowDecimals={false} />
+                <Tooltip contentStyle={tooltipStyle} />
+                <Legend wrapperStyle={{ fontSize: 12 }} />
+                <Bar dataKey="claimed"   name="Claimed"   stackId="c" fill={C.emerald} radius={[0,0,0,0]} />
+                <Bar dataKey="requested" name="Pending"   stackId="c" fill={C.amber}   radius={[0,0,0,0]} />
+                <Bar dataKey="rejected"  name="Rejected"  stackId="c" fill={C.rose}    radius={[4,4,0,0]} />
+              </BarChart>
+            </ResponsiveContainer>
+          )}
+        </ChartCard>
+
+        {/* 3. Certificate type breakdown */}
+        <ChartCard
+          title="Certificate Types"
+          description={loading ? "All-time breakdown" : `${typesTotal.toLocaleString()} certificates total`}
+        >
+          {loading ? <ChartSkeleton /> : typeSeries.length === 0 ? (
+            <p className="py-16 text-center text-sm text-slate-400">No certificates issued yet.</p>
+          ) : (
+            <div className="flex items-center gap-4">
+              <ResponsiveContainer width="55%" height={220}>
+                <PieChart>
+                  <Pie data={typeSeries} dataKey="count" nameKey="type" innerRadius={55} outerRadius={85} paddingAngle={2}>
+                    {typeSeries.map((_, i) => (
+                      <Cell key={i} fill={PIE_PALETTE[i % PIE_PALETTE.length]} />
+                    ))}
+                  </Pie>
+                  <Tooltip contentStyle={tooltipStyle} />
+                </PieChart>
+              </ResponsiveContainer>
+              <div className="flex-1 space-y-1.5">
+                {typeSeries.map((t, i) => (
+                  <div key={t.type} className="flex items-center justify-between text-xs">
+                    <span className="flex items-center gap-2 text-slate-600">
+                      <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: PIE_PALETTE[i % PIE_PALETTE.length] }} />
+                      {t.type}
+                    </span>
+                    <span className="font-semibold text-navy">{t.count.toLocaleString()}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </ChartCard>
+
+        {/* 4. Status snapshot */}
+        <ChartCard
+          title="Certificate Status Snapshot"
+          description="Current distribution across all certificates"
+        >
+          {loading ? <ChartSkeleton /> : statusSeries.length === 0 ? (
+            <p className="py-16 text-center text-sm text-slate-400">No certificates issued yet.</p>
+          ) : (
+            <ResponsiveContainer width="100%" height={220}>
+              <BarChart data={statusSeries} layout="vertical" margin={{ left: 8 }}>
+                <CartesianGrid stroke={C.grid} horizontal={false} />
+                <XAxis type="number" {...axisProps} allowDecimals={false} />
+                <YAxis type="category" dataKey="status" {...axisProps} width={120} />
+                <Tooltip contentStyle={tooltipStyle} />
+                <Bar dataKey="count" name="Certificates" radius={[0, 6, 6, 0]} barSize={16}>
+                  {statusSeries.map((s, i) => (
+                    <Cell key={i} fill={s.color} />
+                  ))}
+                </Bar>
+              </BarChart>
+            </ResponsiveContainer>
+          )}
+        </ChartCard>
+
+        {/* 5. Revocation trend */}
+        <ChartCard
+          title="Revocations"
+          description="Certificates revoked in the selected window"
+        >
+          {loading ? <ChartSkeleton /> : (
+            <ResponsiveContainer width="100%" height={220}>
+              <BarChart data={revocationSeries}>
+                <CartesianGrid stroke={C.grid} vertical={false} />
+                <XAxis dataKey="label" {...axisProps} />
+                <YAxis {...axisProps} allowDecimals={false} />
+                <Tooltip contentStyle={tooltipStyle} />
+                <Bar dataKey="revoked" name="Revoked" fill={C.rose} radius={[4, 4, 0, 0]} />
+              </BarChart>
+            </ResponsiveContainer>
+          )}
+        </ChartCard>
+
+        {/* 6. Blockchain registration health */}
+        <ChartCard
+          title="Blockchain Registration Health"
+          description="All-time on-chain registration outcomes"
+        >
+          {loading ? <ChartSkeleton /> : (
+            <>
+              <div className="grid grid-cols-3 gap-3 mb-5">
+                <div className="rounded-xl bg-brand-light p-3">
+                  <div className="flex items-center gap-1.5 text-slate-500 text-[11px] font-medium mb-1">
+                    <LinkIcon size={12} /> Total
+                  </div>
+                  <div className="text-lg font-bold text-navy">{bcTotal.toLocaleString()}</div>
                 </div>
-              ))}
-            </div>
-          </div>
+                <div className="rounded-xl bg-emerald-50 p-3">
+                  <div className="flex items-center gap-1.5 text-emerald-600 text-[11px] font-medium mb-1">
+                    <CheckCircle2 size={12} /> Confirmed
+                  </div>
+                  <div className="text-lg font-bold text-navy">{bcSuccessRate}</div>
+                </div>
+                <div className="rounded-xl bg-rose-50 p-3">
+                  <div className="flex items-center gap-1.5 text-rose-500 text-[11px] font-medium mb-1">
+                    <XCircle size={12} /> Failed
+                  </div>
+                  <div className="text-lg font-bold text-navy">{(bc?.failed ?? 0).toLocaleString()}</div>
+                </div>
+              </div>
+
+              {bcTotal === 0 ? (
+                <p className="py-6 text-center text-sm text-slate-400">No blockchain registrations yet.</p>
+              ) : (
+                <ResponsiveContainer width="100%" height={130}>
+                  <BarChart
+                    data={[
+                      { label: "Confirmed",    value: bc?.confirmed ?? 0,    fill: C.emerald },
+                      { label: "Submitted",    value: bc?.submitted ?? 0,    fill: C.amber },
+                      { label: "Failed",       value: bc?.failed ?? 0,       fill: C.rose },
+                      { label: "Not submitted",value: bc?.notSubmitted ?? 0, fill: C.slate },
+                    ]}
+                  >
+                    <CartesianGrid stroke={C.grid} vertical={false} />
+                    <XAxis dataKey="label" {...axisProps} />
+                    <YAxis {...axisProps} allowDecimals={false} />
+                    <Tooltip contentStyle={tooltipStyle} />
+                    <Bar dataKey="value" name="Certificates" radius={[4, 4, 0, 0]}>
+                      {[C.emerald, C.amber, C.rose, C.slate].map((color, i) => (
+                        <Cell key={i} fill={color} />
+                      ))}
+                    </Bar>
+                  </BarChart>
+                </ResponsiveContainer>
+              )}
+            </>
+          )}
         </ChartCard>
 
-        {/* 4. Fraud Detection */}
-        <ChartCard title="Fraud Detection" description="Alerts raised by risk level, per month">
-          <ResponsiveContainer width="100%" height={220}>
-            <BarChart data={fraudDetection}>
-              <CartesianGrid stroke={COLORS.grid} vertical={false} />
-              <XAxis dataKey="month" {...axisProps} />
-              <YAxis {...axisProps} />
-              <Tooltip contentStyle={tooltipStyle} />
-              <Legend wrapperStyle={{ fontSize: 12 }} />
-              <Bar dataKey="high" name="High" stackId="risk" fill={COLORS.rose} radius={[0, 0, 0, 0]} />
-              <Bar dataKey="medium" name="Medium" stackId="risk" fill={COLORS.amber} radius={[0, 0, 0, 0]} />
-              <Bar dataKey="low" name="Low" stackId="risk" fill={COLORS.emerald} radius={[4, 4, 0, 0]} />
-            </BarChart>
-          </ResponsiveContainer>
-        </ChartCard>
-
-        {/* 5. Revocations */}
-        <ChartCard title="Revocations" description="Certificates revoked, grouped by reason">
-          <ResponsiveContainer width="100%" height={220}>
-            <BarChart data={revocationsByReason} layout="vertical" margin={{ left: 24 }}>
-              <CartesianGrid stroke={COLORS.grid} horizontal={false} />
-              <XAxis type="number" {...axisProps} />
-              <YAxis type="category" dataKey="reason" {...axisProps} width={110} />
-              <Tooltip contentStyle={tooltipStyle} />
-              <Bar dataKey="count" fill={COLORS.brand} radius={[0, 6, 6, 0]} barSize={16} />
-            </BarChart>
-          </ResponsiveContainer>
-        </ChartCard>
-
-        {/* 6. Blockchain Transactions */}
-        <ChartCard title="Blockchain Transactions" description="On-chain writes for issuance, verification, and revocation">
-          <div className="grid grid-cols-3 gap-3 mb-4">
-            <div className="rounded-xl bg-brand-light p-3">
-              <div className="flex items-center gap-1.5 text-slate-500 text-[11px] font-medium mb-1">
-                <LinkIcon size={12} /> Total Tx
-              </div>
-              <div className="text-lg font-bold text-navy">{blockchainStats.totalTx.toLocaleString()}</div>
-            </div>
-            <div className="rounded-xl bg-brand-light p-3">
-              <div className="flex items-center gap-1.5 text-slate-500 text-[11px] font-medium mb-1">
-                <CheckCircle2 size={12} /> Success Rate
-              </div>
-              <div className="text-lg font-bold text-navy">{blockchainStats.successRate}</div>
-            </div>
-            <div className="rounded-xl bg-brand-light p-3">
-              <div className="flex items-center gap-1.5 text-slate-500 text-[11px] font-medium mb-1">
-                <Clock size={12} /> Avg Confirm
-              </div>
-              <div className="text-lg font-bold text-navy">{blockchainStats.avgConfirmTime}</div>
-            </div>
-          </div>
-          <ResponsiveContainer width="100%" height={140}>
-            <LineChart data={blockchainTxTrend}>
-              <CartesianGrid stroke={COLORS.grid} vertical={false} />
-              <XAxis dataKey="day" {...axisProps} />
-              <YAxis {...axisProps} />
-              <Tooltip contentStyle={tooltipStyle} />
-              <Line type="monotone" dataKey="tx" stroke={COLORS.navy} strokeWidth={2.5} dot={false} />
-            </LineChart>
-          </ResponsiveContainer>
-        </ChartCard>
       </div>
     </div>
   );

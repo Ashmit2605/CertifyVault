@@ -11,6 +11,18 @@ export interface IssuerRecipient {
   createdAt: string;
 }
 
+export interface RecipientCertificate {
+  id: number;
+  certificateId: string;
+  certificateNumber: string | null;
+  title: string;
+  certificateType: string;
+  course: string;
+  issueDate: string | null;
+  status: string;
+  issuedAt: string | null;
+}
+
 export interface IssuerClaimRequest {
   id: number;
   certificateId: string;
@@ -52,8 +64,11 @@ async function request(path: string, token: string, options: RequestInit = {}) {
   return result.data;
 }
 
-export async function listIssuerRecipients(token: string): Promise<IssuerRecipient[]> {
-  const result = await request("/issuer/recipients", token);
+export async function listIssuerRecipients(token: string, search?: string): Promise<IssuerRecipient[]> {
+  const path = search?.trim()
+    ? `/issuer/recipients?search=${encodeURIComponent(search.trim())}`
+    : "/issuer/recipients";
+  const result = await request(path, token);
   if (!("recipients" in result) || !Array.isArray(result.recipients)) {
     throw new Error("The issuer service returned an invalid recipient list.");
   }
@@ -161,5 +176,43 @@ export async function decideIssuerClaim(
   await request(`/issuer/claim-requests/${claimId}/decision`, token, {
     method: "POST",
     body: JSON.stringify({ decision, reason }),
+  });
+}
+
+export async function listRecipientCertificates(
+  token: string,
+  recipientId: number,
+): Promise<RecipientCertificate[]> {
+  const result = await request(`/issuer/recipients/${recipientId}/certificates`, token);
+  if (!("certificates" in result) || !Array.isArray(result.certificates)) {
+    throw new Error("The issuer service returned an invalid certificate list.");
+  }
+  return result.certificates.map((item: unknown) => {
+    if (
+      typeof item !== "object" || item === null ||
+      !("id" in item) || typeof item.id !== "number" ||
+      !("certificateId" in item) || typeof item.certificateId !== "string" ||
+      !("title" in item) || typeof item.title !== "string" ||
+      !("certificateType" in item) || typeof item.certificateType !== "string" ||
+      !("course" in item) || typeof item.course !== "string" ||
+      !("status" in item) || typeof item.status !== "string"
+    ) {
+      throw new Error("The issuer service returned an invalid certificate record.");
+    }
+    const ns = (key: string) => {
+      const v = (item as Record<string, unknown>)[key];
+      return typeof v === "string" ? v : null;
+    };
+    return {
+      id: item.id,
+      certificateId: item.certificateId,
+      certificateNumber: ns("certificateNumber"),
+      title: item.title,
+      certificateType: item.certificateType,
+      course: item.course,
+      issueDate: ns("issueDate"),
+      status: item.status,
+      issuedAt: ns("issuedAt"),
+    };
   });
 }

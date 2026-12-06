@@ -152,6 +152,44 @@ export async function listRecipientRecords(
     .limit(100);
 }
 
+export async function listRecipientCertificates(
+  clerkUserId: string,
+  recipientId: number,
+) {
+  const issuer = await getAccount(clerkUserId, "issuer");
+  const [recipient] = await db
+    .select({ id: recipientRecords.id })
+    .from(recipientRecords)
+    .where(
+      and(
+        eq(recipientRecords.id, recipientId),
+        eq(recipientRecords.issuerId, issuer.id),
+      ),
+    )
+    .limit(1);
+  if (!recipient) throw new CredentialLifecycleError("Recipient not found.", 404);
+  return db
+    .select({
+      id: certificates.id,
+      certificateId: certificates.certificateId,
+      certificateNumber: certificates.certificateNumber,
+      title: certificates.title,
+      certificateType: certificates.certificateType,
+      course: certificates.course,
+      issueDate: certificates.issueDate,
+      status: certificates.status,
+      issuedAt: certificates.issuedAt,
+    })
+    .from(certificates)
+    .where(
+      and(
+        eq(certificates.recipientId, recipientId),
+        eq(certificates.issuerId, issuer.id),
+      ),
+    )
+    .orderBy(desc(certificates.issuedAt));
+}
+
 export async function verifyRecipientContact(
   clerkUserId: string,
   recipientId: number,
@@ -1147,6 +1185,32 @@ export async function getHolderStructuredCredential(
   return result.credential;
 }
 
+export async function listImportJobs(clerkUserId: string) {
+  const issuer = await getAccount(clerkUserId, "issuer");
+  return db
+    .select({
+      id: bulkImportJobs.id,
+      status: bulkImportJobs.status,
+      totalDocuments: bulkImportJobs.totalDocuments,
+      completedDocuments: bulkImportJobs.completedDocuments,
+      failedDocuments: bulkImportJobs.failedDocuments,
+      createdAt: bulkImportJobs.createdAt,
+      updatedAt: bulkImportJobs.updatedAt,
+    })
+    .from(bulkImportJobs)
+    .where(
+      and(
+        eq(bulkImportJobs.issuerId, issuer.id),
+        or(
+          eq(bulkImportJobs.status, "queued"),
+          eq(bulkImportJobs.status, "processing"),
+        ),
+      ),
+    )
+    .orderBy(desc(bulkImportJobs.createdAt))
+    .limit(20);
+}
+
 export async function enqueueImportJob(
   clerkUserId: string,
   idempotencyKey: string,
@@ -1340,13 +1404,62 @@ async function refreshImportJob(jobId: number) {
     .where(eq(bulkImportJobs.id, jobId));
 }
 
+// Process up to BATCH_SIZE documents per worker tick so large jobs complete
+// much faster than one-at-a-time.
+const WORKER_BATCH_SIZE = 5;
+
+async function processSingleDocument(
+  documentId: number,
+  jobId: number,
+  issuerId: number,
+  issuerClerkId: string,
+  input: Record<string, string | null>,
+) {
+  try {
+    const [existing] = await db
+      .select({ id: certificates.id })
+      .from(certificates)
+      .where(eq(certificates.bulkImportDocumentId, documentId))
+      .limit(1);
+    if (existing) {
+      await db
+        .update(bulkImportDocuments)
+        .set({ status: "issued", certificateRowId: existing.id, error: null, updatedAt: new Date() })
+        .where(eq(bulkImportDocuments.id, documentId));
+    } else {
+      const parsed = importIssueInput(input);
+      const recipientId = await findOrCreateBulkRecipient(issuerId, parsed);
+      const certificate = await issueCertificate(issuerClerkId, {
+        ...parsed,
+        recipientId,
+        bulkImportDocumentId: documentId,
+      });
+      await db
+        .update(bulkImportDocuments)
+        .set({ status: "issued", certificateRowId: certificate.id, error: null, updatedAt: new Date() })
+        .where(eq(bulkImportDocuments.id, documentId));
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Certificate issuance failed.";
+    await db
+      .update(bulkImportDocuments)
+      .set({ status: "failed", error: message.slice(0, 1000), updatedAt: new Date() })
+      .where(eq(bulkImportDocuments.id, documentId));
+    console.error("Bulk import document failed:", {
+      jobId,
+      documentId,
+      errorName: error instanceof Error ? error.name : "UnknownError",
+    });
+  }
+  await refreshImportJob(jobId);
+}
+
 export async function processBulkImportOnce() {
   const now = new Date();
+
+  // Recover stale "issuing" documents (worker crashed mid-flight).
   const stale = await db
-    .select({
-      id: bulkImportDocuments.id,
-      jobId: bulkImportDocuments.jobId,
-    })
+    .select({ id: bulkImportDocuments.id, jobId: bulkImportDocuments.jobId })
     .from(bulkImportDocuments)
     .where(
       and(
@@ -1361,27 +1474,20 @@ export async function processBulkImportOnce() {
       .from(certificates)
       .where(eq(certificates.bulkImportDocumentId, document.id))
       .limit(1);
-    if (alreadyIssued) {
-      await db
-        .update(bulkImportDocuments)
-        .set({
-          status: "issued",
-          certificateRowId: alreadyIssued.id,
-          error: null,
-          updatedAt: now,
-        })
-        .where(eq(bulkImportDocuments.id, document.id));
-    } else {
-      await db
-        .update(bulkImportDocuments)
-        .set({ status: "queued", updatedAt: now })
-        .where(eq(bulkImportDocuments.id, document.id));
-    }
+    await db
+      .update(bulkImportDocuments)
+      .set(
+        alreadyIssued
+          ? { status: "issued", certificateRowId: alreadyIssued.id, error: null, updatedAt: now }
+          : { status: "queued", updatedAt: now },
+      )
+      .where(eq(bulkImportDocuments.id, document.id));
     await refreshImportJob(document.jobId);
   }
 
-  const queued = await db.transaction(async (transaction) => {
-    const [document] = await transaction
+  // Claim up to WORKER_BATCH_SIZE queued documents atomically.
+  const claimed = await db.transaction(async (transaction) => {
+    const rows = await transaction
       .select({
         document: bulkImportDocuments,
         job: bulkImportJobs,
@@ -1400,74 +1506,38 @@ export async function processBulkImportOnce() {
         ),
       )
       .orderBy(bulkImportDocuments.createdAt)
-      .limit(1)
+      .limit(WORKER_BATCH_SIZE)
       .for("update", { skipLocked: true });
-    if (!document) return null;
+    if (!rows.length) return [];
+    const ids = rows.map((r) => r.document.id);
     await transaction
       .update(bulkImportDocuments)
       .set({ status: "issuing", error: null, updatedAt: now })
-      .where(eq(bulkImportDocuments.id, document.document.id));
+      .where(sql`${bulkImportDocuments.id} = any(${sql.raw(`ARRAY[${ids.join(",")}]::int[]`)})`);
+    // Mark all affected jobs as processing.
+    const jobIds = [...new Set(rows.map((r) => r.job.id))];
     await transaction
       .update(bulkImportJobs)
       .set({ status: "processing", updatedAt: now })
-      .where(eq(bulkImportJobs.id, document.job.id));
-    return document;
+      .where(sql`${bulkImportJobs.id} = any(${sql.raw(`ARRAY[${jobIds.join(",")}]::int[]`)})`);
+    return rows;
   });
-  if (!queued) return false;
 
-  const documentId = queued.document.id;
-  const jobId = queued.job.id;
-  try {
-    const [existing] = await db
-      .select({ id: certificates.id })
-      .from(certificates)
-      .where(eq(certificates.bulkImportDocumentId, documentId))
-      .limit(1);
-    if (existing) {
-      await db
-        .update(bulkImportDocuments)
-        .set({
-          status: "issued",
-          certificateRowId: existing.id,
-          error: null,
-          updatedAt: new Date(),
-        })
-        .where(eq(bulkImportDocuments.id, documentId));
-    } else {
-      const input = importIssueInput(queued.document.input);
-      const recipientId = await findOrCreateBulkRecipient(queued.job.issuerId, input);
-      const certificate = await issueCertificate(queued.issuerClerkId, {
-        ...input,
-        recipientId,
-        bulkImportDocumentId: documentId,
-      });
-      await db
-        .update(bulkImportDocuments)
-        .set({
-          status: "issued",
-          certificateRowId: certificate.id,
-          error: null,
-          updatedAt: new Date(),
-        })
-        .where(eq(bulkImportDocuments.id, documentId));
-    }
-  } catch (error) {
-    const message = error instanceof Error ? error.message : "Certificate issuance failed.";
-    await db
-      .update(bulkImportDocuments)
-      .set({
-        status: "failed",
-        error: message.slice(0, 1000),
-        updatedAt: new Date(),
-      })
-      .where(eq(bulkImportDocuments.id, documentId));
-    console.error("Bulk import document failed:", {
-      jobId,
-      documentId,
-      errorName: error instanceof Error ? error.name : "UnknownError",
-    });
-  }
-  await refreshImportJob(jobId);
+  if (!claimed.length) return false;
+
+  // Issue all claimed documents concurrently.
+  await Promise.all(
+    claimed.map((row) =>
+      processSingleDocument(
+        row.document.id,
+        row.job.id,
+        row.job.issuerId,
+        row.issuerClerkId,
+        row.document.input,
+      ),
+    ),
+  );
+
   return true;
 }
 
@@ -1482,13 +1552,9 @@ export function startBulkImportWorker() {
     processing = true;
     void processBulkImportOnce()
       .catch((error: unknown) => {
-        console.error("Bulk import worker failed:", {
-          ...workerErrorDetails(error),
-        });
+        console.error("Bulk import worker failed:", { ...workerErrorDetails(error) });
       })
-      .finally(() => {
-        processing = false;
-      });
+      .finally(() => { processing = false; });
   }, 2_000);
   timer.unref();
 }

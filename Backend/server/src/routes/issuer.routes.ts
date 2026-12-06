@@ -11,26 +11,32 @@ import {
   decideIssuerClaim,
   getClaimDeliveryStatus,
   getIssuerClaimRequests,
+  getRecipientCertificates,
+  listActiveImportJobs,
   listRecipients,
   markRecipientContactVerified,
   queueClaimInvitation,
   readImportJob,
   revokeInvitations,
 } from "../controllers/credential-lifecycle.controller.js";
+import { getAnalytics } from "../controllers/analytics.controller.js";
 
 const router = Router();
 
 router.use(authMiddleware, requireRole("issuer"));
 router.get("/dashboard/stats", getIssuerStats);
+router.get("/analytics", getAnalytics);
 router.get("/audit-logs", getIssuerAuditLogs);
 router.get("/recipients", listRecipients);
 router.post("/recipients", createRecipient);
 router.post("/recipients/:recipientId/verify-contact", markRecipientContactVerified);
+router.get("/recipients/:recipientId/certificates", getRecipientCertificates);
 router.get("/claim-requests", getIssuerClaimRequests);
 router.post("/claim-requests/:claimId/decision", decideIssuerClaim);
 router.post("/credentials/:certificateId/invitations", queueClaimInvitation);
 router.get("/credentials/:certificateId/invitations", getClaimDeliveryStatus);
 router.delete("/credentials/:certificateId/invitations", revokeInvitations);
+router.get("/import-jobs", listActiveImportJobs);
 router.post("/import-jobs", createImportJob);
 router.get("/import-jobs/:jobId", readImportJob);
 

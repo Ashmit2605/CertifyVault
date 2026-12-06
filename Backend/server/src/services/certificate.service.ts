@@ -6,6 +6,7 @@ import {
   eq,
   gte,
   ilike,
+  isNotNull,
   lt,
   or,
 } from "drizzle-orm";
@@ -225,17 +226,20 @@ function certificateResponse(certificate: typeof certificates.$inferSelect) {
 async function runRegistration(
   certificate: typeof certificates.$inferSelect,
   issuer: typeof users.$inferSelect,
+  waitForConfirmation = true,
 ) {
   try {
     const result = await registerCertificateOnChain(
       certificate.certificateId,
       certificate.certificateHash,
-      async (transactionHash) => {
+      async (transactionHash, network, contractAddress) => {
         await db.transaction(async (transaction) => {
           await transaction
             .update(certificates)
             .set({
               blockchainTxHash: transactionHash,
+              blockchainNetwork: network,
+              contractAddress,
               registrationStatus: "submitted",
               updatedAt: new Date(),
             })
@@ -248,10 +252,20 @@ async function runRegistration(
           });
         });
       },
+      waitForConfirmation,
     );
 
+    if (result.transactionHash && !result.blockNumber) {
+      await writeAudit(
+        issuer.id,
+        certificate.id,
+        "blockchain.registration_pending",
+      );
+      return getCertificateRow(certificate.id);
+    }
+
     await db.transaction(async (transaction) => {
-      await transaction
+      const [updated] = await transaction
         .update(certificates)
         .set({
           status: "issued",
@@ -263,7 +277,17 @@ async function runRegistration(
           issuedAt: new Date(),
           updatedAt: new Date(),
         })
-        .where(eq(certificates.id, certificate.id));
+        .where(
+          result.alreadyRegistered
+            ? eq(certificates.id, certificate.id)
+            : and(
+                eq(certificates.id, certificate.id),
+                eq(certificates.status, "pending_registration"),
+                eq(certificates.registrationStatus, "submitted"),
+              ),
+        )
+        .returning({ id: certificates.id });
+      if (!updated) return;
       await transaction.insert(certificateAuditLogs).values({
         actorId: issuer.id,
         certificateRowId: certificate.id,
@@ -797,7 +821,7 @@ export async function retryCertificateRegistration(
         );
       }
       await db.transaction(async (transaction) => {
-        await transaction
+        const [updated] = await transaction
           .update(certificates)
           .set({
             status: "issued",
@@ -806,7 +830,15 @@ export async function retryCertificateRegistration(
             issuedAt: new Date(),
             updatedAt: new Date(),
           })
-          .where(eq(certificates.id, certificate.id));
+          .where(
+            and(
+              eq(certificates.id, certificate.id),
+              eq(certificates.status, "pending_registration"),
+              eq(certificates.registrationStatus, "submitted"),
+            ),
+          )
+          .returning({ id: certificates.id });
+        if (!updated) return;
         await transaction.insert(certificateAuditLogs).values({
           actorId: issuer.id,
           certificateRowId: certificate.id,
@@ -842,8 +874,138 @@ export async function retryCertificateRegistration(
     .where(eq(certificates.id, certificate.id));
 
   const updated = await getCertificateRow(certificate.id);
-  const result = await runRegistration(updated, issuer);
+  const result = await runRegistration(updated, issuer, false);
   return certificateResponse(result);
+}
+
+async function processPendingRegistrationConfirmations() {
+  const pending = await db
+    .select({
+      certificate: certificates,
+      issuerId: users.id,
+    })
+    .from(certificates)
+    .innerJoin(users, eq(certificates.issuerId, users.id))
+    .where(
+      and(
+        eq(certificates.status, "pending_registration"),
+        eq(certificates.registrationStatus, "submitted"),
+        isNotNull(certificates.blockchainTxHash),
+        lt(
+          certificates.updatedAt,
+          new Date(Date.now() - 10_000),
+        ),
+      ),
+    )
+    .orderBy(certificates.updatedAt)
+    .limit(25);
+
+  for (const { certificate, issuerId } of pending) {
+    if (!certificate.blockchainTxHash) continue;
+
+    try {
+      const confirmation = await getTransactionConfirmation(
+        certificate.blockchainTxHash,
+      );
+      if (confirmation.status === "pending") {
+        await db
+          .update(certificates)
+          .set({ updatedAt: new Date() })
+          .where(
+            and(
+              eq(certificates.id, certificate.id),
+              eq(certificates.status, "pending_registration"),
+              eq(certificates.registrationStatus, "submitted"),
+            ),
+          );
+        continue;
+      }
+
+      let confirmed = confirmation.status === "confirmed";
+      if (confirmed) {
+        const proof = await getCertificateProofFromChain(
+          certificate.certificateId,
+        );
+        confirmed =
+          proof.fileHash.toLowerCase() ===
+            `0x${certificate.certificateHash}`.toLowerCase() &&
+          !proof.revoked;
+      }
+
+      await db.transaction(async (transaction) => {
+        const [updated] = await transaction
+          .update(certificates)
+          .set(
+            confirmed
+              ? {
+                  status: "issued",
+                  registrationStatus: "confirmed",
+                  blockchainBlockNumber: confirmation.blockNumber,
+                  issuedAt: new Date(),
+                  updatedAt: new Date(),
+                }
+              : {
+                  status: "registration_failed",
+                  registrationStatus: "failed",
+                  updatedAt: new Date(),
+                },
+          )
+          .where(
+            and(
+              eq(certificates.id, certificate.id),
+              eq(certificates.status, "pending_registration"),
+              eq(certificates.registrationStatus, "submitted"),
+            ),
+          )
+          .returning({ id: certificates.id });
+
+        if (!updated) return;
+        await transaction.insert(certificateAuditLogs).values({
+          actorId: issuerId,
+          certificateRowId: certificate.id,
+          action: confirmed
+            ? "certificate.issued"
+            : "blockchain.registration_failed",
+          metadata: confirmed
+            ? {
+                transactionHash: certificate.blockchainTxHash,
+                blockNumber: confirmation.blockNumber,
+                network: certificate.blockchainNetwork,
+              }
+            : {},
+        });
+      });
+    } catch (error) {
+      console.error("Certificate confirmation check failed:", {
+        certificateId: certificate.certificateId,
+        error: error instanceof Error ? error.name : "Unknown error",
+      });
+    }
+  }
+}
+
+export function startCertificateRegistrationWorker() {
+  if (!process.env.DATABASE_URL?.trim()) {
+    console.warn(
+      "Certificate registration confirmation is disabled until DATABASE_URL is configured.",
+    );
+    return;
+  }
+  let processing = false;
+  const timer = setInterval(() => {
+    if (processing) return;
+    processing = true;
+    void processPendingRegistrationConfirmations()
+      .catch((error: unknown) => {
+        console.error("Certificate registration worker failed:", {
+          error: error instanceof Error ? error.name : "Unknown error",
+        });
+      })
+      .finally(() => {
+        processing = false;
+      });
+  }, 5_000);
+  timer.unref();
 }
 
 async function submitRevocation(

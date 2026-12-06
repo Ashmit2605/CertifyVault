@@ -10,6 +10,7 @@ import {
   Eye,
   Loader2,
   PlusCircle,
+  RefreshCw,
   Search,
   ShieldCheck,
   X,
@@ -68,6 +69,15 @@ export default function Certificates() {
   const [revokeTarget, setRevokeTarget] = useState<CertificateRecord | null>(null);
   const [reason, setReason] = useState("");
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [bulkRetryBusy, setBulkRetryBusy] = useState(false);
+  const [bulkRetryProgress, setBulkRetryProgress] = useState<{
+    completed: number;
+    total: number;
+  } | null>(null);
+  const [bulkRetrySummary, setBulkRetrySummary] = useState<{
+    accepted: number;
+    failures: { certificateId: string; message: string }[];
+  } | null>(null);
   const pageSize = 10;
 
   const loadCertificates = useCallback(async () => {
@@ -146,6 +156,92 @@ export default function Certificates() {
     }
   };
 
+  const handleRetryAllFailed = async () => {
+    setBulkRetryBusy(true);
+    setBulkRetrySummary(null);
+    setBulkRetryProgress(null);
+    setError("");
+    try {
+      const failedCertificates: CertificateRecord[] = [];
+      let totalFailed = 0;
+      let currentPage = 1;
+      do {
+        const listToken = await getToken();
+        if (!listToken) throw new Error("Your secure session is unavailable.");
+        const result = await listCertificates(listToken, {
+          search,
+          status: "registration_failed",
+          page: currentPage,
+          pageSize: 100,
+        });
+        totalFailed = result.pagination.total;
+        if (result.certificates.length === 0) break;
+        failedCertificates.push(...result.certificates);
+        currentPage += 1;
+      } while (failedCertificates.length < totalFailed);
+
+      const failures: { certificateId: string; message: string }[] = [];
+      let accepted = 0;
+      setBulkRetryProgress({ completed: 0, total: failedCertificates.length });
+
+      for (let index = 0; index < failedCertificates.length; index += 1) {
+        const certificate = failedCertificates[index];
+        try {
+          const retryToken = await getToken();
+          if (!retryToken) {
+            throw new Error("Your secure session is unavailable.");
+          }
+          const retried = await retryRegistration(
+            retryToken,
+            certificate.certificateId,
+          );
+          if (retried.status === "registration_failed") {
+            failures.push({
+              certificateId: certificate.certificateId,
+              message: "Registration is still failing after the retry.",
+            });
+          } else {
+            accepted += 1;
+          }
+        } catch (retryError) {
+          failures.push({
+            certificateId: certificate.certificateId,
+            message:
+              retryError instanceof Error
+                ? retryError.message
+                : "Registration retry failed.",
+          });
+        }
+        setBulkRetryProgress({
+          completed: index + 1,
+          total: failedCertificates.length,
+        });
+      }
+
+      setBulkRetrySummary({ accepted, failures });
+      setPage(1);
+      const refreshToken = await getToken();
+      if (!refreshToken) throw new Error("Your secure session is unavailable.");
+      const refreshed = await listCertificates(refreshToken, {
+        search,
+        status: statusFilter,
+        page: 1,
+        pageSize,
+      });
+      setCertificates(refreshed.certificates);
+      setTotal(refreshed.pagination.total);
+    } catch (retryError) {
+      setError(
+        retryError instanceof Error
+          ? retryError.message
+          : "Failed registrations could not be retried.",
+      );
+    } finally {
+      setBulkRetryBusy(false);
+      setBulkRetryProgress(null);
+    }
+  };
+
   const handleRetryRevocation = async (certificate: CertificateRecord) => {
     setBusyId(certificate.certificateId);
     setError("");
@@ -210,6 +306,7 @@ export default function Certificates() {
           <input
             type="search"
             value={search}
+            disabled={bulkRetryBusy}
             onChange={(event) => {
               setSearch(event.target.value);
               setPage(1);
@@ -223,6 +320,7 @@ export default function Certificates() {
             <button
               key={filter.value}
               type="button"
+              disabled={bulkRetryBusy}
               onClick={() => {
                 setStatusFilter(filter.value);
                 setPage(1);
@@ -238,6 +336,61 @@ export default function Certificates() {
           ))}
         </div>
       </div>
+
+      {statusFilter === "registration_failed" && total > 0 && (
+        <div className="flex flex-col gap-3 border-b border-amber-100 bg-amber-50/60 px-6 py-3 sm:flex-row sm:items-center sm:justify-between">
+          <p className="text-sm text-amber-900">
+            Retry blockchain registration for all {total} failed certificate{total === 1 ? "" : "s"}
+            {search.trim() ? " matching this search" : ""}.
+          </p>
+          <button
+            type="button"
+            disabled={bulkRetryBusy || loading}
+            onClick={() => void handleRetryAllFailed()}
+            className="inline-flex shrink-0 items-center justify-center gap-2 rounded-lg bg-amber-600 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-amber-700 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <RefreshCw
+              size={15}
+              className={bulkRetryBusy ? "animate-spin" : ""}
+            />
+            {bulkRetryBusy
+              ? bulkRetryProgress
+                ? `Retrying ${bulkRetryProgress.completed}/${bulkRetryProgress.total}…`
+                : "Finding failed certificates…"
+              : `Retry all failed (${total})`}
+          </button>
+        </div>
+      )}
+
+      {bulkRetrySummary && (
+        <div
+          role="status"
+          className="mx-6 mt-4 rounded-lg bg-emerald-50 px-4 py-3 text-sm text-emerald-800"
+        >
+          <p>
+            {bulkRetrySummary.accepted} retry request{bulkRetrySummary.accepted === 1 ? "" : "s"} accepted.
+            {bulkRetrySummary.failures.length > 0 &&
+              ` ${bulkRetrySummary.failures.length} could not be retried.`}
+          </p>
+          <p className="mt-1 text-xs">
+            Accepted registrations continue confirming in the background.
+          </p>
+          {bulkRetrySummary.failures.length > 0 && (
+            <ul className="mt-2 space-y-1 text-xs text-rose-700">
+              {bulkRetrySummary.failures.slice(0, 5).map((failure) => (
+                <li key={failure.certificateId}>
+                  {failure.certificateId}: {failure.message}
+                </li>
+              ))}
+              {bulkRetrySummary.failures.length > 5 && (
+                <li>
+                  And {bulkRetrySummary.failures.length - 5} more failed retries.
+                </li>
+              )}
+            </ul>
+          )}
+        </div>
+      )}
 
       {error && (
         <p role="alert" className="mx-6 mt-4 rounded-lg bg-rose-50 p-3 text-sm text-rose-700">
@@ -322,7 +475,7 @@ export default function Certificates() {
                       <button
                         type="button"
                         title="Check or retry blockchain registration"
-                        disabled={busyId === certificate.certificateId}
+                        disabled={busyId === certificate.certificateId || bulkRetryBusy}
                         onClick={() => void handleRetry(certificate)}
                         className="rounded-lg p-2 text-amber-600 hover:bg-amber-50 disabled:opacity-50"
                       >
@@ -385,7 +538,7 @@ export default function Certificates() {
         <div className="flex items-center gap-2">
           <button
             type="button"
-            disabled={page <= 1 || loading}
+            disabled={page <= 1 || loading || bulkRetryBusy}
             onClick={() => setPage((current) => Math.max(1, current - 1))}
             className="rounded-lg border border-slate-200 p-1.5 text-slate-500 disabled:opacity-40"
           >
@@ -396,7 +549,7 @@ export default function Certificates() {
           </span>
           <button
             type="button"
-            disabled={page >= totalPages || loading}
+            disabled={page >= totalPages || loading || bulkRetryBusy}
             onClick={() => setPage((current) => Math.min(totalPages, current + 1))}
             className="rounded-lg border border-slate-200 p-1.5 text-slate-500 disabled:opacity-40"
           >

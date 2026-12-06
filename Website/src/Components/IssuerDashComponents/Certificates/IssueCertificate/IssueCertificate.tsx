@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useAuth } from "@clerk/clerk-react";
 import { useNavigate } from "react-router-dom";
 import {
@@ -19,9 +19,11 @@ import {
   createBulkImportJob,
   createIssuerRecipient,
   getBulkImportJob,
+  listActiveBulkImportJobs,
   queueIssuerClaimInvitation,
   retryRegistration,
   verifyIssuerRecipientContact,
+  type BulkImportJob,
   type CertificateIssueInput,
   type CertificateRecord,
 } from "../../../../utils/certificateApi";
@@ -36,6 +38,7 @@ const certificateTypes = [
   { value: "achievement", label: "Achievement Certificate" },
   { value: "custom", label: "Custom Certificate" },
 ];
+const maxBulkDocuments = 500;
 
 const initialForm = (): CertificateIssueInput => ({
   studentName: "",
@@ -62,6 +65,12 @@ interface BulkRow {
 }
 
 type ValidBulkRow = BulkRow & { input: NonNullable<BulkRow["input"]> };
+
+interface BulkCompletionSummary {
+  job: BulkImportJob;
+  validRows: ValidBulkRow[];
+  invalidRows: BulkRow[];
+}
 
 function parseCsv(text: string): string[][] {
   const rows: string[][] = [];
@@ -101,13 +110,12 @@ function parseCsv(text: string): string[][] {
   return rows;
 }
 
-function parseBulkCsv(text: string): BulkRow[] {
-  const rows = parseCsv(text);
+function parseBulkRows(rows: string[][]): BulkRow[] {
   if (rows.length < 2) {
-    throw new Error("The CSV must include a header and at least one certificate.");
+    throw new Error("The spreadsheet must include a header and at least one certificate.");
   }
-  if (rows.length > 51) {
-    throw new Error("Upload at most 50 records per batch.");
+  if (rows.length > maxBulkDocuments + 1) {
+    throw new Error(`Upload at most ${maxBulkDocuments} records per batch.`);
   }
 
   const headers = rows[0].map((header) => header.trim().toLowerCase());
@@ -120,7 +128,7 @@ function parseBulkCsv(text: string): BulkRow[] {
   ];
   const missing = required.filter((header) => !headers.includes(header));
   if (missing.length) {
-    throw new Error(`Missing CSV columns: ${missing.join(", ")}.`);
+    throw new Error(`Missing required columns: ${missing.join(", ")}.`);
   }
 
   const index = (name: string) => headers.indexOf(name);
@@ -183,6 +191,30 @@ function parseBulkCsv(text: string): BulkRow[] {
   });
 }
 
+function excelCellToString(value: unknown): string {
+  if (value instanceof Date && !Number.isNaN(value.getTime())) {
+    const year = value.getFullYear();
+    const month = String(value.getMonth() + 1).padStart(2, "0");
+    const day = String(value.getDate()).padStart(2, "0");
+    return `${year}-${month}-${day}`;
+  }
+  return value == null ? "" : String(value).trim();
+}
+
+async function parseBulkExcel(file: File): Promise<BulkRow[]> {
+  const { default: readXlsxFile } = await import("read-excel-file/browser");
+  const worksheets = await readXlsxFile(file);
+  const firstWorksheet = worksheets[0];
+  if (!firstWorksheet) {
+    throw new Error("The Excel workbook does not contain a worksheet.");
+  }
+  return parseBulkRows(
+    firstWorksheet.data
+      .filter((row) => row.some((value) => value != null && String(value).trim()))
+      .map((row) => row.map(excelCellToString)),
+  );
+}
+
 function StatusMessage({ certificate }: { certificate: CertificateRecord }) {
   if (certificate.status === "issued") {
     return (
@@ -205,6 +237,8 @@ function StatusMessage({ certificate }: { certificate: CertificateRecord }) {
   );
 }
 
+const SESSION_KEY = "cv_bulk_job_id";
+
 export default function IssueCertificate() {
   const { getToken } = useAuth();
   const navigate = useNavigate();
@@ -221,7 +255,44 @@ export default function IssueCertificate() {
   const [bulkBusy, setBulkBusy] = useState(false);
   const [bulkProgress, setBulkProgress] = useState(0);
   const [bulkError, setBulkError] = useState("");
-  const [bulkJobId, setBulkJobId] = useState<number | null>(null);
+  const [bulkSummary, setBulkSummary] = useState<BulkCompletionSummary | null>(null);
+  const [bulkJobId, setBulkJobId] = useState<number | null>(() => {
+    const stored = sessionStorage.getItem(SESSION_KEY);
+    return stored ? Number(stored) : null;
+  });
+  const [activeJobs, setActiveJobs] = useState<{ id: number; status: string; totalDocuments: number; completedDocuments: number }[]>([]);
+  // Ref so the poll loop can check if it should stop after unmount.
+  const pollingRef = useRef(false);
+
+  // On mount: fetch any in-progress jobs from the server so the issuer can
+  // reconnect even after a page refresh.
+  useEffect(() => {
+    void (async () => {
+      try {
+        const token = await getToken();
+        if (!token) return;
+        const jobs = await listActiveBulkImportJobs(token);
+        setActiveJobs(jobs);
+        // If we have a persisted job ID that is still active, switch to bulk tab.
+        const stored = sessionStorage.getItem(SESSION_KEY);
+        if (stored && jobs.some((j) => j.id === Number(stored))) {
+          setActiveTab("bulk");
+        }
+      } catch {
+        // Non-critical — silently ignore.
+      }
+    })();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Keep sessionStorage in sync with bulkJobId.
+  useEffect(() => {
+    if (bulkJobId !== null) {
+      sessionStorage.setItem(SESSION_KEY, String(bulkJobId));
+    } else {
+      sessionStorage.removeItem(SESSION_KEY);
+    }
+  }, [bulkJobId]);
 
   const updateForm = <K extends keyof CertificateIssueInput>(
     key: K,
@@ -320,52 +391,98 @@ export default function IssueCertificate() {
     }
   };
 
-  const handleCsv = async (file: File | undefined) => {
+  const handleBulkFile = async (file: File | undefined) => {
     setBulkError("");
     setBulkRows([]);
     if (!file) return;
     if (file.size > 1_000_000) {
-      setBulkError("CSV files must be smaller than 1 MB.");
+      setBulkError("Spreadsheet files must be smaller than 1 MB.");
       return;
     }
     try {
-      setBulkRows(parseBulkCsv(await file.text()));
+      const extension = file.name.split(".").pop()?.toLowerCase();
+      if (extension === "csv") {
+        setBulkRows(parseBulkRows(parseCsv(await file.text())));
+      } else if (extension === "xlsx") {
+        setBulkRows(await parseBulkExcel(file));
+      } else {
+        throw new Error("Choose a CSV or Excel workbook (.xlsx) file.");
+      }
     } catch (parseError) {
       setBulkError(
-        parseError instanceof Error ? parseError.message : "CSV could not be read.",
+        parseError instanceof Error
+          ? parseError.message
+          : "The spreadsheet could not be read.",
       );
     }
   };
 
+  // Poll until the job reaches a terminal state. No attempt cap — the job
+  // runs on the server regardless of session state. Interval grows with
+  // back-off (3 s → 6 s → 12 s → capped at 30 s) to avoid hammering the API
+  // while still giving live feedback.
   const pollBulkJob = async (
-    token: string,
     jobId: number,
     validRows: ValidBulkRow[],
+  ): Promise<BulkImportJob | null> => {
+    pollingRef.current = true;
+    let interval = 3_000;
+    try {
+      while (pollingRef.current) {
+        const token = await getToken();
+        if (!token) throw new Error("Your secure session is unavailable.");
+        const currentJob = await getBulkImportJob(token, jobId);
+        const documentByRow = new Map(
+          currentJob.documents.map((d) => [d.rowNumber, d]),
+        );
+        setBulkRows((current) =>
+          current.map((row) => {
+            const validIndex = validRows.findIndex((vr) => vr.line === row.line);
+            const doc = validIndex >= 0 ? documentByRow.get(validIndex + 1) : undefined;
+            if (!doc) return row;
+            return {
+              ...row,
+              resultCertificateId: doc.certificateId ?? undefined,
+              resultStatus: doc.status,
+              resultError: doc.error ?? undefined,
+            };
+          }),
+        );
+        setBulkProgress(currentJob.completedDocuments);
+        if (["completed", "completed_with_errors", "failed"].includes(currentJob.status)) {
+          return currentJob;
+        }
+        await new Promise((resolve) => window.setTimeout(resolve, interval));
+        // Back-off: double the interval up to 30 s.
+        interval = Math.min(interval * 2, 30_000);
+      }
+    } finally {
+      pollingRef.current = false;
+    }
+    return null;
+  };
+
+  const stopPolling = () => { pollingRef.current = false; };
+
+  const finishBulkJob = (
+    job: BulkImportJob,
+    validRows: ValidBulkRow[],
   ) => {
-    let currentJob = await getBulkImportJob(token, jobId);
-    for (let attempt = 0; attempt < 180; attempt += 1) {
-      const documentByRow = new Map(
-        currentJob.documents.map((document) => [document.rowNumber, document]),
-      );
-      setBulkRows((current) => current.map((row) => {
-        const validIndex = validRows.findIndex((validRow) => validRow.line === row.line);
-        const document = validIndex >= 0 ? documentByRow.get(validIndex + 1) : undefined;
-        if (!document) return row;
-        return {
-          ...row,
-          resultCertificateId: document.certificateId ?? undefined,
-          resultStatus: document.status,
-          resultError: document.error ?? undefined,
-        };
-      }));
-      setBulkProgress(currentJob.completedDocuments);
-      if (["completed", "completed_with_errors", "failed"].includes(currentJob.status)) break;
-      await new Promise((resolve) => window.setTimeout(resolve, 1_000));
-      currentJob = await getBulkImportJob(token, jobId);
-    }
-    if (!["completed", "completed_with_errors", "failed"].includes(currentJob.status)) {
-      setBulkError(`Import job ${jobId} is still running. Check its status again without resubmitting.`);
-    }
+    setBulkSummary({
+      job,
+      validRows,
+      invalidRows: bulkRows.filter((row) => row.input === null),
+    });
+    setBulkJobId(null);
+    setActiveJobs((jobs) => jobs.filter((activeJob) => activeJob.id !== job.id));
+  };
+
+  const closeBulkSummary = () => {
+    setBulkSummary(null);
+    setBulkRows([]);
+    setBulkProgress(0);
+    setBulkError("");
+    setBulkJobId(null);
   };
 
   const handleBulkIssue = async () => {
@@ -397,7 +514,8 @@ export default function IssueCertificate() {
         })),
       );
       setBulkJobId(job.id);
-      await pollBulkJob(token, job.id, validRows);
+      const completedJob = await pollBulkJob(job.id, validRows);
+      if (completedJob) finishBulkJob(completedJob, validRows);
     } catch (batchError) {
       setBulkError(
         batchError instanceof Error
@@ -409,17 +527,14 @@ export default function IssueCertificate() {
     }
   };
 
-  const handleResumeBulkJob = async () => {
-    if (!bulkJobId) return;
-    const validRows = bulkRows.filter(
-      (row): row is ValidBulkRow => row.input !== null,
-    );
+  const handleResumeBulkJob = async (jobId: number) => {
+    const validRows = bulkRows.filter((row): row is ValidBulkRow => row.input !== null);
     setBulkBusy(true);
     setBulkError("");
+    setBulkJobId(jobId);
     try {
-      const token = await getToken();
-      if (!token) throw new Error("Your secure session is unavailable.");
-      await pollBulkJob(token, bulkJobId, validRows);
+      const completedJob = await pollBulkJob(jobId, validRows);
+      if (completedJob) finishBulkJob(completedJob, validRows);
     } catch (pollError) {
       setBulkError(pollError instanceof Error ? pollError.message : "The import job status could not be loaded.");
     } finally {
@@ -456,7 +571,7 @@ export default function IssueCertificate() {
                   : "border-transparent text-slate-500 hover:text-navy"
               }`}
             >
-              {tab === "single" ? "Single issuance" : "Bulk CSV"}
+              {tab === "single" ? "Single issuance" : "Bulk upload"}
             </button>
           ))}
         </div>
@@ -730,11 +845,33 @@ export default function IssueCertificate() {
 
         {activeTab === "bulk" && (
           <div className="mx-auto max-w-3xl space-y-5 p-6">
+            {/* Active jobs banner — shown when server has in-progress jobs */}
+            {activeJobs.length > 0 && (
+              <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 space-y-2">
+                <p className="text-sm font-semibold text-amber-800">Jobs running on the server</p>
+                {activeJobs.map((job) => (
+                  <div key={job.id} className="flex items-center justify-between gap-3">
+                    <p className="text-xs text-amber-700">
+                      Job #{job.id} — {job.completedDocuments}/{job.totalDocuments} processed ({job.status})
+                    </p>
+                    <button
+                      type="button"
+                      disabled={bulkBusy}
+                      onClick={() => void handleResumeBulkJob(job.id)}
+                      className="shrink-0 rounded-lg bg-amber-100 px-3 py-1.5 text-xs font-semibold text-amber-800 hover:bg-amber-200 disabled:opacity-50 transition-colors"
+                    >
+                      Track
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h2 className="font-semibold text-navy">CSV certificate batch</h2>
+                <h2 className="font-semibold text-navy">Certificate batch</h2>
                 <p className="mt-1 text-sm text-slate-500">
-                  Upload up to 50 records. Processing is queued durably and each row reports its result.
+                  Upload up to {maxBulkDocuments} records from a CSV or the first worksheet of an Excel (.xlsx) file. Processing is queued durably on the server — you can safely close this page.
                 </p>
               </div>
               <button
@@ -745,9 +882,7 @@ export default function IssueCertificate() {
                     "Example Student,INST-2026-001,degree,Bachelor of Science,Computer Science,8.5,2026-06-01,",
                   ].join("\r\n");
                   const link = document.createElement("a");
-                  link.href = URL.createObjectURL(
-                    new Blob([csv], { type: "text/csv" }),
-                  );
+                  link.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
                   link.download = "certifyvault-certificates.csv";
                   link.click();
                   URL.revokeObjectURL(link.href);
@@ -761,17 +896,20 @@ export default function IssueCertificate() {
             <label className="flex cursor-pointer flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-slate-200 py-10 hover:border-brand/40 hover:bg-brand-light/30">
               <UploadCloud size={30} className="text-brand" />
               <span className="text-sm font-medium text-navy">
-                Choose a CSV file
+                Choose a CSV or Excel (.xlsx) file
               </span>
               <span className="text-xs text-slate-400">
-              Required columns: studentName, certificateType, title, course, issueDate; certificateNumber is optional
+                Required columns: studentName, certificateType, title, course, issueDate; certificateNumber is optional
               </span>
               <input
                 type="file"
-                accept=".csv,text/csv"
+                accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
                 className="hidden"
                 disabled={bulkBusy}
-                onChange={(event) => void handleCsv(event.target.files?.[0])}
+                onChange={(event) => {
+                  void handleBulkFile(event.target.files?.[0]);
+                  event.target.value = "";
+                }}
               />
             </label>
 
@@ -794,7 +932,7 @@ export default function IssueCertificate() {
                   <table className="w-full text-left text-sm">
                     <thead className="sticky top-0 bg-slate-50 text-slate-500">
                       <tr>
-                        <th className="px-3 py-2">CSV row</th>
+                        <th className="px-3 py-2">Row</th>
                         <th className="px-3 py-2">Student</th>
                         <th className="px-3 py-2">Result</th>
                       </tr>
@@ -802,15 +940,18 @@ export default function IssueCertificate() {
                     <tbody>
                       {bulkRows.map((row) => (
                         <tr key={row.line} className="border-t border-slate-100">
-                          <td className="px-3 py-2">{row.line}</td>
-                          <td className="px-3 py-2">
-                            {row.input?.studentName ?? "—"}
-                          </td>
-                          <td className="px-3 py-2">
+                          <td className="px-3 py-2 text-slate-400">{row.line}</td>
+                          <td className="px-3 py-2">{row.input?.studentName ?? "—"}</td>
+                          <td className={`px-3 py-2 ${
+                            row.error || row.resultError ? "text-rose-600" :
+                            row.resultStatus === "issued" ? "text-emerald-600" : "text-slate-500"
+                          }`}>
                             {row.error ??
                               row.resultError ??
-                            (row.resultCertificateId ? `${row.resultStatus}: ${row.resultCertificateId}` : row.resultStatus) ??
-                              (bulkBusy ? "Waiting" : "Ready")}
+                              (row.resultCertificateId
+                                ? `${row.resultStatus ?? "issued"}: ${row.resultCertificateId}`
+                                : row.resultStatus) ??
+                              (bulkBusy ? "Waiting…" : "Ready")}
                           </td>
                         </tr>
                       ))}
@@ -820,28 +961,41 @@ export default function IssueCertificate() {
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   {bulkBusy && (
                     <p className="text-sm text-slate-500">
-                      Processed {bulkProgress} of{" "}
-                      {bulkRows.filter((row) => row.input).length} records.
+                      Processed {bulkProgress} of {bulkRows.filter((row) => row.input).length} records.
+                      <span className="ml-2 text-xs text-slate-400">The job continues on the server even if you close this page.</span>
                     </p>
                   )}
-                  <button
-                    type="button"
-                    disabled={bulkBusy || !bulkRows.some((row) => row.input) || bulkJobId !== null}
-                    onClick={() => void handleBulkIssue()}
-                    className="ml-auto flex items-center gap-2 rounded-lg bg-brand px-5 py-2.5 text-sm font-medium text-white hover:bg-brand/90 disabled:opacity-50"
-                  >
-                    {bulkBusy && <Loader2 size={16} className="animate-spin" />}
-                    {bulkBusy ? `Processing ${bulkProgress}/${bulkRows.filter((row) => row.input).length}…` : "Queue valid rows"}
-                  </button>
-                  {bulkJobId !== null && !bulkBusy && (
+                  <div className="ml-auto flex items-center gap-2">
+                    {bulkBusy && (
+                      <button
+                        type="button"
+                        onClick={stopPolling}
+                        className="rounded-lg border border-slate-200 px-4 py-2.5 text-sm font-medium text-slate-600 hover:bg-slate-50"
+                      >
+                        Stop tracking
+                      </button>
+                    )}
                     <button
                       type="button"
-                      onClick={() => void handleResumeBulkJob()}
-                      className="rounded-lg border border-slate-200 px-4 py-2.5 text-sm font-medium text-navy hover:bg-slate-50"
+                      disabled={bulkBusy || !bulkRows.some((row) => row.input) || bulkJobId !== null}
+                      onClick={() => void handleBulkIssue()}
+                      className="flex items-center gap-2 rounded-lg bg-brand px-5 py-2.5 text-sm font-medium text-white hover:bg-brand/90 disabled:opacity-50"
                     >
-                      Refresh job #{bulkJobId}
+                      {bulkBusy && <Loader2 size={16} className="animate-spin" />}
+                      {bulkBusy
+                        ? `Processing ${bulkProgress}/${bulkRows.filter((row) => row.input).length}…`
+                        : "Queue valid rows"}
                     </button>
-                  )}
+                    {bulkJobId !== null && !bulkBusy && (
+                      <button
+                        type="button"
+                        onClick={() => void handleResumeBulkJob(bulkJobId)}
+                        className="rounded-lg border border-slate-200 px-4 py-2.5 text-sm font-medium text-navy hover:bg-slate-50"
+                      >
+                        Refresh job #{bulkJobId}
+                      </button>
+                    )}
+                  </div>
                 </div>
               </>
             )}
@@ -849,19 +1003,149 @@ export default function IssueCertificate() {
             <button
               type="button"
               onClick={() => {
+                stopPolling();
                 setBulkRows([]);
                 setBulkProgress(0);
                 setBulkError("");
                 setBulkJobId(null);
               }}
-              disabled={bulkBusy}
-              className="flex items-center gap-1 text-sm text-slate-500 hover:text-navy disabled:opacity-50"
+              disabled={false}
+              className="flex items-center gap-1 text-sm text-slate-500 hover:text-navy transition-colors"
             >
               <X size={14} /> Clear batch
             </button>
           </div>
         )}
       </div>
+
+      {bulkSummary && (
+        <div
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-[#000F3E]/50 p-4 backdrop-blur-sm"
+          onClick={closeBulkSummary}
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="bulk-completion-title"
+            className="max-h-[90vh] w-full max-w-2xl overflow-hidden rounded-2xl bg-white shadow-2xl"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="border-b border-slate-100 px-6 py-5">
+              <div className="flex items-start gap-3">
+                {bulkSummary.job.failedDocuments === 0 &&
+                bulkSummary.job.status === "completed" ? (
+                  <CheckCircle2 className="mt-0.5 shrink-0 text-emerald-600" size={22} />
+                ) : (
+                  <AlertTriangle className="mt-0.5 shrink-0 text-amber-600" size={22} />
+                )}
+                <div>
+                  <h2 id="bulk-completion-title" className="text-lg font-bold text-navy">
+                    {bulkSummary.job.failedDocuments === 0 &&
+                    bulkSummary.job.status === "completed"
+                      ? "Bulk upload complete"
+                      : "Bulk upload finished with issues"}
+                  </h2>
+                  <p className="mt-1 text-sm text-slate-500">
+                    Review the result for every row submitted in this batch.
+                  </p>
+                </div>
+              </div>
+              <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3">
+                <div className="rounded-xl bg-emerald-50 px-4 py-3">
+                  <p className="text-xs font-medium text-emerald-700">Created</p>
+                  <p className="mt-1 text-xl font-bold text-emerald-800">
+                    {bulkSummary.job.documents.filter((document) => document.status === "issued").length}
+                  </p>
+                </div>
+                <div className="rounded-xl bg-rose-50 px-4 py-3">
+                  <p className="text-xs font-medium text-rose-700">Failed</p>
+                  <p className="mt-1 text-xl font-bold text-rose-800">
+                    {bulkSummary.job.failedDocuments}
+                  </p>
+                </div>
+                {bulkSummary.invalidRows.length > 0 && (
+                  <div className="rounded-xl bg-slate-100 px-4 py-3">
+                    <p className="text-xs font-medium text-slate-600">Not submitted</p>
+                    <p className="mt-1 text-xl font-bold text-slate-700">
+                      {bulkSummary.invalidRows.length}
+                    </p>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="max-h-[52vh] space-y-2 overflow-y-auto px-6 py-4">
+              {bulkSummary.job.documents.map((document) => {
+                const row = bulkSummary.validRows[document.rowNumber - 1];
+                const succeeded = document.status === "issued";
+                return (
+                  <div
+                    key={document.id}
+                    className="flex items-start justify-between gap-4 rounded-xl border border-slate-100 px-4 py-3"
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-semibold text-navy">
+                        {row?.input.studentName ?? `Certificate row ${document.rowNumber}`}
+                      </p>
+                      <p className="mt-1 break-all text-xs text-slate-500">
+                        {document.certificateId
+                          ? `Certificate ID: ${document.certificateId}`
+                          : document.error ?? "No certificate was created."}
+                      </p>
+                      {row && (
+                        <p className="mt-1 text-xs text-slate-400">
+                          Spreadsheet row {row.line}
+                        </p>
+                      )}
+                    </div>
+                    <span
+                      className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold capitalize ${
+                        succeeded
+                          ? "bg-emerald-50 text-emerald-700"
+                          : "bg-rose-50 text-rose-700"
+                      }`}
+                    >
+                      {succeeded ? "Created" : "Failed"}
+                    </span>
+                  </div>
+                );
+              })}
+
+              {bulkSummary.invalidRows.length > 0 && (
+                <div className="pt-3">
+                  <h3 className="mb-2 text-sm font-semibold text-slate-600">
+                    Rows not submitted
+                  </h3>
+                  {bulkSummary.invalidRows.map((row) => (
+                    <div
+                      key={row.line}
+                      className="mb-2 rounded-xl border border-slate-100 bg-slate-50 px-4 py-3"
+                    >
+                      <p className="text-sm font-semibold text-navy">
+                        Row {row.line}: {row.input?.studentName || "Unnamed student"}
+                      </p>
+                      <p className="mt-1 text-xs text-rose-600">{row.error}</p>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="border-t border-slate-100 px-6 py-4">
+              <p className="mb-4 text-xs leading-5 text-slate-500">
+                Created certificates may still be awaiting blockchain registration. You can check their latest lifecycle status from the Certificates page.
+              </p>
+              <button
+                type="button"
+                onClick={closeBulkSummary}
+                className="w-full rounded-xl bg-brand px-4 py-3 text-sm font-semibold text-white transition-colors hover:bg-brand/90"
+              >
+                Return to bulk upload
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
     </div>
   );
 }

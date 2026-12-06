@@ -16,6 +16,7 @@ import {
   startBulkImportWorker,
   startInvitationOutboxWorker,
 } from "./services/credential-lifecycle.service.js";
+import { startCertificateRegistrationWorker } from "./services/certificate.service.js";
 import { pool } from "./db/index.js";
 
 const app = express();
@@ -55,7 +56,21 @@ const limiter = rateLimit({
   skip: (req) => req.method === "OPTIONS",
 });
 
+// Authenticated dashboard routes get a much more generous limit because
+// normal usage (page loads, polling, range changes) can easily exceed 120/15 min.
+const dashboardLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 600,
+  standardHeaders: "draft-8",
+  legacyHeaders: false,
+  skip: (req) => req.method === "OPTIONS",
+});
+
 app.use("/api", limiter);
+app.use("/api/issuer", dashboardLimiter);
+app.use("/api/holder", dashboardLimiter);
+app.use("/api/certificates", dashboardLimiter);
+app.use("/api/settings", dashboardLimiter);
 app.get("/api/health", async (_req, res) => {
   try {
     await pool.query("SELECT 1");
@@ -114,6 +129,8 @@ const PORT = Number(process.env.PORT ?? 5000);
 
 app.listen(PORT, () => {
   console.log(`🚀 Server running at: ${process.env.BACKEND_URL || `http://localhost:${PORT}`}`);
+  console.log(`✅ Backend connected successfully `);
   startInvitationOutboxWorker();
   startBulkImportWorker();
+  startCertificateRegistrationWorker();
 });

@@ -70,10 +70,6 @@ const RevokeCertificate = lazy(async () => {
 const FraudAlerts = lazy(() => import("./Components/IssuerDashComponents/Verifications/fraud&alerts"));
 const Analytics = lazy(() => import("./Components/IssuerDashComponents/Analytics/analytics"));
 const AuditLogs = lazy(() => import("./Components/IssuerDashComponents/AuditLogs/auditlogs"));
-const StudentsProvider = lazy(async () => {
-  const module = await import("./Components/IssuerDashComponents/Students/students");
-  return { default: module.StudentsProvider };
-});
 const Students = lazy(() => import("./Components/IssuerDashComponents/Students/students"));
 const IssuerRecipients = lazy(() => import("./Components/IssuerDashComponents/Students/IssuerRecipients"));
 const IssuerClaims = lazy(() => import("./Components/IssuerDashComponents/Students/IssuerClaims"));
@@ -286,23 +282,8 @@ export default function App() {
         <Route path="audit-logs" element={<AuditLogs />} />
 
         {/* Students */}
-        <Route
-          path="students"
-          element={
-            <StudentsProvider>
-              <Students />
-            </StudentsProvider>
-          }
-        />
-
-        <Route
-          path="students/:studentId"
-          element={
-            <StudentsProvider>
-              <StudentCertificateHistory />
-            </StudentsProvider>
-          }
-        />
+        <Route path="students" element={<Students />} />
+        <Route path="students/:recipientId" element={<StudentCertificateHistory />} />
         <Route path="recipients" element={<IssuerRecipients />} />
         <Route path="claims" element={<IssuerClaims />} />
 

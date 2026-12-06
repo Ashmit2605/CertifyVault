@@ -136,7 +136,12 @@ export function getCertificateOnChainId(certificateId: string): string {
 export async function registerCertificateOnChain(
   certificateId: string,
   certificateHash: string,
-  onSubmitted: (transactionHash: string) => Promise<void>,
+  onSubmitted: (
+    transactionHash: string,
+    network: string,
+    contractAddress: string,
+  ) => Promise<void>,
+  waitForConfirmation = true,
 ): Promise<BlockchainTransactionResult> {
   const { settings, provider, contract } = await getRegistry();
   const onChainId = getCertificateOnChainId(certificateId);
@@ -164,7 +169,20 @@ export async function registerCertificateOnChain(
 
   const transaction = await contract
     .getFunction("registerCertificate")(onChainId, digest);
-  await onSubmitted(transaction.hash);
+  await onSubmitted(
+    transaction.hash,
+    settings.network,
+    settings.contractAddress,
+  );
+
+  if (!waitForConfirmation) {
+    return {
+      transactionHash: transaction.hash,
+      blockNumber: null,
+      network: settings.network,
+      contractAddress: settings.contractAddress,
+    };
+  }
 
   const receipt = await transaction.wait(settings.confirmations);
   if (!receipt) {
