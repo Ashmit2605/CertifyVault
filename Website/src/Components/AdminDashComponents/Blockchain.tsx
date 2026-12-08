@@ -1,115 +1,142 @@
-import { Activity, Blocks, CheckCircle2, Cpu, Database, ShieldCheck} from "lucide-react";
+import { useAuth } from "@clerk/clerk-react";
+import { useEffect, useState } from "react";
+import { CheckCircle2, ChevronLeft, ChevronRight, CircleDashed, CircleX, FileCheck2 } from "lucide-react";
+import AdminPageState from "./AdminPageState";
+import {
+  formatAdminDate,
+  getAdminBlockchainSnapshot,
+  type AdminBlockchainSnapshot,
+} from "../../utils/adminDashboardApi";
 
-const nodeStats = [
-  { label: "Network health", value: "99.98%", icon: Activity, tone: "emerald" },
-  { label: "Avg block time", value: "2.3s", icon: Blocks, tone: "sky" },
-  { label: "Validators", value: "18", icon: Cpu, tone: "violet" },
-  { label: "Ledger size", value: "3.8 TB", icon: Database, tone: "amber" },
-];
+const statDefinitions = [
+  { key: "confirmed", label: "Confirmed", icon: CheckCircle2, tone: "emerald" },
+  { key: "pending", label: "Pending", icon: CircleDashed, tone: "amber" },
+  { key: "failed", label: "Failed", icon: CircleX, tone: "rose" },
+  { key: "notSubmitted", label: "Not submitted", icon: FileCheck2, tone: "sky" },
+] as const;
 
-const recentBlocks = [
-  { height: "3,284,912", hash: "0x7E2C…50AF", txn: "142", status: "Finalized" },
-  { height: "3,284,911", hash: "0x8A4F…1C8D", txn: "124", status: "Finalized" },
-  { height: "3,284,910", hash: "0xCC84…E1F5", txn: "156", status: "Pending" },
-  { height: "3,284,909", hash: "0x5B27…AA0D", txn: "98", status: "Finalized" },
-];
+const toneClasses: Record<string, string> = {
+  emerald: "bg-emerald-100 text-emerald-700",
+  amber: "bg-amber-100 text-amber-700",
+  rose: "bg-rose-100 text-rose-700",
+  sky: "bg-sky-100 text-sky-700",
+};
 
 const statusClasses: Record<string, string> = {
-  Finalized: "bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200",
-  Pending: "bg-amber-50 text-amber-700 ring-1 ring-amber-200",
+  confirmed: "bg-emerald-50 text-emerald-700",
+  submitted: "bg-amber-50 text-amber-700",
+  failed: "bg-rose-50 text-rose-700",
+  not_submitted: "bg-slate-100 text-slate-700",
 };
 
 export default function AdminBlockchain() {
+  const { getToken } = useAuth();
+  const [data, setData] = useState<AdminBlockchainSnapshot | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [retry, setRetry] = useState(0);
+  const [page, setPage] = useState(1);
+
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      setLoading(true);
+      setError("");
+      try {
+        const token = await getToken();
+        if (!token) throw new Error("Unable to establish a secure session.");
+        const snapshot = await getAdminBlockchainSnapshot(token, page);
+        if (active) setData(snapshot);
+      } catch (loadError) {
+        if (active) setError(loadError instanceof Error ? loadError.message : "Unable to load blockchain registration data.");
+      } finally {
+        if (active) setLoading(false);
+      }
+    })();
+    return () => { active = false; };
+  }, [getToken, page, retry]);
+
+  if (loading || error || !data) {
+    return <AdminPageState loading={loading} error={error} onRetry={() => setRetry((value) => value + 1)} />;
+  }
+
   return (
     <div className="space-y-6" style={{ fontFamily: "'Figtree', sans-serif" }}>
-      <div className="rounded-3xl border border-slate-200 bg-white p-4 sm:p-6 shadow-sm shadow-slate-200/50">
-        <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
-          <div>
-            <p className="text-xs font-semibold uppercase tracking-[0.2em] text-sky-600">Blockchain</p>
-            <h2 className="mt-2 text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">Distributed ledger</h2>
-            <p className="mt-2 text-sm text-slate-600">Monitor network health, validator performance, and the latest chain activity.</p>
-          </div>
-        </div>
+      <div className="rounded-3xl border border-slate-200 bg-white p-4 shadow-sm shadow-slate-200/50 sm:p-6">
+        <p className="text-xs font-semibold uppercase tracking-[0.2em] text-sky-600">Blockchain</p>
+        <h2 className="mt-2 text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">Credential registration status</h2>
+        <p className="mt-2 text-sm text-slate-600">Blockchain counts and recent credential registrations from the certificate records.</p>
       </div>
 
-      <div className="grid gap-4 grid-cols-2 xl:grid-cols-4">
-        {nodeStats.map(({ label, value, icon: Icon, tone }) => (
-          <div key={label} className="rounded-2xl border border-slate-200 bg-white p-3 sm:p-4 shadow-sm shadow-slate-200/50">
-            <div className="flex items-center justify-between">
-              <div className={`inline-flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-xl flex-shrink-0 ${tone === "emerald" ? "bg-emerald-100 text-emerald-700" : tone === "sky" ? "bg-sky-100 text-sky-700" : tone === "violet" ? "bg-violet-100 text-violet-700" : "bg-amber-100 text-amber-700"}`}>
-                <Icon className="h-4 w-4 sm:h-5 sm:w-5" />
-              </div>
-            </div>
-            <div className="mt-4 sm:mt-5 text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">{value}</div>
-            <div className="mt-1 text-xs sm:text-sm font-medium text-slate-600">{label}</div>
+      <div className="grid grid-cols-2 gap-4 xl:grid-cols-4">
+        {statDefinitions.map(({ key, label, icon: Icon, tone }) => (
+          <div key={key} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm shadow-slate-200/50">
+            <div className={`inline-flex h-10 w-10 items-center justify-center rounded-xl ${toneClasses[tone]}`}><Icon className="h-5 w-5" /></div>
+            <div className="mt-5 text-3xl font-bold tracking-tight text-slate-900">{data.stats[key].toLocaleString()}</div>
+            <div className="mt-1 text-sm font-medium text-slate-600">{label}</div>
           </div>
         ))}
       </div>
 
-      <div className="grid gap-6 xl:grid-cols-[1.1fr_0.9fr]">
-        <div className="rounded-3xl border border-slate-200 bg-white p-4 sm:p-5 shadow-sm shadow-slate-200/50">
-          <div className="flex items-center justify-between">
-            <div>
-              <h3 className="text-lg font-semibold text-slate-900">Latest blocks</h3>
-              <p className="text-sm text-slate-500">Most recent ledger entries</p>
-            </div>
-            <ShieldCheck className="h-5 w-5 text-emerald-600 flex-shrink-0" />
-          </div>
-
-          <div className="mt-5 overflow-x-auto rounded-2xl border border-slate-200">
-            <table className="min-w-[520px] w-full divide-y divide-slate-200 text-left">
-              <thead className="bg-slate-50 text-xs font-semibold uppercase tracking-[0.14em] text-slate-500">
-                <tr>
-                  <th className="whitespace-nowrap px-4 py-4">Height</th>
-                  <th className="whitespace-nowrap px-4 py-4">Hash</th>
-                  <th className="whitespace-nowrap px-4 py-4">Txns</th>
-                  <th className="whitespace-nowrap px-4 py-4">Status</th>
+      <section className="rounded-3xl border border-slate-200 bg-white p-4 shadow-sm shadow-slate-200/50 sm:p-5">
+        <div>
+          <h3 className="text-lg font-semibold text-slate-900">Recent registrations</h3>
+          <p className="text-sm text-slate-500">Latest certificate records and their recorded chain references.</p>
+        </div>
+        <div className="mt-5 overflow-x-auto rounded-2xl border border-slate-200">
+          <table className="min-w-[720px] w-full divide-y divide-slate-200 text-left">
+            <thead className="bg-slate-50 text-xs font-semibold uppercase tracking-[0.14em] text-slate-500">
+              <tr><th className="px-4 py-4">Certificate</th><th className="px-4 py-4">Transaction</th><th className="px-4 py-4">Block</th><th className="px-4 py-4">Status</th><th className="px-4 py-4">Updated</th></tr>
+            </thead>
+            <tbody className="divide-y divide-slate-200 bg-white text-sm text-slate-700">
+              {data.recentRegistrations.map((record) => (
+                <tr key={record.id}>
+                  <td className="px-4 py-4 font-mono font-medium text-slate-800">{record.certificateId}</td>
+                  <td className="max-w-56 truncate px-4 py-4 font-mono text-slate-600" title={record.blockchainTxHash ?? undefined}>{record.blockchainTxHash ?? "—"}</td>
+                  <td className="px-4 py-4 text-slate-600">{record.blockchainBlockNumber ?? "—"}</td>
+                  <td className="px-4 py-4">
+                    <span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-medium ${statusClasses[record.registrationStatus] ?? "bg-slate-100 text-slate-700"}`}>
+                      {record.registrationStatus.replaceAll("_", " ")}
+                    </span>
+                  </td>
+                  <td className="px-4 py-4">{formatAdminDate(record.updatedAt)}</td>
                 </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-200 bg-white text-sm text-slate-700">
-                {recentBlocks.map((block) => (
-                  <tr key={block.height} className="hover:bg-slate-50/80">
-                    <td className="whitespace-nowrap px-4 py-4 font-semibold text-slate-800">{block.height}</td>
-                    <td className="whitespace-nowrap px-4 py-4 font-mono text-slate-600">{block.hash}</td>
-                    <td className="whitespace-nowrap px-4 py-4 text-slate-600">{block.txn}</td>
-                    <td className="whitespace-nowrap px-4 py-4">
-                      <span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-medium ${statusClasses[block.status]}`}>
-                        {block.status}
-                      </span>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+              ))}
+              {data.recentRegistrations.length === 0 && (
+                <tr><td className="px-4 py-6 text-center text-slate-500" colSpan={5}>No credential registrations have been recorded.</td></tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+        <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <p className="text-sm text-slate-500">
+            {data.pagination.total === 0
+              ? "No registrations"
+              : `Showing ${(data.pagination.page - 1) * data.pagination.pageSize + 1}–${(data.pagination.page - 1) * data.pagination.pageSize + data.recentRegistrations.length} of ${data.pagination.total} registrations`}
+          </p>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setPage(data.pagination.page - 1)}
+              disabled={data.pagination.page <= 1}
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <ChevronLeft className="h-4 w-4" /> Previous
+            </button>
+            <span className="min-w-20 text-center text-sm text-slate-600">
+              Page {data.pagination.page} of {Math.max(data.pagination.totalPages, 1)}
+            </span>
+            <button
+              type="button"
+              onClick={() => setPage(data.pagination.page + 1)}
+              disabled={data.pagination.page >= data.pagination.totalPages}
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              Next <ChevronRight className="h-4 w-4" />
+            </button>
           </div>
         </div>
-
-        <div className="rounded-3xl border border-slate-200 bg-white p-4 sm:p-5 shadow-sm shadow-slate-200/50">
-          <div className="flex items-center justify-between">
-            <div>
-              <h3 className="text-lg font-semibold text-slate-900">Consensus</h3>
-              <p className="text-sm text-slate-500">Node validation snapshot</p>
-            </div>
-            <CheckCircle2 className="h-5 w-5 text-emerald-600 flex-shrink-0" />
-          </div>
-
-          <div className="mt-5 space-y-4">
-            {[
-              { label: "Validator quorum", value: "18/18", measure: "Healthy" },
-              { label: "Sync status", value: "100%", measure: "Synchronized" },
-              { label: "Failed nodes", value: "0", measure: "No issues" },
-            ].map(({ label, value, measure }) => (
-              <div key={label} className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
-                <div className="flex items-center justify-between gap-3">
-                  <span className="text-sm text-slate-600">{label}</span>
-                  <span className="text-lg font-bold text-slate-900">{value}</span>
-                </div>
-                <div className="mt-2 text-xs font-medium text-emerald-700">{measure}</div>
-              </div>
-            ))}
-          </div>
-        </div>
-      </div>
+      </section>
     </div>
   );
 }

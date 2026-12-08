@@ -6,6 +6,7 @@ import {
   eq,
   gte,
   ilike,
+  inArray,
   isNotNull,
   lt,
   or,
@@ -798,15 +799,28 @@ export async function retryCertificateRegistration(
       409,
     );
   }
-  if (
-    certificate.registrationStatus === "submitted" &&
-    certificate.blockchainTxHash
-  ) {
+  if (certificate.blockchainTxHash) {
     const confirmation = await getTransactionConfirmation(
       certificate.blockchainTxHash,
     );
     if (confirmation.status === "pending") {
-      return certificateResponse(certificate);
+      await db
+        .update(certificates)
+        .set({
+          status: "pending_registration",
+          registrationStatus: "submitted",
+          updatedAt: new Date(),
+        })
+        .where(
+          and(
+            eq(certificates.id, certificate.id),
+            inArray(certificates.status, [
+              "registration_failed",
+              "pending_registration",
+            ]),
+          ),
+        );
+      return certificateResponse(await getCertificateRow(certificate.id));
     }
     if (confirmation.status === "confirmed") {
       const proof = await getCertificateProofFromChain(certificateId);
@@ -833,8 +847,10 @@ export async function retryCertificateRegistration(
           .where(
             and(
               eq(certificates.id, certificate.id),
-              eq(certificates.status, "pending_registration"),
-              eq(certificates.registrationStatus, "submitted"),
+              inArray(certificates.status, [
+                "registration_failed",
+                "pending_registration",
+              ]),
             ),
           )
           .returning({ id: certificates.id });
@@ -851,17 +867,6 @@ export async function retryCertificateRegistration(
       });
       return certificateResponse(await getCertificateRow(certificate.id));
     }
-
-    await db
-      .update(certificates)
-      .set({
-        status: "registration_failed",
-        registrationStatus: "failed",
-        updatedAt: new Date(),
-      })
-      .where(eq(certificates.id, certificate.id));
-  } else if (certificate.registrationStatus === "submitted") {
-    return certificateResponse(certificate);
   }
 
   await db
@@ -869,6 +874,8 @@ export async function retryCertificateRegistration(
     .set({
       status: "pending_registration",
       registrationStatus: "not_submitted",
+      blockchainTxHash: null,
+      blockchainBlockNumber: null,
       updatedAt: new Date(),
     })
     .where(eq(certificates.id, certificate.id));

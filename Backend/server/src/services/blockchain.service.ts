@@ -1,10 +1,14 @@
 import {
   Contract,
   JsonRpcProvider,
+  NonceManager,
   Wallet,
   keccak256,
   toUtf8Bytes,
 } from "ethers";
+import { createSerializedTaskRunner } from "./serialized-task.js";
+
+const submitTransactionInOrder = createSerializedTaskRunner();
 
 const registryAbi = [
   "function certificates(bytes32) view returns (bytes32 fileHash, address issuer, uint64 registeredAt, bool revoked)",
@@ -78,17 +82,35 @@ function getBlockchainSettings() {
   };
 }
 
-async function getRegistry() {
-  const settings = getBlockchainSettings();
-  const provider = new JsonRpcProvider(settings.rpcUrl);
-  const connectedChain = await provider.getNetwork();
-  if (connectedChain.chainId !== BigInt(settings.chainId)) {
-    throw new Error("Blockchain provider connected to an unexpected network.");
-  }
-  const wallet = new Wallet(settings.privateKey, provider);
-  const contract = new Contract(settings.contractAddress, registryAbi, wallet);
+type Registry = {
+  settings: ReturnType<typeof getBlockchainSettings>;
+  provider: JsonRpcProvider;
+  signer: NonceManager;
+  contract: Contract;
+};
 
-  return { settings, provider, contract };
+let registryPromise: Promise<Registry> | undefined;
+
+async function getRegistry(): Promise<Registry> {
+  if (registryPromise) return registryPromise;
+
+  const pending = (async () => {
+    const settings = getBlockchainSettings();
+    const provider = new JsonRpcProvider(settings.rpcUrl);
+    const connectedChain = await provider.getNetwork();
+    if (connectedChain.chainId !== BigInt(settings.chainId)) {
+      throw new Error("Blockchain provider connected to an unexpected network.");
+    }
+    const signer = new NonceManager(new Wallet(settings.privateKey, provider));
+    const contract = new Contract(settings.contractAddress, registryAbi, signer);
+
+    return { settings, provider, signer, contract };
+  })();
+  registryPromise = pending;
+  void pending.catch(() => {
+    if (registryPromise === pending) registryPromise = undefined;
+  });
+  return pending;
 }
 
 function getReadOnlySettings() {
@@ -143,7 +165,7 @@ export async function registerCertificateOnChain(
   ) => Promise<void>,
   waitForConfirmation = true,
 ): Promise<BlockchainTransactionResult> {
-  const { settings, provider, contract } = await getRegistry();
+  const { settings, provider, signer, contract } = await getRegistry();
   const onChainId = getCertificateOnChainId(certificateId);
   const digest = `0x${certificateHash}`;
   const existing = (await contract
@@ -167,8 +189,15 @@ export async function registerCertificateOnChain(
     };
   }
 
-  const transaction = await contract
-    .getFunction("registerCertificate")(onChainId, digest);
+  const transaction = await submitTransactionInOrder(async () => {
+    try {
+      return await contract
+        .getFunction("registerCertificate")(onChainId, digest);
+    } catch (error) {
+      signer.reset();
+      throw error;
+    }
+  });
   await onSubmitted(
     transaction.hash,
     settings.network,
@@ -209,7 +238,7 @@ export async function revokeCertificateOnChain(
   certificateId: string,
   onSubmitted: (transactionHash: string) => Promise<void>,
 ): Promise<BlockchainTransactionResult> {
-  const { settings, provider, contract } = await getRegistry();
+  const { settings, provider, signer, contract } = await getRegistry();
   const onChainId = getCertificateOnChainId(certificateId);
   const proof = (await contract
     .getFunction("certificates")(onChainId)) as readonly [
@@ -230,8 +259,14 @@ export async function revokeCertificateOnChain(
       alreadyRevoked: true,
     };
   }
-  const transaction = await contract
-    .getFunction("revokeCertificate")(onChainId);
+  const transaction = await submitTransactionInOrder(async () => {
+    try {
+      return await contract.getFunction("revokeCertificate")(onChainId);
+    } catch (error) {
+      signer.reset();
+      throw error;
+    }
+  });
   await onSubmitted(transaction.hash);
 
   const receipt = await transaction.wait(settings.confirmations);
@@ -295,7 +330,12 @@ export async function getTransactionConfirmation(transactionHash: string) {
   try {
     const { provider } = await getReadOnlyRegistry();
     const receipt = await provider.getTransactionReceipt(transactionHash);
-    if (!receipt) return { status: "pending" as const, blockNumber: null };
+    if (!receipt) {
+      const transaction = await provider.getTransaction(transactionHash);
+      return transaction
+        ? { status: "pending" as const, blockNumber: null }
+        : { status: "not_found" as const, blockNumber: null };
+    }
     if (receipt.status !== 1) {
       return {
         status: "failed" as const,

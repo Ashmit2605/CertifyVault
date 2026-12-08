@@ -1417,14 +1417,21 @@ async function processSingleDocument(
 ) {
   try {
     const [existing] = await db
-      .select({ id: certificates.id })
+      .select({ id: certificates.id, status: certificates.status })
       .from(certificates)
       .where(eq(certificates.bulkImportDocumentId, documentId))
       .limit(1);
     if (existing) {
       await db
         .update(bulkImportDocuments)
-        .set({ status: "issued", certificateRowId: existing.id, error: null, updatedAt: new Date() })
+        .set({
+          status: existing.status === "registration_failed" ? "failed" : "issued",
+          certificateRowId: existing.id,
+          error: existing.status === "registration_failed"
+            ? "Blockchain registration failed. Retry this certificate from the Certificates page."
+            : null,
+          updatedAt: new Date(),
+        })
         .where(eq(bulkImportDocuments.id, documentId));
     } else {
       const parsed = importIssueInput(input);
@@ -1436,7 +1443,14 @@ async function processSingleDocument(
       });
       await db
         .update(bulkImportDocuments)
-        .set({ status: "issued", certificateRowId: certificate.id, error: null, updatedAt: new Date() })
+        .set({
+          status: certificate.status === "registration_failed" ? "failed" : "issued",
+          certificateRowId: certificate.id,
+          error: certificate.status === "registration_failed"
+            ? "Blockchain registration failed. Retry this certificate from the Certificates page."
+            : null,
+          updatedAt: new Date(),
+        })
         .where(eq(bulkImportDocuments.id, documentId));
     }
   } catch (error) {
@@ -1470,7 +1484,7 @@ export async function processBulkImportOnce() {
     .limit(20);
   for (const document of stale) {
     const [alreadyIssued] = await db
-      .select({ id: certificates.id })
+      .select({ id: certificates.id, status: certificates.status })
       .from(certificates)
       .where(eq(certificates.bulkImportDocumentId, document.id))
       .limit(1);
@@ -1478,7 +1492,14 @@ export async function processBulkImportOnce() {
       .update(bulkImportDocuments)
       .set(
         alreadyIssued
-          ? { status: "issued", certificateRowId: alreadyIssued.id, error: null, updatedAt: now }
+          ? {
+              status: alreadyIssued.status === "registration_failed" ? "failed" : "issued",
+              certificateRowId: alreadyIssued.id,
+              error: alreadyIssued.status === "registration_failed"
+                ? "Blockchain registration failed. Retry this certificate from the Certificates page."
+                : null,
+              updatedAt: now,
+            }
           : { status: "queued", updatedAt: now },
       )
       .where(eq(bulkImportDocuments.id, document.id));
