@@ -4,6 +4,7 @@ import rateLimit from "express-rate-limit";
 import "dotenv/config";
 
 import authRoutes from "./routes/auth.routes.js";
+import adminRoutes from "./routes/admin.routes.js";
 import blockchainRoutes from "./routes/blockchain.routes.js";
 import certificateRoutes from "./routes/certificate.routes.js";
 import issuerRoutes from "./routes/issuer.routes.js";
@@ -69,6 +70,7 @@ const dashboardLimiter = rateLimit({
 app.use("/api", limiter);
 app.use("/api/issuer", dashboardLimiter);
 app.use("/api/holder", dashboardLimiter);
+app.use("/api/admin", dashboardLimiter);
 app.use("/api/certificates", dashboardLimiter);
 app.use("/api/settings", dashboardLimiter);
 app.get("/api/health", async (_req, res) => {
@@ -82,6 +84,7 @@ app.get("/api/health", async (_req, res) => {
 });
 
 app.use("/api/auth", authRoutes);
+app.use("/api/admin", adminRoutes);
 app.use("/api/certificates", certificateRoutes);
 app.use("/api/issuer", issuerRoutes);
 app.use("/api/holder", holderRoutes);

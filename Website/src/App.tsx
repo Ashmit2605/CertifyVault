@@ -103,7 +103,6 @@ const AdminDashLayout = lazy(() => import("./Pages/AdminDashLayout/AdminDashLayo
 const AdminOverview = lazy(() => import("./Components/AdminDashComponents/Overview"));
 const AdminIssuers = lazy(() => import("./Components/AdminDashComponents/Issuers"));
 const AdminVerifiers = lazy(() => import("./Components/AdminDashComponents/Verifiers"));
-const AdminVerification = lazy(() => import("./Components/AdminDashComponents/Verification"));
 const AdminFraud = lazy(() => import("./Components/AdminDashComponents/Fraud"));
 const AdminBlockchain = lazy(() => import("./Components/AdminDashComponents/Blockchain"));
 const AdminHealth = lazy(() => import("./Components/AdminDashComponents/Health"));
@@ -303,7 +302,6 @@ export default function App() {
         <Route index element={<AdminOverview />} />
         <Route path="issuers" element={<AdminIssuers />} />
         <Route path="verifiers" element={<AdminVerifiers />} />
-        <Route path="verification" element={<AdminVerification />} />
         <Route path="fraud" element={<AdminFraud />} />
         <Route path="blockchain" element={<AdminBlockchain />} />
         <Route path="health" element={<AdminHealth />} />

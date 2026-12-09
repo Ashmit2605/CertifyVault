@@ -2,7 +2,6 @@ import React, { useState, useEffect } from "react";
 import {
   LayoutGrid,
   FileStack,
-  ShieldCheck,
   BadgeCheck,
   ShieldAlert,
   Boxes,
@@ -81,13 +80,6 @@ const NAV_ITEMS: NavItem[] = [
     label: "Verifiers",
     icon: BadgeCheck,
     path: "/admindashboard/verifiers"
-  },
-
-  {
-    key: "verification",
-    label: "Verification Activity",
-    icon: ShieldCheck,
-    path: "/admindashboard/verification"
   },
 
   {
