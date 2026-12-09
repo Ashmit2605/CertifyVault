@@ -55,7 +55,6 @@ const navGroups: NavGroup[] = [
     title: "Verification",
     icon: ShieldCheck,
     children: [
-      { title: "Verification", path: "/issuerdashboard/verification", icon: ShieldCheck },
       { title: "Revocations", path: "/issuerdashboard/revocations", icon: Ban },
       { title: "Fraud & Alerts", path: "/issuerdashboard/fraud-alerts", icon: AlertTriangle },
     ],

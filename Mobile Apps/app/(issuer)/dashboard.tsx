@@ -37,7 +37,6 @@ const stats: {
 
 const quickActions: { icon: IoniconsName; label: string; route: string; tint: string }[] = [
   { icon: 'add-circle-outline', label: 'Issue Certificate', route: '/(issuer)/issue', tint: Brand.blue },
-  { icon: 'scan-outline', label: 'Scan & Verify', route: '/(issuer)/verify', tint: Brand.blue },
   { icon: 'notifications-outline', label: 'View Alerts', route: '/(issuer)/alert', tint: Brand.blue },
 ]
 
