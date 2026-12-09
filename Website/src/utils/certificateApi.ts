@@ -535,9 +535,10 @@ export async function getIssuerCertificateStats(
 
 export async function getIssuerAuditLogs(
   token: string,
+  limit = 100,
 ): Promise<CertificateAuditRecord[]> {
   const data = getData(
-    await certificateRequest("/issuer/audit-logs?limit=8", token),
+    await certificateRequest(`/issuer/audit-logs?limit=${limit}`, token),
   );
   if (!Array.isArray(data.logs)) {
     throw new Error("The issuer service returned an invalid audit log list.");

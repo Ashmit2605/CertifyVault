@@ -1,173 +1,242 @@
-import { useMemo, useState } from "react";
-import {
-  Search, ChevronDown, Download, CheckCircle2, XCircle, Monitor,
-} from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { useAuth } from "@clerk/clerk-react";
+import { ChevronLeft, ChevronRight, Download, Search } from "lucide-react";
 import { PageHeader } from "../../../Pages/IssuerDashLayout/IssuerDashLayout";
+import {
+  getIssuerAuditLogs,
+  type CertificateAuditRecord,
+} from "../../../utils/certificateApi";
 
-/* ══════════════════════════════════════════════════════
-   1. TYPES & MOCK DATA
-   "For a serious product, this is important."
-   ══════════════════════════════════════════════════════ */
+const AUDIT_LOG_LIMIT = 100;
+const PAGE_SIZE = 10;
 
-type LogResult = "Success" | "Failed";
-
-interface AuditLogEntry {
-  id: string;
-  who: string;        // WHO
-  what: string;        // WHAT
-  when: string;        // WHEN
-  ip: string;
-  device: string;      // IP / DEVICE
-  result: LogResult;   // RESULT
+function csvCell(value: string) {
+  return `"${value.replaceAll('"', '""')}"`;
 }
 
-// 🔧 Replace with GET /api/issuer/audit-logs
-const MOCK_LOGS: AuditLogEntry[] = [
-  { id: "LOG-9001", who: "Admin A", what: "Issued certificate CV-2026-1023", when: "12 Aug 2026, 10:42 AM", ip: "203.0.113.42", device: "Chrome · Windows", result: "Success" },
-  { id: "LOG-9000", who: "Admin B", what: "Revoked certificate CV-2026-0981", when: "12 Aug 2026, 11:13 AM", ip: "198.51.100.7", device: "Safari · macOS", result: "Success" },
-  { id: "LOG-8998", who: "Admin A", what: "Updated Degree Certificate template", when: "12 Aug 2026, 09:20 AM", ip: "203.0.113.42", device: "Chrome · Windows", result: "Success" },
-  { id: "LOG-8991", who: "Unknown", what: "Login attempt", when: "11 Aug 2026, 11:58 PM", ip: "45.33.12.90", device: "Chrome · Android", result: "Failed" },
-  { id: "LOG-8987", who: "Admin C", what: "Added student Rohan Mehta", when: "11 Aug 2026, 04:05 PM", ip: "192.0.2.15", device: "Edge · Windows", result: "Success" },
-  { id: "LOG-8980", who: "Admin B", what: "Changed verification retention settings", when: "11 Aug 2026, 02:30 PM", ip: "198.51.100.7", device: "Safari · macOS", result: "Success" },
-  { id: "LOG-8975", who: "Admin A", what: "Exported analytics report", when: "10 Aug 2026, 11:47 AM", ip: "203.0.113.42", device: "Chrome · Windows", result: "Success" },
-  { id: "LOG-8970", who: "Admin C", what: "Login attempt", when: "10 Aug 2026, 09:02 AM", ip: "192.0.2.15", device: "Edge · Windows", result: "Failed" },
-];
-
-const ACTION_FILTERS = ["All actions", "Issued", "Revoked", "Login", "Settings", "Template", "Student", "Export"] as const;
-const RESULT_FILTERS = ["All results", "Success", "Failed"] as const;
-
-function actionCategory(what: string) {
-  if (/issued/i.test(what)) return "Issued";
-  if (/revoked/i.test(what)) return "Revoked";
-  if (/login/i.test(what)) return "Login";
-  if (/settings/i.test(what)) return "Settings";
-  if (/template/i.test(what)) return "Template";
-  if (/student/i.test(what)) return "Student";
-  if (/export/i.test(what)) return "Export";
-  return "Other";
+function formatAuditDate(value: string) {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
 }
 
-/* ══════════════════════════════════════════════════════
-   2. SMALL UI PIECES
-   ══════════════════════════════════════════════════════ */
-
-function ResultPill({ result }: { result: LogResult }) {
-  return result === "Success" ? (
-    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-600">
-      <CheckCircle2 size={13} /> Success
-    </span>
-  ) : (
-    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-rose-50 text-rose-500">
-      <XCircle size={13} /> Failed
-    </span>
+function exportAuditLogs(logs: CertificateAuditRecord[]) {
+  const rows = [
+    ["Action", "Certificate", "Time", "Metadata"],
+    ...logs.map((log) => [
+      log.action,
+      log.certificateId,
+      log.createdAt,
+      log.metadata == null ? "" : JSON.stringify(log.metadata),
+    ]),
+  ];
+  const csv = rows.map((row) => row.map(csvCell).join(",")).join("\r\n");
+  const url = URL.createObjectURL(
+    new Blob([csv], { type: "text/csv;charset=utf-8" }),
   );
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = "certifyvault-issuer-audit-log.csv";
+  document.body.append(anchor);
+  anchor.click();
+  anchor.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 0);
 }
-
-function Dropdown<T extends string>({
-  value, options, onChange,
-}: {
-  value: T;
-  options: readonly T[];
-  onChange: (v: T) => void;
-}) {
-  return (
-    <div className="relative">
-      <select
-        value={value}
-        onChange={(e) => onChange(e.target.value as T)}
-        className="pl-3 pr-8 py-2 rounded-lg bg-brand-light text-sm font-medium text-navy outline-none appearance-none cursor-pointer"
-      >
-        {options.map((o) => (
-          <option key={o}>{o}</option>
-        ))}
-      </select>
-      <ChevronDown size={14} className="absolute right-2.5 top-2.5 text-slate-400 pointer-events-none" />
-    </div>
-  );
-}
-
-/* ══════════════════════════════════════════════════════
-   3. AUDIT LOGS PAGE (default export — route: /issuerdashboard/audit-logs)
-   ══════════════════════════════════════════════════════ */
 
 export default function AuditLogs() {
+  const { getToken } = useAuth();
+  const [logs, setLogs] = useState<CertificateAuditRecord[]>([]);
   const [query, setQuery] = useState("");
-  const [actionFilter, setActionFilter] = useState<(typeof ACTION_FILTERS)[number]>("All actions");
-  const [resultFilter, setResultFilter] = useState<(typeof RESULT_FILTERS)[number]>("All results");
+  const [actionFilter, setActionFilter] = useState("All actions");
+  const [page, setPage] = useState(1);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [retry, setRetry] = useState(0);
 
-  const filtered = useMemo(() => {
-    return MOCK_LOGS.filter((log) => {
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      setLoading(true);
+      setError("");
+      try {
+        const token = await getToken();
+        if (!token) throw new Error("Your secure session is unavailable.");
+        const records = await getIssuerAuditLogs(token, AUDIT_LOG_LIMIT);
+        if (active) setLogs(records);
+      } catch (loadError) {
+        if (active) {
+          setError(
+            loadError instanceof Error
+              ? loadError.message
+              : "Audit logs could not be loaded.",
+          );
+        }
+      } finally {
+        if (active) setLoading(false);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [getToken, retry]);
+
+  const actions = useMemo(
+    () => [...new Set(logs.map((log) => log.action))].sort(),
+    [logs],
+  );
+  const filteredLogs = useMemo(() => {
+    const normalizedQuery = query.trim().toLowerCase();
+    return logs.filter((log) => {
       const matchesQuery =
-        query.trim() === "" ||
-        log.who.toLowerCase().includes(query.toLowerCase()) ||
-        log.what.toLowerCase().includes(query.toLowerCase());
-      const matchesAction = actionFilter === "All actions" || actionCategory(log.what) === actionFilter;
-      const matchesResult = resultFilter === "All results" || log.result === resultFilter;
-      return matchesQuery && matchesAction && matchesResult;
+        !normalizedQuery ||
+        log.action.toLowerCase().includes(normalizedQuery) ||
+        log.certificateId.toLowerCase().includes(normalizedQuery) ||
+        JSON.stringify(log.metadata ?? {}).toLowerCase().includes(normalizedQuery);
+      const matchesAction =
+        actionFilter === "All actions" || log.action === actionFilter;
+      return matchesQuery && matchesAction;
     });
-  }, [query, actionFilter, resultFilter]);
-
-  const handleExport = () => {
-    // 🔧 Replace with a real CSV export — either build it client-side from `filtered`
-    // or call GET /api/issuer/audit-logs/export for a server-generated file.
-  };
+  }, [actionFilter, logs, query]);
+  const pageCount = Math.max(1, Math.ceil(filteredLogs.length / PAGE_SIZE));
+  const currentPage = Math.min(page, pageCount);
+  const visibleLogs = filteredLogs.slice(
+    (currentPage - 1) * PAGE_SIZE,
+    currentPage * PAGE_SIZE,
+  );
 
   return (
     <div className="bg-white rounded-2xl border border-slate-100 shadow-sm overflow-hidden">
       <PageHeader
         title="Audit Logs"
-        description="A complete, tamper-evident record of who did what on your account."
-        action={{ label: "Export CSV", icon: <Download size={16} />, onClick: handleExport }}
+        description="A record of certificate activity for your institution."
       />
 
       <div className="p-6">
-        <div className="flex flex-wrap items-center gap-3 mb-5">
-          <div className="relative flex-1 min-w-[220px]">
-            <Search size={15} className="absolute left-3 top-2.5 text-slate-400" />
+        <div className="mb-5 flex flex-wrap items-center gap-3">
+          <label className="relative min-w-[220px] flex-1">
+            <Search
+              size={15}
+              className="absolute left-3 top-2.5 text-slate-400"
+            />
             <input
               value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search by admin or action…"
-              className="w-full pl-9 pr-3 py-2 rounded-lg bg-brand-light text-sm text-navy outline-none"
+              onChange={(event) => {
+                setQuery(event.target.value);
+                setPage(1);
+              }}
+              placeholder="Search action, certificate, or details…"
+              aria-label="Search audit logs"
+              className="w-full rounded-lg bg-brand-light py-2 pl-9 pr-3 text-sm text-navy outline-none"
             />
-          </div>
-          <Dropdown value={actionFilter} options={ACTION_FILTERS} onChange={setActionFilter} />
-          <Dropdown value={resultFilter} options={RESULT_FILTERS} onChange={setResultFilter} />
+          </label>
+          <label className="sr-only" htmlFor="issuer-audit-action">
+            Filter by action
+          </label>
+          <select
+            id="issuer-audit-action"
+            value={actionFilter}
+            onChange={(event) => {
+              setActionFilter(event.target.value);
+              setPage(1);
+            }}
+            className="appearance-none cursor-pointer rounded-lg bg-brand-light py-2 pl-3 pr-8 text-sm font-medium text-navy outline-none"
+          >
+            <option>All actions</option>
+            {actions.map((action) => (
+              <option key={action} value={action}>
+                {action}
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            disabled={filteredLogs.length === 0}
+            onClick={() => exportAuditLogs(filteredLogs)}
+            className="inline-flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <Download size={16} /> Export CSV
+          </button>
         </div>
 
-        <div className="rounded-xl border border-slate-100 overflow-hidden">
+        {error && (
+          <div
+            role="alert"
+            className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700"
+          >
+            <span>{error}</span>
+            <button
+              type="button"
+              onClick={() => setRetry((value) => value + 1)}
+              className="font-semibold underline"
+            >
+              Try again
+            </button>
+          </div>
+        )}
+
+        <div className="overflow-hidden rounded-xl border border-slate-100">
           <div className="overflow-x-auto">
-            <table className="w-full text-sm border-collapse">
+            <table className="w-full min-w-[680px] border-collapse text-sm">
               <thead>
-                <tr className="bg-brand-light">
-                  <th className="text-left px-5 py-3 text-xs font-semibold text-navy">Who</th>
-                  <th className="text-left px-5 py-3 text-xs font-semibold text-navy">What</th>
-                  <th className="text-left px-5 py-3 text-xs font-semibold text-navy">When</th>
-                  <th className="text-left px-5 py-3 text-xs font-semibold text-navy">IP / Device</th>
-                  <th className="text-left px-5 py-3 text-xs font-semibold text-navy">Result</th>
+                <tr className="bg-brand-light text-left">
+                  <th className="px-5 py-3 text-xs font-semibold text-navy">
+                    Action
+                  </th>
+                  <th className="px-5 py-3 text-xs font-semibold text-navy">
+                    Certificate
+                  </th>
+                  <th className="px-5 py-3 text-xs font-semibold text-navy">
+                    When
+                  </th>
+                  <th className="px-5 py-3 text-xs font-semibold text-navy">
+                    Details
+                  </th>
                 </tr>
               </thead>
               <tbody>
-                {filtered.map((log) => (
+                {visibleLogs.map((log) => (
                   <tr key={log.id} className="border-t border-slate-100">
-                    <td className="px-5 py-3.5 font-semibold text-navy whitespace-nowrap">{log.who}</td>
-                    <td className="px-5 py-3.5 text-slate-600">{log.what}</td>
-                    <td className="px-5 py-3.5 text-slate-500 whitespace-nowrap">{log.when}</td>
-                    <td className="px-5 py-3.5 text-slate-500">
-                      <div className="flex items-center gap-1.5 whitespace-nowrap">
-                        <Monitor size={13} className="text-slate-400" />
-                        {log.ip} · {log.device}
-                      </div>
+                    <td className="whitespace-nowrap px-5 py-3.5 font-medium text-navy">
+                      {log.action}
                     </td>
-                    <td className="px-5 py-3.5">
-                      <ResultPill result={log.result} />
+                    <td className="whitespace-nowrap px-5 py-3.5 font-mono text-slate-600">
+                      {log.certificateId}
+                    </td>
+                    <td className="whitespace-nowrap px-5 py-3.5 text-slate-500">
+                      {formatAuditDate(log.createdAt)}
+                    </td>
+                    <td
+                      className="max-w-80 truncate px-5 py-3.5 text-slate-500"
+                      title={
+                        log.metadata == null
+                          ? undefined
+                          : JSON.stringify(log.metadata)
+                      }
+                    >
+                      {log.metadata == null
+                        ? "—"
+                        : JSON.stringify(log.metadata)}
                     </td>
                   </tr>
                 ))}
-                {filtered.length === 0 && (
+                {!loading && filteredLogs.length === 0 && (
                   <tr>
-                    <td colSpan={5} className="text-center py-10 text-sm text-slate-400">
-                      No matching log entries.
+                    <td
+                      colSpan={4}
+                      className="py-10 text-center text-sm text-slate-400"
+                    >
+                      {error
+                        ? "Audit logs are unavailable."
+                        : "No matching audit log entries."}
+                    </td>
+                  </tr>
+                )}
+                {loading && (
+                  <tr>
+                    <td
+                      colSpan={4}
+                      className="py-10 text-center text-sm text-slate-500"
+                    >
+                      Loading audit logs…
                     </td>
                   </tr>
                 )}
@@ -176,10 +245,36 @@ export default function AuditLogs() {
           </div>
         </div>
 
-        <p className="text-xs text-slate-400 mt-4">
-          Showing {filtered.length} of {MOCK_LOGS.length} entries. Audit logs are retained per your compliance
-          policy and cannot be edited or deleted from this view.
+        <p className="mt-4 text-xs text-slate-400">
+          {filteredLogs.length === 0
+            ? "No audit entries to display."
+            : `Showing ${(currentPage - 1) * PAGE_SIZE + 1}–${Math.min(
+                currentPage * PAGE_SIZE,
+                filteredLogs.length,
+              )} of ${filteredLogs.length} matching entries.`}{" "}
+          The latest {AUDIT_LOG_LIMIT} audit events are loaded.
         </p>
+        <div className="mt-3 flex items-center justify-end gap-2">
+          <button
+            type="button"
+            onClick={() => setPage((value) => Math.max(1, value - 1))}
+            disabled={currentPage <= 1}
+            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <ChevronLeft className="h-4 w-4" /> Previous
+          </button>
+          <span className="min-w-20 text-center text-sm text-slate-600">
+            Page {currentPage} of {pageCount}
+          </span>
+          <button
+            type="button"
+            onClick={() => setPage((value) => Math.min(pageCount, value + 1))}
+            disabled={currentPage >= pageCount}
+            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            Next <ChevronRight className="h-4 w-4" />
+          </button>
+        </div>
       </div>
     </div>
   );

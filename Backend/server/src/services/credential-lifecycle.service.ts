@@ -148,8 +148,7 @@ export async function listRecipientRecords(
           : undefined,
       ),
     )
-    .orderBy(desc(recipientRecords.createdAt))
-    .limit(100);
+    .orderBy(desc(recipientRecords.createdAt));
 }
 
 export async function listRecipientCertificates(
@@ -1436,11 +1435,15 @@ async function processSingleDocument(
     } else {
       const parsed = importIssueInput(input);
       const recipientId = await findOrCreateBulkRecipient(issuerId, parsed);
-      const certificate = await issueCertificate(issuerClerkId, {
-        ...parsed,
-        recipientId,
-        bulkImportDocumentId: documentId,
-      });
+      const certificate = await issueCertificate(
+        issuerClerkId,
+        {
+          ...parsed,
+          recipientId,
+          bulkImportDocumentId: documentId,
+        },
+        { waitForConfirmation: false },
+      );
       await db
         .update(bulkImportDocuments)
         .set({
