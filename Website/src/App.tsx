@@ -57,7 +57,6 @@ const TemplateEditor = lazy(async () => {
   const module = await import("./Components/IssuerDashComponents/Certificates/Templates/Templates");
   return { default: module.TemplateEditor };
 });
-const Verification = lazy(() => import("./Components/IssuerDashComponents/Verifications/verification"));
 const RevocationsProvider = lazy(async () => {
   const module = await import("./Components/IssuerDashComponents/Verifications/revocations");
   return { default: module.RevocationsProvider };
@@ -250,8 +249,8 @@ export default function App() {
         <Route path="templates" element={<Templates />} />
         <Route path="templates/:templateId" element={<TemplateEditor />} />
 
-        {/* Verification */}
-        <Route path="verification" element={<Verification />} />
+        {/* Removed issuer verification page */}
+        <Route path="verification" element={<Navigate to="/issuerdashboard/revocations" replace />} />
 
         {/* Revocations */}
         <Route
