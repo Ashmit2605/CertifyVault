@@ -162,8 +162,11 @@ export async function getAdminOverview() {
   };
 }
 
-export async function getAdminSecuritySnapshot() {
-  const [registrationCounts, revokedResult, inactiveAccountsResult, records] =
+export async function getAdminSecuritySnapshot({
+  page,
+  pageSize,
+}: PageRequest) {
+  const [registrationCounts, revokedResult, inactiveAccountsResult, totalResult] =
     await Promise.all([
       db
         .select({
@@ -181,20 +184,28 @@ export async function getAdminSecuritySnapshot() {
         .from(users)
         .where(eq(users.isActive, false)),
       db
-        .select({
-          id: certificates.id,
-          certificateId: certificates.certificateId,
-          issuerName: users.institutionName,
-          status: certificates.status,
-          registrationStatus: certificates.registrationStatus,
-          updatedAt: certificates.updatedAt,
-        })
+        .select({ count: sql<number>`count(*)::int` })
         .from(certificates)
-        .leftJoin(users, eq(certificates.issuerId, users.id))
-        .where(eq(certificates.registrationStatus, "failed"))
-        .orderBy(desc(certificates.updatedAt))
-        .limit(20),
+        .where(eq(certificates.registrationStatus, "failed")),
     ]);
+
+  const total = totalResult[0]?.count ?? 0;
+  const pagination = getPagination(page, pageSize, total);
+  const records = await db
+    .select({
+      id: certificates.id,
+      certificateId: certificates.certificateId,
+      issuerName: users.institutionName,
+      status: certificates.status,
+      registrationStatus: certificates.registrationStatus,
+      updatedAt: certificates.updatedAt,
+    })
+    .from(certificates)
+    .leftJoin(users, eq(certificates.issuerId, users.id))
+    .where(eq(certificates.registrationStatus, "failed"))
+    .orderBy(desc(certificates.updatedAt))
+    .limit(pageSize)
+    .offset((pagination.page - 1) * pageSize);
 
   const registrationsByStatus = new Map(
     registrationCounts.map((row) => [row.status, row.count]),
@@ -211,6 +222,7 @@ export async function getAdminSecuritySnapshot() {
       ...record,
       issuerName: record.issuerName ?? "Unknown issuer",
     })),
+    pagination,
   };
 }
 

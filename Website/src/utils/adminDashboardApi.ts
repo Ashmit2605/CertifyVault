@@ -45,6 +45,7 @@ export interface AdminSecuritySnapshot {
     registrationStatus: string;
     updatedAt: string;
   }>;
+  pagination: AdminPagination;
 }
 
 export interface AdminBlockchainSnapshot {
@@ -221,8 +222,12 @@ export async function getAdminOverview(token: string): Promise<AdminOverview> {
 
 export async function getAdminSecuritySnapshot(
   token: string,
+  page = 1,
 ): Promise<AdminSecuritySnapshot> {
-  const data = await adminRequest(token, "/security");
+  const data = await adminRequest(
+    token,
+    `/security?page=${page}&pageSize=${ADMIN_PAGE_SIZE}`,
+  );
   const stats = readObject(data.stats, "The administrator service returned invalid security metrics.");
   if (!Array.isArray(data.failedRegistrations)) {
     throw new Error("The administrator service returned an invalid integrity record list.");
@@ -245,6 +250,7 @@ export async function getAdminSecuritySnapshot(
         updatedAt: readString(record.updatedAt, "Invalid integrity record."),
       };
     }),
+    pagination: readPagination(data.pagination),
   };
 }
 
