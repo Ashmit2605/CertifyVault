@@ -76,13 +76,7 @@ const StudentCertificateHistory = lazy(async () => {
   const module = await import("./Components/IssuerDashComponents/Students/students");
   return { default: module.StudentCertificateHistory };
 });
-const SettingsSidebar = lazy(() => import("./Components/IssuerDashComponents/Settings/settingssidebar"));
-const Profile = lazy(() => import("./Components/IssuerDashComponents/Settings/profile"));
-const Institution = lazy(() => import("./Components/IssuerDashComponents/Settings/institution"));
-const UsersPermissions = lazy(() => import("./Components/IssuerDashComponents/Settings/userspermissions"));
-const Notifications = lazy(() => import("./Components/IssuerDashComponents/Settings/notifications"));
-const IssuerSecurity = lazy(() => import("./Components/IssuerDashComponents/Settings/security"));
-const Branding = lazy(() => import("./Components/IssuerDashComponents/Settings/branding"));
+const SettingsPage = lazy(() => import("./Components/IssuerDashComponents/Settings/settings"));
 
 // Holder dashboard
 const HolderDashboardLayout = lazy(async () => {
@@ -95,8 +89,7 @@ const ClaimCredentials = lazy(() => import("./Components/HolderDashComponents/Cl
 const HolderVerification = lazy(() => import("./Components/HolderDashComponents/Verification"));
 const Share = lazy(() => import("./Components/HolderDashComponents/share"));
 const Activity = lazy(() => import("./Components/HolderDashComponents/Activity"));
-const HolderProfile = lazy(() => import("./Components/HolderDashComponents/Profile"));
-const HolderSecurity = lazy(() => import("./Components/HolderDashComponents/Security"));
+const HolderSettings = lazy(() => import("./Components/HolderDashComponents/Settings"));
 
 // Administrator dashboard
 const AdminDashLayout = lazy(() => import("./Pages/AdminDashLayout/AdminDashLayout"));
@@ -225,8 +218,9 @@ export default function App() {
         <Route path="verification" element={<HolderVerification />} />
         <Route path="share" element={<Share />} />
         <Route path="activity" element={<Activity />} />
-        <Route path="profile" element={<HolderProfile />} />
-        <Route path="security" element={<HolderSecurity />} />
+        <Route path="settings" element={<HolderSettings />} />
+        <Route path="profile" element={<Navigate to="/holderdashboard/settings" replace />} />
+        <Route path="security" element={<Navigate to="/holderdashboard/settings" replace />} />
       </Route>
 
       {/* ── Issuer Dashboard ── */}
@@ -286,15 +280,13 @@ export default function App() {
         <Route path="claims" element={<IssuerClaims />} />
 
         {/* Settings */}
-        <Route path="settings" element={<SettingsSidebar />}>
-          <Route index element={<Navigate to="profile" replace />} />
-          <Route path="profile" element={<Profile />} />
-          <Route path="institution" element={<Institution />} />
-          <Route path="users-permissions" element={<UsersPermissions />} />
-          <Route path="notifications" element={<Notifications />} />
-          <Route path="security" element={<IssuerSecurity />} />
-          <Route path="branding" element={<Branding />} />
-        </Route>
+        <Route path="settings" element={<SettingsPage />} />
+        <Route path="settings/profile" element={<Navigate to="/issuerdashboard/settings" replace />} />
+        <Route path="settings/institution" element={<Navigate to="/issuerdashboard/settings" replace />} />
+        <Route path="settings/users-permissions" element={<Navigate to="/issuerdashboard/settings" replace />} />
+        <Route path="settings/notifications" element={<Navigate to="/issuerdashboard/settings" replace />} />
+        <Route path="settings/security" element={<Navigate to="/issuerdashboard/settings" replace />} />
+        <Route path="settings/branding" element={<Navigate to="/issuerdashboard/settings" replace />} />
       </Route>
 
       {/* ── Admin Dashboard ── */}
