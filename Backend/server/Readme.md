@@ -131,7 +131,7 @@ Docker Compose is for local development and disposable integration testing only.
    docker compose --env-file .env ps
    ```
 
-5. From `Backend/server`, run `npm run db:check`, review/apply the journaled migrations with `npm run db:migrate`, then start the API with `npm run dev`. The API readiness endpoint reports HTTP 503 until the database responds.
+5. Do not run any migration command. The fresh migration scripts are disabled and no database migration is currently approved. The API readiness endpoint reports HTTP 503 until the database responds.
 
 Do not run `docker compose down -v` unless you intend to permanently delete the local database volume. Do not copy local signing keys or test credentials to a production environment.
 
@@ -152,27 +152,13 @@ npm start
 
 ## Database / Drizzle
 
-Run these commands from `Backend/server`, where the backend `.env` and `package.json` are located. `db:generate` creates a SQL migration but does not apply it; `db:migrate` applies pending migrations to the PostgreSQL database selected by `DATABASE_URL`.
+### Migration execution disabled; no migration approved
 
-The checked-in Drizzle journal is the authoritative migration sequence. Run `npm run db:check` to validate snapshot consistency, review every generated SQL file, and test it against a disposable or staging database before production. Do not manually execute SQL files that are not listed in `src/db/migrations/meta/_journal.json`; do not use `db:push` in a deployed environment. Back up the target database and verify its current migration history before applying migrations.
+The legacy migration history at `src/db/migrations` is inconsistent. Do not replay its migrations against the current database, and do not run `db:check`, `db:generate`, `db:migrate`, or `db:push` against an existing database.
 
-Generate a migration from schema changes:
+A fresh baseline was generated and is retained at `src/db/fresh-migrations` for future review only. It has not been applied or validated against a real database. The fresh migration runner and configuration are **NOT SAFE for execution** and do not guarantee database isolation. Existing databases must never use this baseline. No database migration is currently approved.
 
-```bash
-npm run db:generate
-```
-
-Apply migrations to PostgreSQL:
-
-```bash
-npm run db:migrate
-```
-
-Push schema changes directly (use with caution):
-
-```bash
-npm run db:push
-```
+The `db:fresh:generate` and `db:fresh:migrate` package scripts are disabled and fail immediately without invoking Drizzle Kit. The fresh configuration and preflight code remain in the repository for inspection only; do not invoke them directly. Do not apply the manual OTP SQL or alter the legacy journal based on assumptions. Any future migration workflow requires a separately designed and reviewed plan.
 
 ## API Endpoints
 
@@ -205,13 +191,7 @@ The issued PDF is finalized with its QR before SHA-256 is calculated. Files rema
 
 The frontend waits until Clerk reports an active session before requesting its session JWT and calling the API. It sends tokens using `Authorization: Bearer <token>`. The API validates them with `CLERK_SECRET_KEY` and the configured allowed frontend origins, obtains the user's canonical email and name from Clerk, and stores the Clerk user ID in the PostgreSQL `users` table. Passwords, email verification, OAuth, and reset codes stay with Clerk and are never stored by this API. A user's role is assigned only when their profile is first created and cannot be changed by later registration requests. New issuer and verifier accounts remain inactive until an administrator activates them; only active accounts can access their dashboards and protected API routes, and only active issuers can issue certificates. Admin accounts must be provisioned by a trusted operator and cannot be self-registered.
 
-After changing the Drizzle schema, generate, review, and validate the migration before applying it to a staging database:
-
-```bash
-npm run db:generate
-npm run db:check
-npm run db:migrate
-```
+After changing the Drizzle schema, do not generate or apply migrations until a separately designed workflow is reviewed and approved.
 
 ## Notes
 

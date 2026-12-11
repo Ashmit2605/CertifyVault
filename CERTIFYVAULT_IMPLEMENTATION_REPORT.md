@@ -16,13 +16,13 @@ Implemented the certificate issuance and verification flow in the existing React
 | Durable bulk CSV issuance | Implemented; external configuration required | Persisted jobs, row-level errors, polling, and idempotent recovery; PDF splitting/OCR are not supported. |
 | W3C VC 2.0 and Data Integrity proof | Implemented; issuer keys required | VC 2.0 JSON-LD with `eddsa-rdfc-2022`, `did:key`, local bundled contexts, and verification/tamper test. |
 | Holder passkeys | Implemented; browser/RP configuration required | WebAuthn registration, step-up authentication, counters, and revocation; Clerk remains the account/recovery provider. |
-| Database migrations | Implemented; deployment action required | Forward migrations exist but must be reviewed and applied by the deployment owner. |
+| Database migrations | No migration approved; fresh runner disabled | A generated baseline is retained for review only. It has not been applied or validated against a real database, and its runner is NOT SAFE for execution. Existing databases must never use it; legacy migrations must not be replayed against the current database. |
 | Selective disclosure and external presentation exchange | Not implemented | Remains outside the implemented holder wallet and public verification scope. |
 
 ## Delivered
 
 - Extended the Drizzle schema for issuer-owned certificates, certificate numbering, registration/revocation lifecycle state, PDF metadata, QR verification data, and append-only certificate audit records.
-- Added forward migrations `0002_serious_dazzler.sql` and `0003_worried_photon.sql`. The latest migration adds certificate numbering and indexes. Neither migration was applied to a database.
+- Added forward migrations `0002_serious_dazzler.sql` and `0003_worried_photon.sql`. The latest migration adds certificate numbering and indexes. A later repository audit found that the full checked-in migration history is inconsistent; these historical migrations must not be treated as an approved deployment sequence.
 - Added Ed25519-signed verification tokens, generated certificate PDFs, private local PDF storage, download-time SHA-256 integrity checks, and public lifecycle/on-chain verification.
 - Replaced the fake blockchain transaction response with an Ethers-based registry integration and a registrar-restricted Solidity contract. Added deployment configuration and contract tests.
 - Added issuer-scoped certificate issuance, search/listing, detail, download, registration retry/reconciliation, revocation/retry, dashboard stats, and audit-log APIs.
@@ -40,18 +40,18 @@ Implemented the certificate issuance and verification flow in the existing React
 | Check | Result |
 |---|---|
 | Backend TypeScript build (`npm run build`) | Passed |
-| Backend service tests (`npm test`) | Passed: 3 tests, including VC proof/tamper verification |
-| Website production build (`npm run build`) | Passed |
+| Backend service tests (`npm test`) | Passed: 4 tests, including VC proof/tamper verification |
+| Website production build (`npm run build`) | Blocked by existing unused imports in `analytics.tsx` (`Clock`, `Loader2`, `PageHeader`) |
 | ESLint on changed frontend files | Passed |
 | Full website lint (`npm run lint`) | 7 errors remain in untouched Templates, Students, Verifications, Navbar, and Privacy Policy files |
 | Solidity/Hardhat tests (`npx hardhat test`) | Previously passed: 3 tests |
-| Drizzle migration generation | Lifecycle migrations generated; not applied |
+| Drizzle migration generation | Baseline artifact was generated previously and retained; not applied or validated against a real database. Fresh migration scripts are disabled; no migration is approved. |
 
 Hardhat emitted a warning that Node.js `v23.5.0` is outside its supported Node versions.
 
 ## Not validated or incomplete
 
-- No PostgreSQL database, blockchain RPC, deployed contract address, registrar key, QR signing keys, issuer VC keys, invitation email provider, or authenticator-enabled browser were configured in this environment. Database migrations were generated but not applied; live API/database integration and end-to-end lifecycle remain untested.
+- No database connection was attempted during the migration audit. The fresh baseline has not been applied or validated against a real database; live API/database integration and end-to-end lifecycle remain untested. No database migration is currently approved.
 - Template editing remains browser-state based; issuance currently uses the built-in PDF layout rather than persisted institution-configurable templates.
 - PDFs use private local filesystem storage. Production needs a persistent access-controlled volume, backups, and a retention policy.
 - The mobile application was not integrated with issuance or verification.

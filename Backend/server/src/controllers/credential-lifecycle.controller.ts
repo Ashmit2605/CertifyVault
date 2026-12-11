@@ -2,6 +2,7 @@ import type { NextFunction, Request, Response } from "express";
 import { z } from "zod";
 import {
   CredentialLifecycleError,
+  claimHolderDiscoveredCertificate,
   createClaimInvitation,
   createHolderShareLink,
   createRecipientRecord,
@@ -14,6 +15,7 @@ import {
   listImportJobs,
   listHolderClaimRequests,
   listHolderCredentials,
+  listHolderDiscoverableCertificates,
   listHolderInvitations,
   listHolderShareLinks,
   listIssuerClaimRequests,
@@ -21,9 +23,11 @@ import {
   listRecipientRecords,
   completeInvitationClaim,
   requestCredentialDiscovery,
+  sendClaimEmailOtp,
   revokeClaimInvitations,
   revokeHolderShareLink,
   updateHolderSharing,
+  verifyClaimEmailOtp,
   verifyInvitationToken,
   verifyRecipientContact,
   enqueueImportJob,
@@ -47,9 +51,17 @@ const claimTokenSchema = z.object({
   token: z.string().min(20).max(256),
 }).strict();
 
+const discoveryClaimSchema = z.object({
+  certificateId: z.string().trim().min(1).max(100),
+}).strict();
+
 const discoverySchema = z.object({
   institutionName: z.string().trim().min(1).max(255),
   institutionReference: z.string().trim().min(1).max(255),
+}).strict();
+
+const claimEmailOtpSchema = z.object({
+  otp: z.string().regex(/^\d{6}$/),
 }).strict();
 
 const sharingSchema = z.object({
@@ -282,10 +294,70 @@ export async function holderClaimRequests(req: Request, res: Response, next: Nex
   }
 }
 
+export async function sendHolderClaimEmailOtp(req: Request, res: Response, next: NextFunction) {
+  try {
+    const result = await sendClaimEmailOtp(clerkUserId(res));
+    res.json({
+      success: true,
+      data: { message: result.message, maskedEmail: result.maskedEmail },
+    });
+  } catch (error) {
+    handleError(error, res, next);
+  }
+}
+
+export async function verifyHolderClaimEmailOtp(req: Request, res: Response, next: NextFunction) {
+  const parsed = claimEmailOtpSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ success: false, message: "OTP must be exactly six digits." });
+    return;
+  }
+  try {
+    const result = await verifyClaimEmailOtp(clerkUserId(res), parsed.data.otp);
+    res.json({ success: true, data: result });
+  } catch (error) {
+    handleError(error, res, next);
+  }
+}
+
 export async function holderInvitations(req: Request, res: Response, next: NextFunction) {
   try {
     const invitations = await listHolderInvitations(clerkUserId(res));
     res.json({ success: true, data: { invitations } });
+  } catch (error) {
+    handleError(error, res, next);
+  }
+}
+
+export async function holderDiscoverableCertificates(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  try {
+    const certificates = await listHolderDiscoverableCertificates(clerkUserId(res));
+    res.json({ success: true, data: { certificates } });
+  } catch (error) {
+    handleError(error, res, next);
+  }
+}
+
+export async function claimHolderDiscoveredCertificateController(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  const parsed = discoveryClaimSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ success: false, message: "Certificate ID is invalid." });
+    return;
+  }
+  try {
+    const result = await claimHolderDiscoveredCertificate(
+      clerkUserId(res),
+      parsed.data.certificateId,
+    );
+    res.json({ success: true, data: result });
   } catch (error) {
     handleError(error, res, next);
   }

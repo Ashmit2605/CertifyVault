@@ -3,13 +3,17 @@ import {
   createShareLink,
   downloadHolderPdf,
   exportHolderCredential,
+  claimHolderDiscoveredCertificateController,
   holderClaimRequests,
   holderCredentialDetail,
   holderCredentials,
+  holderDiscoverableCertificates,
   holderInvitations,
   holderShareLinks,
   revokeShareLink,
+  sendHolderClaimEmailOtp,
   updateSharingSettings,
+  verifyHolderClaimEmailOtp,
 } from "../controllers/credential-lifecycle.controller.js";
 import { authMiddleware } from "../middleware/auth.middleware.js";
 import { requireRole } from "../middleware/requireRole.middleware.js";
@@ -27,7 +31,11 @@ router.use(authMiddleware, requireRole("holder"));
 
 router.get("/credentials", holderCredentials);
 router.get("/credential-invitations", holderInvitations);
+router.get("/certificate-discovery", holderDiscoverableCertificates);
+router.post("/certificate-discovery/claim", claimHolderDiscoveredCertificateController);
 router.get("/claim-requests", holderClaimRequests);
+router.post("/claim-email-otp/send", sendHolderClaimEmailOtp);
+router.post("/claim-email-otp/verify", verifyHolderClaimEmailOtp);
 router.get("/credentials/:certificateId", holderCredentialDetail);
 router.get("/credentials/:certificateId/sharing", holderCredentialDetail);
 router.patch("/credentials/:certificateId/sharing", updateSharingSettings);

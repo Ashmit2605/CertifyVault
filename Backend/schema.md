@@ -939,6 +939,8 @@ export const fraudAlertsRelations = relations(fraudAlerts, ({ one }) => ({
 
 ## 7. Migration Strategy
 
+> **Historical reference only:** This section predates the current backend Drizzle configuration and migration files. Do not run the commands below. The generated fresh baseline is retained for review only; it has not been applied or validated against a real database, and its runner is **NOT SAFE for execution**. Existing databases must never use it, legacy migrations must not be replayed against the current database, and no database migration is currently approved. See [Backend/server/Readme.md](./server/Readme.md).
+
 ### 7.1 Migration Tool
 
 **Drizzle Kit** for migrations
