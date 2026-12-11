@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
-import { useUser } from "@clerk/clerk-react";
+import { useEffect, useRef, useState } from "react";
+import { useAuth, useClerk } from "@clerk/clerk-react";
 import { Bell, Check, Mail, ShieldCheck, UserRound } from "lucide-react";
+import { getSettings, removeAvatar, updateProfile, uploadAvatar } from "../../utils/settingsApi";
 
 const PREFERENCES_KEY = "certifyvault:verifier:preferences";
 
@@ -45,18 +46,42 @@ function PreferenceToggle({
 }
 
 export default function VerifierProfilePage() {
-  const { isLoaded, user } = useUser();
+  const { getToken } = useAuth();
+  const { openUserProfile } = useClerk();
   const [preferences, setPreferences] = useState(defaultPreferences);
   const [saved, setSaved] = useState(false);
   const [storageError, setStorageError] = useState("");
-  const fullName = user?.fullName?.trim() || "Verifier";
-  const email = user?.primaryEmailAddress?.emailAddress || "Email not available";
+  const [fullName, setFullName] = useState("");
+  const [email, setEmail] = useState("");
+  const [avatarData, setAvatarData] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const initials = fullName
     .split(/\s+/)
     .map((part) => part[0])
     .slice(0, 2)
     .join("")
     .toUpperCase();
+
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      try {
+        const token = await getToken();
+        if (!token) throw new Error("Unable to establish a secure session.");
+        const settings = await getSettings(token);
+        if (!active) return;
+        setFullName(settings.fullName);
+        setEmail(settings.email);
+        setAvatarData(settings.avatarData);
+      } catch (loadError) {
+        if (active) setStorageError(loadError instanceof Error ? loadError.message : "Could not load profile.");
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [getToken]);
 
   useEffect(() => {
     try {
@@ -95,6 +120,58 @@ export default function VerifierProfilePage() {
     }
   };
 
+  const saveProfile = async () => {
+    setSaving(true);
+    setStorageError("");
+    try {
+      const token = await getToken();
+      if (!token) throw new Error("Unable to establish a secure session.");
+      const settings = await updateProfile(token, fullName);
+      setFullName(settings.fullName);
+      setEmail(settings.email);
+      setAvatarData(settings.avatarData);
+      setSaved(true);
+    } catch (saveError) {
+      setStorageError(saveError instanceof Error ? saveError.message : "Could not save profile.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleAvatar = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    void (async () => {
+      setSaving(true);
+      try {
+        const token = await getToken();
+        if (!token) throw new Error("Unable to establish a secure session.");
+        setAvatarData(await uploadAvatar(token, file));
+      } catch (uploadError) {
+        setStorageError(uploadError instanceof Error ? uploadError.message : "Could not save profile photo.");
+      } finally {
+        setSaving(false);
+        if (fileInputRef.current) fileInputRef.current.value = "";
+      }
+    })();
+  };
+
+  const removeAvatarPhoto = () => {
+    void (async () => {
+      setSaving(true);
+      try {
+        const token = await getToken();
+        if (!token) throw new Error("Unable to establish a secure session.");
+        await removeAvatar(token);
+        setAvatarData(null);
+      } catch (removeError) {
+        setStorageError(removeError instanceof Error ? removeError.message : "Could not remove profile photo.");
+      } finally {
+        setSaving(false);
+      }
+    })();
+  };
+
   return (
     <div className="mx-auto max-w-4xl space-y-6">
       <header>
@@ -116,18 +193,25 @@ export default function VerifierProfilePage() {
         <div className="h-24 bg-gradient-to-r from-[#000F3E] to-[#0050F5]" />
         <div className="px-5 pb-6 sm:px-7">
           <div className="-mt-9 flex flex-wrap items-end justify-between gap-4">
-            <div className="flex h-[72px] w-[72px] items-center justify-center rounded-2xl border-4 border-white bg-[#F0F2F8] text-xl font-extrabold text-brand shadow-sm">
-              {isLoaded ? initials : "…"}
+            <div className="flex h-[72px] w-[72px] items-center justify-center overflow-hidden rounded-2xl border-4 border-white bg-[#F0F2F8] text-xl font-extrabold text-brand shadow-sm">
+              {avatarData ? <img src={avatarData} alt="Profile" className="h-full w-full object-cover" /> : (initials || "…")}
             </div>
             <span className="mb-1 inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-700">
               <ShieldCheck size={14} />
               Verifier account
             </span>
           </div>
-          <h2 className="mt-4 text-xl font-extrabold text-navy">{isLoaded ? fullName : "Loading profile…"}</h2>
+          <div className="mt-4 flex flex-wrap items-end gap-3">
+            <label className="flex-1 min-w-[220px]"><span className="mb-1 block text-xs font-bold text-[#6B7BA6]">Full name</span><input value={fullName} onChange={(event) => setFullName(event.target.value)} disabled={saving} className="w-full rounded-xl border border-[#E2E6F0] px-3 py-2.5 text-navy" /></label>
+            <button type="button" disabled={saving || !fullName.trim()} onClick={() => void saveProfile()} className="rounded-xl bg-brand px-4 py-2.5 text-sm font-bold text-white disabled:opacity-50">Save</button>
+            <button type="button" disabled={saving} onClick={() => fileInputRef.current?.click()} className="rounded-xl border border-[#E2E6F0] px-4 py-2.5 text-sm font-bold text-navy">Photo</button>
+            {avatarData && <button type="button" disabled={saving} onClick={removeAvatarPhoto} className="text-sm font-bold text-rose-600">Remove</button>}
+            <input ref={fileInputRef} type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={handleAvatar} />
+            <button type="button" onClick={() => openUserProfile()} className="rounded-xl border border-[#E2E6F0] px-4 py-2.5 text-sm font-bold text-navy">Security</button>
+          </div>
           <p className="mt-1 flex items-center gap-2 text-sm text-[#6B7BA6]">
             <Mail size={15} />
-            {isLoaded ? email : " "}
+            {email}
           </p>
           <div className="mt-6 grid gap-3 sm:grid-cols-2">
             <div className="rounded-2xl bg-[#F7F8FC] p-4">

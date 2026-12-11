@@ -14,6 +14,7 @@ const profileSchema = z
       (name) => name.split(/\s+/).filter(Boolean).length >= 2,
       "Enter both a first and last name.",
     ),
+    institutionName: z.string().trim().min(1).max(255).optional(),
   })
   .strict();
 
@@ -53,7 +54,7 @@ function matchesImageType(contentType: string, image: Buffer): boolean {
   );
 }
 
-router.use(authMiddleware, requireRole("admin"));
+router.use(authMiddleware, requireRole("admin", "issuer", "holder", "verifier"));
 
 router.get("/", async (_req, res) => {
   const clerkUserId = getClerkUserId(res);
@@ -70,6 +71,7 @@ router.get("/", async (_req, res) => {
           firstName: users.firstName,
           lastName: users.lastName,
           role: users.role,
+          institutionName: users.institutionName,
           avatarData: users.avatarData,
         })
         .from(users)
@@ -81,7 +83,7 @@ router.get("/", async (_req, res) => {
     if (!user) {
       res.status(404).json({
         success: false,
-        message: "No administrator profile is linked to this account.",
+        message: "No account profile is linked to this account.",
       });
       return;
     }
@@ -126,26 +128,48 @@ router.patch("/profile", async (req, res) => {
   const lastName = lastNameParts.join(" ");
 
   try {
+    const [existingUser] = await db
+      .select({ role: users.role })
+      .from(users)
+      .where(eq(users.clerkId, clerkUserId))
+      .limit(1);
+
+    if (!existingUser) {
+      res.status(404).json({
+        success: false,
+        message: "No account profile is linked to this account.",
+      });
+      return;
+    }
+
     const clerkUser = await getClerkClient().users.updateUser(clerkUserId, {
       firstName,
       lastName,
     });
     const [user] = await db
       .update(users)
-      .set({ firstName, lastName, updatedAt: new Date() })
+      .set({
+        firstName,
+        lastName,
+        ...(existingUser.role === "issuer" && parsed.data.institutionName
+          ? { institutionName: parsed.data.institutionName }
+          : {}),
+        updatedAt: new Date(),
+      })
       .where(eq(users.clerkId, clerkUserId))
       .returning({
         email: users.email,
         firstName: users.firstName,
         lastName: users.lastName,
         role: users.role,
+        institutionName: users.institutionName,
         avatarData: users.avatarData,
       });
 
     if (!user) {
       res.status(404).json({
         success: false,
-        message: "No administrator profile is linked to this account.",
+        message: "No account profile is linked to this account.",
       });
       return;
     }

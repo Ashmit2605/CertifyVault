@@ -13,11 +13,11 @@ import {
   AlertTriangle,
   BarChart3,
   ScrollText,
-  UserCircle,
   LogOut,
   Menu,
   X,
   ChevronDown,
+  Settings,
 } from "lucide-react";
 
 interface PageHeaderProps {
@@ -55,7 +55,6 @@ const navGroups: NavGroup[] = [
     title: "Verification",
     icon: ShieldCheck,
     children: [
-      { title: "Verification", path: "/issuerdashboard/verification", icon: ShieldCheck },
       { title: "Revocations", path: "/issuerdashboard/revocations", icon: Ban },
       { title: "Fraud & Alerts", path: "/issuerdashboard/fraud-alerts", icon: AlertTriangle },
     ],
@@ -63,7 +62,7 @@ const navGroups: NavGroup[] = [
   { title: "Analytics", path: "/issuerdashboard/analytics", icon: BarChart3 },
   // "More" removed: these are now independent top-level items
   { title: "Audit Logs", path: "/issuerdashboard/audit-logs", icon: ScrollText },
-  { title: "Profile", path: "/issuerdashboard/settings", icon: UserCircle },
+  { title: "Settings", path: "/issuerdashboard/settings", icon: Settings },
 ];
 
 // Shared tokens (same as the admin dashboard)

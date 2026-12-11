@@ -44,14 +44,6 @@ export default function IssuerTabsLayout() {
           tabBarIcon: ({ color, size }) => <Ionicons name="add-circle-outline" size={size} color={color} />,
         }}
       />
-      <Tabs.Screen
-        name="verify"
-        options={{
-          title: 'Verify',
-          tabBarIcon: ({ color, size }) => <Ionicons name="scan-outline" size={size} color={color} />,
-        }}
-      />
-
       {/* Hidden routes — reachable via header icons / router.push(), no tab button */}
       <Tabs.Screen name="alert" options={{ href: null }} />
       <Tabs.Screen name="profile" options={{ href: null }} />
