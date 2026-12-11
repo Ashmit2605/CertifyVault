@@ -1,3 +1,4 @@
+
 import {
   boolean,
   date,
@@ -352,6 +353,40 @@ export const holderAuthenticatorChallenges = pgTable("holder_authenticator_chall
     .defaultNow(),
 }, (table) => [
   index("holder_authenticator_challenges_user_idx").on(table.userId, table.expiresAt),
+]);
+
+// Email OTP verification for new holder certificate claims.
+export const holderEmailOtps = pgTable("holder_email_otps", {
+  id: serial("id").primaryKey(),
+
+  userId: integer("user_id")
+    .notNull()
+    .references(() => users.id),
+
+  otpHash: varchar("otp_hash", { length: 64 }).notNull(),
+
+  proofHash: varchar("proof_hash", { length: 64 }),
+
+  claimId: integer("claim_id")
+    .references(() => credentialClaims.id),
+
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+
+  proofExpiresAt: timestamp("proof_expires_at", { withTimezone: true }),
+
+  attempts: integer("attempts").notNull().default(0),
+
+  verifiedAt: timestamp("verified_at", { withTimezone: true }),
+
+  consumedAt: timestamp("consumed_at", { withTimezone: true }),
+
+  createdAt: timestamp("created_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+}, (table) => [
+  index("holder_email_otps_user_idx").on(table.userId, table.createdAt),
+  index("holder_email_otps_expiry_idx").on(table.expiresAt),
+  index("holder_email_otps_claim_idx").on(table.claimId),
 ]);
 
 export const structuredCredentials = pgTable("structured_credentials", {

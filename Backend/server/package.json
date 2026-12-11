@@ -15,7 +15,9 @@
     "db:generate": "drizzle-kit generate",
     "db:check": "drizzle-kit check",
     "db:migrate": "drizzle-kit migrate",
-    "db:push": "drizzle-kit push"
+    "db:push": "drizzle-kit push",
+    "db:fresh:generate": "node scripts/fresh-migrations-disabled.mjs",
+    "db:fresh:migrate": "node scripts/fresh-migrations-disabled.mjs"
   },
   "keywords": [],
   "author": "",

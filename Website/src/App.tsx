@@ -86,6 +86,7 @@ const HolderDashboardLayout = lazy(async () => {
 const HolderHome = lazy(() => import("./Components/HolderDashComponents/home"));
 const MyCertificates = lazy(() => import("./Components/HolderDashComponents/Mycertificates"));
 const ClaimCredentials = lazy(() => import("./Components/HolderDashComponents/ClaimCredentials"));
+const CertificateDiscovery = lazy(() => import("./Pages/CertificateDiscovery"));
 const HolderVerification = lazy(() => import("./Components/HolderDashComponents/Verification"));
 const Share = lazy(() => import("./Components/HolderDashComponents/share"));
 const Activity = lazy(() => import("./Components/HolderDashComponents/Activity"));
@@ -215,6 +216,7 @@ export default function App() {
         <Route index element={<HolderHome />} />
         <Route path="certificates" element={<MyCertificates />} />
         <Route path="claims" element={<ClaimCredentials />} />
+        <Route path="certificate-discovery" element={<CertificateDiscovery />} />
         <Route path="verification" element={<HolderVerification />} />
         <Route path="share" element={<Share />} />
         <Route path="activity" element={<Activity />} />

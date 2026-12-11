@@ -62,6 +62,14 @@ export interface HolderInvitation {
   claimStatus: string;
 }
 
+export interface HolderDiscoverableCertificate {
+  certificateId: string;
+  title: string;
+  institutionName: string | null;
+  issueDate: string | null;
+  expiryDate: string | null;
+}
+
 export interface HolderShareLink {
   id: number;
   allowPdfDownload: boolean;
@@ -157,12 +165,85 @@ export async function getHolderInvitations(token: string) {
   return result.invitations as HolderInvitation[];
 }
 
+export async function getHolderDiscoverableCertificates(token: string) {
+  const result = await data("/holder/certificate-discovery", token);
+  if (!Array.isArray(result.certificates)) {
+    throw new Error("The certificate service returned an invalid discovery list.");
+  }
+  return result.certificates.map((value): HolderDiscoverableCertificate => {
+    if (
+      !isRecord(value) ||
+      typeof value.certificateId !== "string" ||
+      typeof value.title !== "string" ||
+      (typeof value.institutionName !== "string" &&
+        value.institutionName !== null) ||
+      (typeof value.issueDate !== "string" && value.issueDate !== null) ||
+      (typeof value.expiryDate !== "string" && value.expiryDate !== null)
+    ) {
+      throw new Error("The certificate service returned an invalid discovery item.");
+    }
+    return {
+      certificateId: value.certificateId,
+      title: value.title,
+      institutionName: value.institutionName,
+      issueDate: value.issueDate,
+      expiryDate: value.expiryDate,
+    };
+  });
+}
+
+export async function claimHolderDiscoveredCertificate(
+  token: string,
+  certificateId: string,
+) {
+  const result = await data("/holder/certificate-discovery/claim", token, {
+    method: "POST",
+    body: JSON.stringify({ certificateId }),
+  });
+  if (
+    result.certificateId !== certificateId ||
+    result.status !== "claimed"
+  ) {
+    throw new Error("The certificate service returned an invalid claim response.");
+  }
+  return { certificateId, status: "claimed" as const };
+}
+
 export async function getHolderClaimRequests(token: string) {
   const result = await data("/holder/claim-requests", token);
   if (!Array.isArray(result.claims)) {
     throw new Error("The wallet returned an invalid claim-request list.");
   }
   return result.claims as HolderClaimRequest[];
+}
+
+export async function sendClaimEmailOtp(token: string) {
+  const result = await data("/holder/claim-email-otp/send", token, {
+    method: "POST",
+  });
+  if (
+    typeof result.message !== "string" ||
+    !result.message.trim() ||
+    typeof result.maskedEmail !== "string" ||
+    !result.maskedEmail.trim()
+  ) {
+    throw new Error("The email verification service returned an invalid response.");
+  }
+  return {
+    message: result.message,
+    maskedEmail: result.maskedEmail,
+  };
+}
+
+export async function verifyClaimEmailOtp(token: string, otp: string) {
+  const result = await data("/holder/claim-email-otp/verify", token, {
+    method: "POST",
+    body: JSON.stringify({ otp }),
+  });
+  if (typeof result.message !== "string") {
+    throw new Error("The email verification service returned an invalid response.");
+  }
+  return result.message;
 }
 
 export async function updateCredentialSharing(
