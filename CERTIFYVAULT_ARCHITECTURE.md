@@ -221,6 +221,9 @@ The claim model keeps ownership, issuer proof, and account authentication separa
 - Claim verification proves the holder relationship through a verified invitation or issuer-reviewed discovery.
 - The issuer-signed W3C credential proves issuer issuance.
 - The QR and chain checks prove credential integrity and registration.
+- Issuer email attestation records the issuer's confirmation against institution-held records; it does not verify mailbox ownership or claim the credential.
+- The issuer Recipients page toggles between the contact directory and certificate attestation. It separates individual issues from bulk imports, groups bulk certificates by import job, and shows successfully issued bulk certificates in a modal. Its evidence-backed group action attests eligible emails and queues invitations; previously queued or sent invitations are not queued again. Certificates without an email or not yet issued are skipped.
+- An invitation must be delivered and accepted by a holder signed in with the invited email before the credential appears in that holder's wallet.
 
 The public route `/credentials/:certificateId` is not a claim token. The share and PDF policies decide whether a public page or PDF is available:
 
@@ -258,6 +261,8 @@ sequenceDiagram
 ```
 
 The worker recovers stale `issuing` rows after 15 minutes and creates or updates certificates with `bulkImportDocumentId` uniqueness. It supports metadata rows only; PDF splitting and OCR are not implemented.
+
+The issuer Recipients page keeps each import job as a separate review group. Its bulk action attests eligible recipient records and queues invitations for issued certificates; it does not directly add certificates to holder wallets.
 
 ## 7. Passkey flow
 
@@ -366,7 +371,7 @@ The following backend functionality is implemented in source:
 
 Known integration gaps in the current repository:
 
-- `holder.routes.ts`, `claim.routes.ts`, and `settings.routes.ts` exist, but `Backend/server/src/index.ts` does not mount their routers. Their web client calls therefore need `/api/me`, `/api/holder`, `/api/credential-claims`, and `/api/settings` mounts (or matching route mounts) before those flows are usable end-to-end.
+- Holder, claim, issuer, and settings routers are mounted in `Backend/server/src/index.ts`. Invitation delivery still depends on the email API configuration listed above; repository code alone does not prove delivery in a deployed environment.
 - Database migrations in `Backend/server/src/db/migrations/` must be reviewed and applied in each environment.
 - External Clerk, PostgreSQL, email, passkey, PDF storage, VC-key, and blockchain configuration is deployment-time configuration.
 - The mobile app is primarily a UI prototype: issuer verification/certificate screens contain mock data and some TODO registration/sign-in paths. It is not yet an equivalent API-backed client.

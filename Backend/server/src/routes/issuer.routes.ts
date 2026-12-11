@@ -8,10 +8,12 @@ import { requireRole } from "../middleware/requireRole.middleware.js";
 import {
   createImportJob,
   createRecipient,
+  attestAndInviteImport,
   decideIssuerClaim,
   getClaimDeliveryStatus,
   getIssuerClaimRequests,
   getRecipientCertificates,
+  getRecipientCertificateGroups,
   listActiveImportJobs,
   listRecipients,
   markRecipientContactVerified,
@@ -28,6 +30,7 @@ router.get("/dashboard/stats", getIssuerStats);
 router.get("/analytics", getAnalytics);
 router.get("/audit-logs", getIssuerAuditLogs);
 router.get("/recipients", listRecipients);
+router.get("/recipient-certificates", getRecipientCertificateGroups);
 router.post("/recipients", createRecipient);
 router.post("/recipients/:recipientId/verify-contact", markRecipientContactVerified);
 router.get("/recipients/:recipientId/certificates", getRecipientCertificates);
@@ -38,6 +41,7 @@ router.get("/credentials/:certificateId/invitations", getClaimDeliveryStatus);
 router.delete("/credentials/:certificateId/invitations", revokeInvitations);
 router.get("/import-jobs", listActiveImportJobs);
 router.post("/import-jobs", createImportJob);
+router.post("/import-jobs/:jobId/attest-and-invite", attestAndInviteImport);
 router.get("/import-jobs/:jobId", readImportJob);
 
 export default router;

@@ -4,6 +4,7 @@ import {
   desc,
   eq,
   gt,
+  inArray,
   ilike,
   isNull,
   isNotNull,
@@ -187,6 +188,258 @@ export async function listRecipientCertificates(
       ),
     )
     .orderBy(desc(certificates.issuedAt));
+}
+
+export async function listIssuerRecipientCertificateGroups(
+  clerkUserId: string,
+) {
+  const issuer = await getAccount(clerkUserId, "issuer");
+  const certificateFields = {
+    id: certificates.id,
+    certificateId: certificates.certificateId,
+    certificateNumber: certificates.certificateNumber,
+    studentName: certificates.studentName,
+    title: certificates.title,
+    course: certificates.course,
+    status: certificates.status,
+    issuedAt: certificates.issuedAt,
+    recipientId: recipientRecords.id,
+    recipientName: recipientRecords.recipientName,
+    email: recipientRecords.email,
+    emailVerifiedAt: recipientRecords.emailVerifiedAt,
+    institutionReference: recipientRecords.institutionReference,
+  };
+  const individualCertificates = await db
+    .select(certificateFields)
+    .from(certificates)
+    .leftJoin(recipientRecords, eq(certificates.recipientId, recipientRecords.id))
+    .where(
+      and(
+        eq(certificates.issuerId, issuer.id),
+        isNull(certificates.bulkImportDocumentId),
+      ),
+    )
+    .orderBy(desc(certificates.issuedAt));
+  const bulkCertificates = await db
+    .select({
+      ...certificateFields,
+      jobId: bulkImportJobs.id,
+      jobCreatedAt: bulkImportJobs.createdAt,
+      jobStatus: bulkImportJobs.status,
+    })
+    .from(certificates)
+    .innerJoin(
+      bulkImportDocuments,
+      eq(certificates.bulkImportDocumentId, bulkImportDocuments.id),
+    )
+    .innerJoin(bulkImportJobs, eq(bulkImportDocuments.jobId, bulkImportJobs.id))
+    .leftJoin(recipientRecords, eq(certificates.recipientId, recipientRecords.id))
+    .where(eq(certificates.issuerId, issuer.id))
+    .orderBy(desc(bulkImportJobs.createdAt), bulkImportDocuments.rowNumber);
+
+  return { individualCertificates, bulkCertificates };
+}
+
+export async function attestAndInviteBulkImport(
+  clerkUserId: string,
+  jobId: number,
+  evidence: string,
+) {
+  const issuer = await getAccount(clerkUserId, "issuer");
+  const [job] = await db
+    .select({ id: bulkImportJobs.id })
+    .from(bulkImportJobs)
+    .where(
+      and(
+        eq(bulkImportJobs.id, jobId),
+        eq(bulkImportJobs.issuerId, issuer.id),
+      ),
+    )
+    .limit(1);
+  if (!job) throw new CredentialLifecycleError("Bulk import not found.", 404);
+
+  const rows = await db
+    .select({
+      certificateRowId: certificates.id,
+      certificateId: certificates.certificateId,
+      certificateStatus: certificates.status,
+      recipientId: recipientRecords.id,
+      email: recipientRecords.email,
+      emailVerifiedAt: recipientRecords.emailVerifiedAt,
+    })
+    .from(certificates)
+    .innerJoin(
+      bulkImportDocuments,
+      eq(certificates.bulkImportDocumentId, bulkImportDocuments.id),
+    )
+    .leftJoin(recipientRecords, eq(certificates.recipientId, recipientRecords.id))
+    .where(
+      and(
+        eq(certificates.issuerId, issuer.id),
+        eq(bulkImportDocuments.jobId, jobId),
+      ),
+    );
+  const eligible = rows.filter(
+    (row) =>
+      row.certificateStatus === "issued" &&
+      row.recipientId !== null &&
+      row.email !== null,
+  );
+  if (eligible.length === 0) {
+    throw new CredentialLifecycleError(
+      "This import has no issued certificates with recipient email addresses to process.",
+      409,
+    );
+  }
+
+  return db.transaction(async (transaction) => {
+    const recipientIds = [...new Set(
+      eligible.flatMap((row) =>
+        row.recipientId !== null && row.emailVerifiedAt === null
+          ? [row.recipientId]
+          : [],
+      ),
+    )];
+    const now = new Date();
+    if (recipientIds.length > 0) {
+      await transaction
+        .update(recipientRecords)
+        .set({ emailVerifiedAt: now, updatedAt: now })
+        .where(
+          and(
+            eq(recipientRecords.issuerId, issuer.id),
+            inArray(recipientRecords.id, recipientIds),
+          ),
+        );
+      await transaction.insert(certificateAuditLogs).values(
+        recipientIds.map((recipientId) => ({
+          actorId: issuer.id,
+          action: "recipient.contact_verified",
+          metadata: {
+            recipientId,
+            evidence: evidence.trim(),
+            bulkImportJobId: jobId,
+          },
+        })),
+      );
+    }
+
+    let queuedInvitations = 0;
+    let alreadyClaimed = 0;
+    let invitationAlreadyHandled = 0;
+    for (const row of eligible) {
+      if (row.recipientId === null || row.email === null) continue;
+      let [claim] = await transaction
+        .select()
+        .from(credentialClaims)
+        .where(eq(credentialClaims.certificateRowId, row.certificateRowId))
+        .for("update");
+      if (claim?.status === "claimed") {
+        alreadyClaimed += 1;
+        continue;
+      }
+      if (!claim) {
+        [claim] = await transaction
+          .insert(credentialClaims)
+          .values({
+            certificateRowId: row.certificateRowId,
+            recipientId: row.recipientId,
+            status: "requested",
+            claimMethod: "issuer_invitation",
+          })
+          .onConflictDoNothing()
+          .returning();
+        if (!claim) {
+          [claim] = await transaction
+            .select()
+            .from(credentialClaims)
+            .where(eq(credentialClaims.certificateRowId, row.certificateRowId))
+            .for("update");
+        }
+      }
+      if (!claim) {
+        throw new CredentialLifecycleError(
+          "A claim request could not be created for this import.",
+          500,
+        );
+      }
+      if (claim.status === "rejected") {
+        await transaction
+          .update(credentialClaims)
+          .set({
+            status: "requested",
+            holderId: null,
+            claimedAt: null,
+            reviewedBy: null,
+            reviewedAt: null,
+            decisionReason: null,
+            claimMethod: "issuer_invitation",
+            updatedAt: now,
+          })
+          .where(eq(credentialClaims.id, claim.id));
+      }
+      const [existingDelivery] = await transaction
+        .select({ id: invitationOutbox.id })
+        .from(invitationOutbox)
+        .where(
+          and(
+            eq(invitationOutbox.claimId, claim.id),
+            or(
+              eq(invitationOutbox.status, "queued"),
+              eq(invitationOutbox.status, "sending"),
+              eq(invitationOutbox.status, "retry"),
+              eq(invitationOutbox.status, "sent"),
+            ),
+          ),
+        )
+        .limit(1);
+      if (existingDelivery) {
+        invitationAlreadyHandled += 1;
+        continue;
+      }
+      await transaction
+        .update(credentialClaimTokens)
+        .set({ revokedAt: now })
+        .where(
+          and(
+            eq(credentialClaimTokens.claimId, claim.id),
+            isNull(credentialClaimTokens.usedAt),
+            isNull(credentialClaimTokens.revokedAt),
+          ),
+        );
+      const [delivery] = await transaction
+        .insert(invitationOutbox)
+        .values({
+          claimId: claim.id,
+          recipientEmail: row.email.toLowerCase(),
+          status: "queued",
+          nextAttemptAt: now,
+        })
+        .returning({ id: invitationOutbox.id });
+      if (!delivery) {
+        throw new CredentialLifecycleError(
+          "A claim invitation could not be queued for this import.",
+          500,
+        );
+      }
+      await transaction.insert(certificateAuditLogs).values({
+        actorId: issuer.id,
+        certificateRowId: row.certificateRowId,
+        action: "claim.invitation_queued",
+        metadata: { outboxId: delivery.id, bulkImportJobId: jobId },
+      });
+      queuedInvitations += 1;
+    }
+
+    return {
+      attestedRecipients: recipientIds.length,
+      queuedInvitations,
+      alreadyClaimed,
+      invitationAlreadyHandled,
+      skippedWithoutEmail: rows.filter((row) => !row.email).length,
+      skippedNotIssued: rows.filter((row) => row.certificateStatus !== "issued").length,
+    };
+  });
 }
 
 export async function verifyRecipientContact(

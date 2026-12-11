@@ -2,6 +2,7 @@ import type { NextFunction, Request, Response } from "express";
 import { z } from "zod";
 import {
   CredentialLifecycleError,
+  attestAndInviteBulkImport,
   createClaimInvitation,
   createHolderShareLink,
   createRecipientRecord,
@@ -19,6 +20,7 @@ import {
   listIssuerClaimRequests,
   listRecipientCertificates,
   listRecipientRecords,
+  listIssuerRecipientCertificateGroups,
   completeInvitationClaim,
   requestCredentialDiscovery,
   revokeClaimInvitations,
@@ -67,6 +69,10 @@ const shareLinkSchema = z.object({
 const importSchema = z.object({
   idempotencyKey: z.string().trim().min(8).max(128),
   rows: z.array(z.record(z.string(), z.string().nullable())).min(1).max(500),
+}).strict();
+const bulkAttestationSchema = z.object({
+  confirmation: z.literal(true),
+  evidence: z.string().trim().min(10).max(1000),
 }).strict();
 
 function clerkUserId(res: Response) {
@@ -123,6 +129,41 @@ export async function getRecipientCertificates(req: Request, res: Response, next
   try {
     const certs = await listRecipientCertificates(clerkUserId(res), recipientId);
     res.json({ success: true, data: { certificates: certs } });
+  } catch (error) {
+    handleError(error, res, next);
+  }
+}
+
+export async function getRecipientCertificateGroups(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  try {
+    const groups = await listIssuerRecipientCertificateGroups(clerkUserId(res));
+    res.json({ success: true, data: groups });
+  } catch (error) {
+    handleError(error, res, next);
+  }
+}
+
+export async function attestAndInviteImport(req: Request, res: Response, next: NextFunction) {
+  const jobId = Number(req.params.jobId);
+  const parsed = bulkAttestationSchema.safeParse(req.body);
+  if (!Number.isSafeInteger(jobId) || jobId < 1 || !parsed.success) {
+    res.status(400).json({
+      success: false,
+      message: "Bulk email attestation details are invalid.",
+    });
+    return;
+  }
+  try {
+    const result = await attestAndInviteBulkImport(
+      clerkUserId(res),
+      jobId,
+      parsed.data.evidence,
+    );
+    res.status(202).json({ success: true, data: result });
   } catch (error) {
     handleError(error, res, next);
   }
