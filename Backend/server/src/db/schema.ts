@@ -76,6 +76,19 @@ export const bulkDocumentStatus = pgEnum("bulk_document_status", [
   "manual_review",
 ]);
 
+export const documentTemplateStatus = pgEnum("document_template_status", [
+  "draft",
+  "active",
+  "archived",
+]);
+
+export const templateAssetType = pgEnum("template_asset_type", [
+  "background",
+  "logo",
+  "signature",
+  "image",
+]);
+
 export const invitationDeliveryStatus = pgEnum("invitation_delivery_status", [
   "queued",
   "sending",
@@ -101,6 +114,54 @@ export const users = pgTable("users", {
     .notNull()
     .defaultNow(),
 });
+
+export const documentTemplates = pgTable("document_templates", {
+  id: serial("id").primaryKey(),
+  institutionId: integer("institution_id").notNull().references(() => users.id),
+  createdBy: integer("created_by").notNull().references(() => users.id),
+  templateName: varchar("template_name", { length: 255 }).notNull(),
+  description: text("description"),
+  documentType: varchar("document_type", { length: 100 }).notNull(),
+  pageSize: varchar("page_size", { length: 50 }).notNull(),
+  orientation: varchar("orientation", { length: 20 }).notNull(),
+  pageWidth: integer("page_width").notNull(),
+  pageHeight: integer("page_height").notNull(),
+  status: documentTemplateStatus("status").notNull().default("draft"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  index("document_templates_institution_idx").on(table.institutionId),
+  index("document_templates_institution_type_idx").on(table.institutionId, table.documentType),
+]);
+
+export const templateVersions = pgTable("template_versions", {
+  id: serial("id").primaryKey(),
+  templateId: integer("template_id").notNull().references(() => documentTemplates.id, { onDelete: "cascade" }),
+  versionNumber: integer("version_number").notNull().default(1),
+  layoutJson: jsonb("layout_json").$type<Record<string, unknown>>().notNull(),
+  schemaJson: jsonb("schema_json").$type<Record<string, unknown>>().notNull().default({}),
+  backgroundAssetId: integer("background_asset_id"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  index("template_versions_template_idx").on(table.templateId),
+  uniqueIndex("template_versions_template_number_unique").on(table.templateId, table.versionNumber),
+]);
+
+export const templateAssets = pgTable("template_assets", {
+  id: serial("id").primaryKey(),
+  institutionId: integer("institution_id").notNull().references(() => users.id),
+  templateId: integer("template_id").notNull().references(() => documentTemplates.id, { onDelete: "cascade" }),
+  assetType: templateAssetType("asset_type").notNull(),
+  originalFilename: varchar("original_filename", { length: 255 }).notNull(),
+  storagePath: text("storage_path").notNull(),
+  mimeType: varchar("mime_type", { length: 100 }).notNull(),
+  fileSize: integer("file_size").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  index("template_assets_template_idx").on(table.templateId),
+  index("template_assets_institution_idx").on(table.institutionId),
+]);
 
 export const certificates = pgTable("certificates", {
   id: serial("id").primaryKey(),
