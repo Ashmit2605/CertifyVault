@@ -8,8 +8,7 @@ import {
   ScanSearch,
   Share2,
   Activity,
-  UserRound,
-  KeyRound,
+  Settings,
   Menu,
   X,
   LogOut,
@@ -30,8 +29,7 @@ const navItems: NavItem[] = [
   { title: "Verification", path: "/holderdashboard/verification", icon: ScanSearch },
   { title: "Share", path: "/holderdashboard/share", icon: Share2 },
   { title: "Activity", path: "/holderdashboard/activity", icon: Activity },
-  { title: "Security", path: "/holderdashboard/security", icon: KeyRound },
-  { title: "Profile", path: "/holderdashboard/profile", icon: UserRound },
+  { title: "Settings", path: "/holderdashboard/settings", icon: Settings },
 ];
 
 // Shared tokens (same as the issuer dashboard)

@@ -1,6 +1,13 @@
 import { useAuth } from "@clerk/clerk-react";
 import { useEffect, useState } from "react";
-import { AlertTriangle, Ban, Clock3, UserRoundX } from "lucide-react";
+import {
+  AlertTriangle,
+  Ban,
+  ChevronLeft,
+  ChevronRight,
+  Clock3,
+  UserRoundX,
+} from "lucide-react";
 import AdminPageState from "./AdminPageState";
 import {
   formatAdminDate,
@@ -28,6 +35,7 @@ export default function AdminFraud() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [retry, setRetry] = useState(0);
+  const [page, setPage] = useState(1);
 
   useEffect(() => {
     let active = true;
@@ -37,7 +45,7 @@ export default function AdminFraud() {
       try {
         const token = await getToken();
         if (!token) throw new Error("Unable to establish a secure session.");
-        const snapshot = await getAdminSecuritySnapshot(token);
+        const snapshot = await getAdminSecuritySnapshot(token, page);
         if (active) setData(snapshot);
       } catch (loadError) {
         if (active) setError(loadError instanceof Error ? loadError.message : "Unable to load security records.");
@@ -46,7 +54,7 @@ export default function AdminFraud() {
       }
     })();
     return () => { active = false; };
-  }, [getToken, retry]);
+  }, [getToken, page, retry]);
 
   if (loading || error || !data) {
     return <AdminPageState loading={loading} error={error} onRetry={() => setRetry((value) => value + 1)} />;
@@ -70,7 +78,7 @@ export default function AdminFraud() {
         ))}
       </div>
 
-      <section className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm shadow-slate-200/50">
+      <section className="rounded-3xl border border-slate-200 bg-white p-4 shadow-sm shadow-slate-200/50 sm:p-5">
         <div>
           <h3 className="text-lg font-semibold text-slate-900">Failed blockchain registrations</h3>
           <p className="text-sm text-slate-500">Credential records whose registration status is marked failed.</p>
@@ -96,6 +104,34 @@ export default function AdminFraud() {
             </table>
           </div>
         )}
+        <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <p className="text-sm text-slate-500">
+            {data.pagination.total === 0
+              ? "No failed registrations"
+              : `Showing ${(data.pagination.page - 1) * data.pagination.pageSize + 1}–${(data.pagination.page - 1) * data.pagination.pageSize + data.failedRegistrations.length} of ${data.pagination.total} failed registrations`}
+          </p>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setPage(data.pagination.page - 1)}
+              disabled={data.pagination.page <= 1}
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <ChevronLeft className="h-4 w-4" /> Previous
+            </button>
+            <span className="min-w-20 text-center text-sm text-slate-600">
+              Page {data.pagination.page} of {Math.max(data.pagination.totalPages, 1)}
+            </span>
+            <button
+              type="button"
+              onClick={() => setPage(data.pagination.page + 1)}
+              disabled={data.pagination.page >= data.pagination.totalPages}
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              Next <ChevronRight className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
       </section>
     </div>
   );

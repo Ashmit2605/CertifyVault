@@ -3,22 +3,39 @@ import { useAuth } from "@clerk/clerk-react";
 import {
   CheckCircle2,
   CircleAlert,
+  Eye,
   Loader2,
   Mail,
   Plus,
   Search,
+  Send,
   ShieldCheck,
   Users,
   X,
 } from "lucide-react";
 import {
+  downloadCertificate,
+} from "../../../utils/certificateApi";
+import {
   createIssuerRecipientRecord,
+  attestAndInviteBulkImport,
+  listIssuerRecipientCertificateGroups,
   listIssuerRecipients,
+  queueIssuerClaimInvitation,
   verifyIssuerRecipientRecord,
+  type IssuerBulkCertificate,
+  type IssuerCertificateRecipient,
   type IssuerRecipient,
 } from "../../../utils/issuerLifecycleApi";
 
 type RecipientFilter = "all" | "attested" | "pending" | "no-email";
+type RecipientView = "recipients" | "attestation";
+type BulkImportGroup = {
+  jobId: number;
+  jobCreatedAt: string;
+  jobStatus: string;
+  certificates: IssuerBulkCertificate[];
+};
 
 const inputClassName =
   "mt-1.5 w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-3 text-sm text-navy outline-none transition focus:border-brand focus:bg-white focus:ring-4 focus:ring-brand/10";
@@ -26,6 +43,9 @@ const inputClassName =
 export default function IssuerRecipients() {
   const { getToken } = useAuth();
   const [recipients, setRecipients] = useState<IssuerRecipient[]>([]);
+  const [activeView, setActiveView] = useState<RecipientView>("recipients");
+  const [individualCertificates, setIndividualCertificates] = useState<IssuerCertificateRecipient[]>([]);
+  const [bulkCertificates, setBulkCertificates] = useState<IssuerBulkCertificate[]>([]);
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [reference, setReference] = useState("");
@@ -36,6 +56,16 @@ export default function IssuerRecipients() {
   const [page, setPage] = useState(1);
   const [showAddModal, setShowAddModal] = useState(false);
   const [attestingRecipient, setAttestingRecipient] = useState<IssuerRecipient | null>(null);
+  const [viewingCertificate, setViewingCertificate] = useState<IssuerCertificateRecipient | null>(null);
+  const [certificatePreviewUrl, setCertificatePreviewUrl] = useState<string | null>(null);
+  const [previewBusy, setPreviewBusy] = useState(false);
+  const [previewError, setPreviewError] = useState("");
+  const [viewingBulkGroup, setViewingBulkGroup] = useState<BulkImportGroup | null>(null);
+  const [attestingBulkJob, setAttestingBulkJob] = useState<number | null>(null);
+  const [bulkEvidence, setBulkEvidence] = useState("");
+  const [bulkConfirmed, setBulkConfirmed] = useState(false);
+  const [bulkBusyJob, setBulkBusyJob] = useState<number | null>(null);
+  const [invitingCertificate, setInvitingCertificate] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -45,9 +75,14 @@ export default function IssuerRecipients() {
     try {
       const token = await getToken();
       if (!token) throw new Error("Your secure session is unavailable.");
-      const items = await listIssuerRecipients(token);
+      const [items, certificateGroups] = await Promise.all([
+        listIssuerRecipients(token),
+        listIssuerRecipientCertificateGroups(token),
+      ]);
       setError("");
       setRecipients(items);
+      setIndividualCertificates(certificateGroups.individualCertificates);
+      setBulkCertificates(certificateGroups.bulkCertificates);
     } catch (loadError) {
       setError(loadError instanceof Error ? loadError.message : "Recipient records could not be loaded.");
     } finally {
@@ -59,6 +94,10 @@ export default function IssuerRecipients() {
     const timer = window.setTimeout(() => void loadRecipients(), 0);
     return () => window.clearTimeout(timer);
   }, [loadRecipients]);
+
+  useEffect(() => () => {
+    if (certificatePreviewUrl) URL.revokeObjectURL(certificatePreviewUrl);
+  }, [certificatePreviewUrl]);
 
   const filteredRecipients = useMemo(() => {
     const normalizedQuery = query.trim().toLowerCase();
@@ -83,6 +122,27 @@ export default function IssuerRecipients() {
     (currentPage - 1) * pageSize,
     currentPage * pageSize,
   );
+  const successfulBulkCertificates = useMemo(
+    () => bulkCertificates.filter((certificate) => certificate.status === "issued"),
+    [bulkCertificates],
+  );
+  const bulkImportGroups = useMemo(() => {
+    const groups = new Map<number, BulkImportGroup>();
+    for (const certificate of successfulBulkCertificates) {
+      const group = groups.get(certificate.jobId);
+      if (group) {
+        group.certificates.push(certificate);
+      } else {
+        groups.set(certificate.jobId, {
+          jobId: certificate.jobId,
+          jobCreatedAt: certificate.jobCreatedAt,
+          jobStatus: certificate.jobStatus,
+          certificates: [certificate],
+        });
+      }
+    }
+    return [...groups.values()];
+  }, [successfulBulkCertificates]);
 
   const totalAttested = recipients.filter((recipient) => recipient.emailVerifiedAt).length;
   const pendingAttestation = recipients.filter(
@@ -138,6 +198,72 @@ export default function IssuerRecipients() {
     }
   };
 
+  const attestBulkImport = async (
+    event: React.FormEvent<HTMLFormElement>,
+    jobId: number,
+  ) => {
+    event.preventDefault();
+    setBulkBusyJob(jobId);
+    setError("");
+    setNotice("");
+    try {
+      const token = await getToken();
+      if (!token) throw new Error("Your secure session is unavailable.");
+      const result = await attestAndInviteBulkImport(token, jobId, bulkEvidence.trim());
+      setBulkEvidence("");
+      setBulkConfirmed(false);
+      setAttestingBulkJob(null);
+      setNotice(
+        `Attested ${result.attestedRecipients} recipient email(s); queued ${result.queuedInvitations} invitation(s). ` +
+        `${result.invitationAlreadyHandled} invitation(s) already queued or sent, ${result.alreadyClaimed} already claimed, ` +
+        `${result.skippedWithoutEmail} missing email, ${result.skippedNotIssued} not yet issued.`,
+      );
+      await loadRecipients();
+    } catch (bulkError) {
+      setError(bulkError instanceof Error ? bulkError.message : "The bulk attestation could not be completed.");
+    } finally {
+      setBulkBusyJob(null);
+    }
+  };
+
+  const sendIndividualInvitation = async (certificate: IssuerCertificateRecipient) => {
+    setInvitingCertificate(certificate.certificateId);
+    setError("");
+    setNotice("");
+    try {
+      const token = await getToken();
+      if (!token) throw new Error("Your secure session is unavailable.");
+      await queueIssuerClaimInvitation(token, certificate.certificateId);
+      setNotice(`Claim invitation queued for ${certificate.email}.`);
+    } catch (inviteError) {
+      setError(inviteError instanceof Error ? inviteError.message : "The claim invitation could not be queued.");
+    } finally {
+      setInvitingCertificate(null);
+    }
+  };
+
+  const previewCertificate = async () => {
+    if (!viewingCertificate) return;
+    setPreviewBusy(true);
+    setPreviewError("");
+    try {
+      const token = await getToken();
+      if (!token) throw new Error("Your secure session is unavailable.");
+      const pdf = await downloadCertificate(token, viewingCertificate.certificateId);
+      setCertificatePreviewUrl(URL.createObjectURL(pdf));
+    } catch (previewError) {
+      setPreviewError(previewError instanceof Error ? previewError.message : "The certificate PDF could not be opened.");
+    } finally {
+      setPreviewBusy(false);
+    }
+  };
+
+  const closeCertificatePreview = () => {
+    setViewingCertificate(null);
+    setCertificatePreviewUrl(null);
+    setPreviewError("");
+  };
+
   const closeAddModal = () => {
     if (busy) return;
     setShowAddModal(false);
@@ -163,19 +289,188 @@ export default function IssuerRecipients() {
             Manage recipient details and attest email addresses against your institution’s records.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => { setError(""); setShowAddModal(true); }}
-          className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-brand px-4 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-brand/90 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-brand/20"
-        >
-          <Plus size={18} />
-          Add recipient
-        </button>
+        {activeView === "recipients" && (
+          <button
+            type="button"
+            onClick={() => { setError(""); setShowAddModal(true); }}
+            className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-brand px-4 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-brand/90 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-brand/20"
+          >
+            <Plus size={18} />
+            Add recipient
+          </button>
+        )}
       </header>
 
       {error && <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">{error}</p>}
       {notice && <p role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">{notice}</p>}
 
+      <div role="group" aria-label="Recipient dashboard view" className="inline-flex rounded-xl border border-slate-200 bg-white p-1 shadow-sm">
+        <button
+          type="button"
+          aria-pressed={activeView === "recipients"}
+          onClick={() => setActiveView("recipients")}
+          className={`rounded-lg px-4 py-2.5 text-sm font-semibold transition ${activeView === "recipients" ? "bg-brand text-white shadow-sm" : "text-slate-600 hover:bg-slate-50"}`}
+        >
+          Recipients
+        </button>
+        <button
+          type="button"
+          aria-pressed={activeView === "attestation"}
+          onClick={() => setActiveView("attestation")}
+          className={`rounded-lg px-4 py-2.5 text-sm font-semibold transition ${activeView === "attestation" ? "bg-brand text-white shadow-sm" : "text-slate-600 hover:bg-slate-50"}`}
+        >
+          Certificate attestation
+        </button>
+      </div>
+
+      {activeView === "attestation" && (
+      <section aria-label="Certificates by issuance type" className="space-y-5">
+        <div>
+          <h2 className="text-xl font-bold text-navy">Certificates by issuance</h2>
+          <p className="mt-1 text-sm text-slate-500">
+            Individual certificates are listed separately. Every bulk import has its own group.
+          </p>
+        </div>
+
+        <section className="overflow-hidden rounded-2xl border border-slate-100 bg-white shadow-sm">
+          <header className="border-b border-slate-100 px-5 py-4">
+            <h3 className="font-bold text-navy">Individual certificates</h3>
+            <p className="mt-1 text-sm text-slate-500">
+              {individualCertificates.length} certificate{individualCertificates.length === 1 ? "" : "s"}
+            </p>
+          </header>
+          {loading ? (
+            <div className="flex justify-center p-8"><Loader2 className="h-5 w-5 animate-spin text-brand" /></div>
+          ) : individualCertificates.length === 0 ? (
+            <p className="p-6 text-sm text-slate-500">No individually issued certificates yet.</p>
+          ) : (
+            <div className="divide-y divide-slate-100">
+              {individualCertificates.map((certificate) => (
+                <article key={certificate.id} className="flex flex-col gap-3 p-5 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="min-w-0">
+                    <h4 className="truncate font-semibold text-navy">{certificate.title}</h4>
+                    <p className="mt-1 text-sm text-slate-600">
+                      {certificate.recipientName ?? certificate.studentName}
+                      {certificate.email ? ` · ${certificate.email}` : " · No recipient email"}
+                    </p>
+                    <p className="mt-1 text-xs text-slate-500">
+                      {certificate.certificateId} · {certificate.status.replaceAll("_", " ")}
+                      {certificate.emailVerifiedAt ? " · Email attested" : ""}
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setViewingCertificate(certificate)}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                    >
+                      <Eye size={14} /> View certificate
+                    </button>
+                    {certificate.email && certificate.recipientId && !certificate.emailVerifiedAt && (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => setAttestingRecipient({
+                          id: certificate.recipientId!,
+                          recipientName: certificate.recipientName ?? certificate.studentName,
+                          email: certificate.email,
+                          institutionReference: certificate.institutionReference,
+                          emailVerifiedAt: null,
+                          createdAt: certificate.issuedAt ?? "",
+                        })}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-brand/20 bg-brand/5 px-3 py-2 text-xs font-semibold text-brand hover:bg-brand/10 disabled:opacity-50"
+                      >
+                        <ShieldCheck size={14} /> Attest email
+                      </button>
+                    )}
+                    {certificate.email && certificate.emailVerifiedAt && (
+                      <button
+                        type="button"
+                        disabled={certificate.status !== "issued" || invitingCertificate === certificate.certificateId}
+                        onClick={() => void sendIndividualInvitation(certificate)}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-brand px-3 py-2 text-xs font-semibold text-white hover:bg-brand/90 disabled:opacity-50"
+                      >
+                        <Send size={14} />
+                        {invitingCertificate === certificate.certificateId ? "Queueing…" : "Send claim invitation"}
+                      </button>
+                    )}
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
+        </section>
+
+        <section className="overflow-hidden rounded-2xl border border-slate-100 bg-white shadow-sm">
+          <header className="border-b border-slate-100 px-5 py-4">
+            <h3 className="font-bold text-navy">Bulk imports</h3>
+            <p className="mt-1 text-sm text-slate-500">
+              Only successfully issued certificates are shown. Each upload stays separate, and already queued or sent invitations will not be sent again.
+            </p>
+          </header>
+          {loading ? (
+            <div className="flex justify-center p-8"><Loader2 className="h-5 w-5 animate-spin text-brand" /></div>
+          ) : bulkImportGroups.length === 0 ? (
+            <p className="p-6 text-sm text-slate-500">No bulk-imported certificates yet.</p>
+          ) : (
+            <div className="divide-y divide-slate-100">
+              {bulkImportGroups.map((group) => (
+                <article key={group.jobId} className="p-5">
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                    <div>
+                      <h4 className="font-semibold text-navy">Import #{group.jobId}</h4>
+                      <p className="mt-1 text-sm text-slate-500">
+                        {new Date(group.jobCreatedAt).toLocaleString()} · {group.certificates.length} successful certificate{group.certificates.length === 1 ? "" : "s"} · {group.jobStatus.replaceAll("_", " ")}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setViewingBulkGroup(group)}
+                      className="inline-flex items-center gap-2 self-start rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 sm:self-auto"
+                    >
+                      <Eye size={14} />
+                      View certificates
+                    </button>
+                  </div>
+
+                  <div className="mt-4">
+                    {attestingBulkJob === group.jobId ? (
+                      <form onSubmit={(event) => void attestBulkImport(event, group.jobId)} className="space-y-3 rounded-xl bg-slate-50 p-4">
+                        <p className="text-sm text-slate-600">
+                          This attests email addresses for issued certificates in this import and queues a claim invitation for each eligible, unclaimed certificate. Missing-email or not-yet-issued rows are skipped.
+                        </p>
+                        <label className="block text-sm font-medium text-navy">
+                          Verification evidence
+                          <textarea required minLength={10} maxLength={1000} value={bulkEvidence} onChange={(event) => setBulkEvidence(event.target.value)} placeholder="Describe the institution-held records used to confirm the emails in this import." className={`${inputClassName} min-h-24 resize-y`} />
+                        </label>
+                        <label className="flex items-start gap-2.5 text-sm leading-5 text-slate-600">
+                          <input required type="checkbox" checked={bulkConfirmed} onChange={(event) => setBulkConfirmed(event.target.checked)} className="mt-1 accent-brand" />
+                          I verified the eligible recipient email addresses in this import against institution-held records and authorize claim invitations to those addresses.
+                        </label>
+                        <div className="flex flex-wrap gap-2">
+                          <button type="submit" disabled={!bulkConfirmed || bulkEvidence.trim().length < 10 || bulkBusyJob !== null} className="inline-flex items-center gap-2 rounded-lg bg-brand px-3.5 py-2 text-xs font-semibold text-white hover:bg-brand/90 disabled:opacity-50">
+                            {bulkBusyJob === group.jobId ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} />}
+                            {bulkBusyJob === group.jobId ? "Processing…" : "Attest emails and queue invitations"}
+                          </button>
+                          <button type="button" disabled={bulkBusyJob !== null} onClick={() => { setAttestingBulkJob(null); setBulkEvidence(""); setBulkConfirmed(false); }} className="rounded-lg border border-slate-200 px-3.5 py-2 text-xs font-semibold text-slate-600 hover:bg-white disabled:opacity-50">Cancel</button>
+                        </div>
+                      </form>
+                    ) : (
+                      <button type="button" disabled={bulkBusyJob !== null} onClick={() => { setAttestingBulkJob(group.jobId); setBulkEvidence(""); setBulkConfirmed(false); }} className="inline-flex items-center gap-1.5 rounded-lg border border-brand/20 bg-brand/5 px-3 py-2 text-xs font-semibold text-brand hover:bg-brand/10 disabled:opacity-50">
+                        <ShieldCheck size={14} /> Attest emails and invite this group
+                      </button>
+                    )}
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
+        </section>
+      </section>
+      )}
+
+      {activeView === "recipients" && (
+      <>
       <section aria-label="Recipient summary" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <SummaryCard icon={Users} label="Total recipients" value={recipients.length} tone="brand" />
         <SummaryCard icon={ShieldCheck} label="Email attested" value={totalAttested} tone="green" />
@@ -298,6 +593,8 @@ export default function IssuerRecipients() {
           </div>
         )}
       </section>
+      </>
+      )}
 
       {showAddModal && (
         <div
@@ -381,6 +678,121 @@ export default function IssuerRecipients() {
                 </button>
               </div>
             </form>
+          </section>
+        </div>
+      )}
+
+      {viewingBulkGroup && (
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-navy/45 p-4 backdrop-blur-sm"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setViewingBulkGroup(null);
+          }}
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="bulk-certificates-title"
+            className="max-h-[90vh] w-full max-w-6xl overflow-hidden rounded-2xl bg-white shadow-2xl"
+          >
+            <header className="flex items-start justify-between gap-4 border-b border-slate-100 px-5 py-4 sm:px-6">
+              <div>
+                <h2 id="bulk-certificates-title" className="text-xl font-bold text-navy">
+                  Certificates from import #{viewingBulkGroup.jobId}
+                </h2>
+                <p className="mt-1 text-sm text-slate-500">
+                  {new Date(viewingBulkGroup.jobCreatedAt).toLocaleString()} · {viewingBulkGroup.certificates.length} certificate{viewingBulkGroup.certificates.length === 1 ? "" : "s"} · {viewingBulkGroup.jobStatus.replaceAll("_", " ")}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setViewingBulkGroup(null)}
+                aria-label="Close bulk certificates"
+                className="rounded-lg p-2 text-slate-400 hover:bg-slate-100 hover:text-navy"
+              >
+                <X size={19} />
+              </button>
+            </header>
+            <div className="max-h-[calc(90vh-88px)] overflow-auto p-4 sm:p-6">
+              <table className="w-full min-w-[760px] text-left text-sm">
+                <thead className="sticky top-0 bg-slate-50 text-xs font-semibold uppercase tracking-wide text-slate-500">
+                  <tr>
+                    <th className="px-4 py-3">Recipient</th>
+                    <th className="px-4 py-3">Email / attestation</th>
+                    <th className="px-4 py-3">Certificate</th>
+                    <th className="px-4 py-3">Status</th>
+                    <th className="px-4 py-3 text-right">View</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {viewingBulkGroup.certificates.map((certificate) => (
+                    <tr key={certificate.id}>
+                      <td className="px-4 py-3 font-medium text-navy">{certificate.recipientName ?? certificate.studentName}</td>
+                      <td className="px-4 py-3 text-slate-600">
+                        {certificate.email ?? "No email"}
+                        {certificate.email && (
+                          <span className={`ml-2 text-xs ${certificate.emailVerifiedAt ? "text-emerald-700" : "text-amber-700"}`}>
+                            {certificate.emailVerifiedAt ? "Attested" : "Pending"}
+                          </span>
+                        )}
+                      </td>
+                      <td className="px-4 py-3 text-slate-600">{certificate.title} · {certificate.certificateId}</td>
+                      <td className="px-4 py-3 capitalize text-slate-600">{certificate.status.replaceAll("_", " ")}</td>
+                      <td className="px-4 py-3 text-right">
+                        <button
+                          type="button"
+                          onClick={() => setViewingCertificate(certificate)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                        >
+                          <Eye size={13} /> View
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </div>
+      )}
+
+      {viewingCertificate && (
+        <div
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-navy/45 p-4 backdrop-blur-sm"
+          onMouseDown={(event) => { if (event.target === event.currentTarget) closeCertificatePreview(); }}
+        >
+          <section role="dialog" aria-modal="true" aria-labelledby="issuer-certificate-title" className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-2xl">
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <h2 id="issuer-certificate-title" className="text-xl font-bold text-navy">{viewingCertificate.title}</h2>
+                <p className="mt-1 break-all text-sm text-slate-500">{viewingCertificate.certificateId}</p>
+              </div>
+              <button type="button" onClick={closeCertificatePreview} aria-label="Close certificate details" className="rounded-lg p-2 text-slate-400 hover:bg-slate-100 hover:text-navy"><X size={19} /></button>
+            </div>
+            <dl className="mt-6 grid gap-4 text-sm sm:grid-cols-2">
+              <div><dt className="text-slate-500">Recipient</dt><dd className="mt-1 font-medium text-navy">{viewingCertificate.recipientName ?? viewingCertificate.studentName}</dd></div>
+              <div><dt className="text-slate-500">Email</dt><dd className="mt-1 break-all font-medium text-navy">{viewingCertificate.email ?? "Not provided"}</dd></div>
+              <div><dt className="text-slate-500">Course</dt><dd className="mt-1 font-medium text-navy">{viewingCertificate.course}</dd></div>
+              <div><dt className="text-slate-500">Certificate number</dt><dd className="mt-1 font-medium text-navy">{viewingCertificate.certificateNumber ?? "Not provided"}</dd></div>
+              <div><dt className="text-slate-500">Status</dt><dd className="mt-1 capitalize font-medium text-navy">{viewingCertificate.status.replaceAll("_", " ")}</dd></div>
+              <div><dt className="text-slate-500">Email attestation</dt><dd className="mt-1 font-medium text-navy">{viewingCertificate.emailVerifiedAt ? "Attested" : viewingCertificate.email ? "Awaiting attestation" : "Email not provided"}</dd></div>
+              <div><dt className="text-slate-500">Institution reference</dt><dd className="mt-1 font-medium text-navy">{viewingCertificate.institutionReference ?? "Not provided"}</dd></div>
+              <div><dt className="text-slate-500">Issued</dt><dd className="mt-1 font-medium text-navy">{viewingCertificate.issuedAt ? new Date(viewingCertificate.issuedAt).toLocaleString() : "Not issued yet"}</dd></div>
+            </dl>
+            {viewingCertificate.status === "issued" && (
+              <button type="button" disabled={previewBusy} onClick={() => void previewCertificate()} className="mt-5 inline-flex items-center gap-2 rounded-lg bg-brand px-3.5 py-2 text-sm font-semibold text-white hover:bg-brand/90 disabled:opacity-50">
+                {previewBusy ? <Loader2 size={15} className="animate-spin" /> : <Eye size={15} />}
+                {previewBusy ? "Loading certificate…" : "Preview certificate PDF"}
+              </button>
+            )}
+            {previewError && <p role="alert" className="mt-3 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">{previewError}</p>}
+            {certificatePreviewUrl && (
+              <iframe
+                title={`Certificate PDF ${viewingCertificate.certificateId}`}
+                src={certificatePreviewUrl}
+                className="mt-4 h-[60vh] w-full rounded-lg border border-slate-200"
+              />
+            )}
           </section>
         </div>
       )}

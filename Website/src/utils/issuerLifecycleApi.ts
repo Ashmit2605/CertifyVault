@@ -23,6 +23,46 @@ export interface RecipientCertificate {
   issuedAt: string | null;
 }
 
+export interface IssuerCertificateRecipient {
+  id: number;
+  certificateId: string;
+  certificateNumber: string | null;
+  studentName: string;
+  title: string;
+  course: string;
+  status: string;
+  issuedAt: string | null;
+  recipientId: number | null;
+  recipientName: string | null;
+  email: string | null;
+  emailVerifiedAt: string | null;
+  institutionReference: string | null;
+}
+
+export interface IssuerBulkCertificate extends IssuerCertificateRecipient {
+  jobId: number;
+  jobCreatedAt: string;
+  jobStatus: string;
+}
+
+export interface BulkAttestationResult {
+  attestedRecipients: number;
+  queuedInvitations: number;
+  alreadyClaimed: number;
+  invitationAlreadyHandled: number;
+  skippedWithoutEmail: number;
+  skippedNotIssued: number;
+}
+
+function hasNumericProperties<K extends string>(
+  value: object,
+  keys: readonly K[],
+): value is Record<K, number> {
+  return keys.every(
+    (key) => key in value && typeof (value as Record<string, unknown>)[key] === "number",
+  );
+}
+
 export interface IssuerClaimRequest {
   id: number;
   certificateId: string;
@@ -120,6 +160,116 @@ export async function verifyIssuerRecipientRecord(
   await request(`/issuer/recipients/${recipientId}/verify-contact`, token, {
     method: "POST",
     body: JSON.stringify({ confirmation: true, evidence }),
+  });
+}
+
+function parseIssuerCertificateRecipient(item: unknown): IssuerCertificateRecipient {
+  if (
+    typeof item !== "object" || item === null ||
+    !("id" in item) || typeof item.id !== "number" ||
+    !("certificateId" in item) || typeof item.certificateId !== "string" ||
+    !("studentName" in item) || typeof item.studentName !== "string" ||
+    !("title" in item) || typeof item.title !== "string" ||
+    !("course" in item) || typeof item.course !== "string" ||
+    !("status" in item) || typeof item.status !== "string" ||
+    !("recipientId" in item) || !(typeof item.recipientId === "number" || item.recipientId === null) ||
+    !("recipientName" in item) || !(typeof item.recipientName === "string" || item.recipientName === null) ||
+    !("email" in item) || !(typeof item.email === "string" || item.email === null) ||
+    !("emailVerifiedAt" in item) || !(typeof item.emailVerifiedAt === "string" || item.emailVerifiedAt === null) ||
+    !("institutionReference" in item) || !(typeof item.institutionReference === "string" || item.institutionReference === null)
+  ) {
+    throw new Error("The issuer service returned an invalid certificate recipient.");
+  }
+  const nullableString = (key: string) => {
+    const value = (item as Record<string, unknown>)[key];
+    return typeof value === "string" ? value : null;
+  };
+  return {
+    id: item.id,
+    certificateId: item.certificateId,
+    certificateNumber: nullableString("certificateNumber"),
+    studentName: item.studentName,
+    title: item.title,
+    course: item.course,
+    status: item.status,
+    issuedAt: nullableString("issuedAt"),
+    recipientId: item.recipientId,
+    recipientName: item.recipientName,
+    email: item.email,
+    emailVerifiedAt: item.emailVerifiedAt,
+    institutionReference: nullableString("institutionReference"),
+  };
+}
+
+export async function listIssuerRecipientCertificateGroups(token: string) {
+  const result = await request("/issuer/recipient-certificates", token);
+  if (
+    !("individualCertificates" in result) ||
+    !Array.isArray(result.individualCertificates) ||
+    !("bulkCertificates" in result) ||
+    !Array.isArray(result.bulkCertificates)
+  ) {
+    throw new Error("The issuer service returned invalid certificate groups.");
+  }
+  const bulkCertificates = result.bulkCertificates.map((item: unknown) => {
+    const certificate = parseIssuerCertificateRecipient(item);
+    if (
+      typeof item !== "object" || item === null ||
+      !("jobId" in item) || typeof item.jobId !== "number" ||
+      !("jobCreatedAt" in item) || typeof item.jobCreatedAt !== "string" ||
+      !("jobStatus" in item) || typeof item.jobStatus !== "string"
+    ) {
+      throw new Error("The issuer service returned an invalid bulk import group.");
+    }
+    return {
+      ...certificate,
+      jobId: item.jobId,
+      jobCreatedAt: item.jobCreatedAt,
+      jobStatus: item.jobStatus,
+    };
+  });
+  return {
+    individualCertificates: result.individualCertificates.map(parseIssuerCertificateRecipient),
+    bulkCertificates,
+  };
+}
+
+export async function attestAndInviteBulkImport(
+  token: string,
+  jobId: number,
+  evidence: string,
+): Promise<BulkAttestationResult> {
+  const result = await request(`/issuer/import-jobs/${jobId}/attest-and-invite`, token, {
+    method: "POST",
+    body: JSON.stringify({ confirmation: true, evidence }),
+  });
+  const counts = [
+    "attestedRecipients",
+    "queuedInvitations",
+    "alreadyClaimed",
+    "invitationAlreadyHandled",
+    "skippedWithoutEmail",
+    "skippedNotIssued",
+  ] as const;
+  if (!hasNumericProperties(result, counts)) {
+    throw new Error("The issuer service returned invalid bulk attestation results.");
+  }
+  return {
+    attestedRecipients: result.attestedRecipients,
+    queuedInvitations: result.queuedInvitations,
+    alreadyClaimed: result.alreadyClaimed,
+    invitationAlreadyHandled: result.invitationAlreadyHandled,
+    skippedWithoutEmail: result.skippedWithoutEmail,
+    skippedNotIssued: result.skippedNotIssued,
+  };
+}
+
+export async function queueIssuerClaimInvitation(
+  token: string,
+  certificateId: string,
+) {
+  await request(`/issuer/credentials/${encodeURIComponent(certificateId)}/invitations`, token, {
+    method: "POST",
   });
 }
 

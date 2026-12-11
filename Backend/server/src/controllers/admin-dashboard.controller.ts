@@ -41,12 +41,18 @@ export async function readAdminOverview(
 }
 
 export async function readAdminSecurity(
-  _req: Request,
+  req: Request,
   res: Response,
   next: NextFunction,
 ) {
+  const pagination = readPagination(req, res);
+  if (!pagination) return;
+
   try {
-    res.json({ success: true, data: await getAdminSecuritySnapshot() });
+    res.json({
+      success: true,
+      data: await getAdminSecuritySnapshot(pagination),
+    });
   } catch (error) {
     next(error);
   }

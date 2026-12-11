@@ -2,6 +2,8 @@ import type { NextFunction, Request, Response } from "express";
 import { z } from "zod";
 import {
   CredentialLifecycleError,
+  claimHolderDiscoveredCertificate,
+  attestAndInviteBulkImport,
   createClaimInvitation,
   createHolderShareLink,
   createRecipientRecord,
@@ -14,16 +16,20 @@ import {
   listImportJobs,
   listHolderClaimRequests,
   listHolderCredentials,
+  listHolderDiscoverableCertificates,
   listHolderInvitations,
   listHolderShareLinks,
   listIssuerClaimRequests,
   listRecipientCertificates,
   listRecipientRecords,
+  listIssuerRecipientCertificateGroups,
   completeInvitationClaim,
   requestCredentialDiscovery,
+  sendClaimEmailOtp,
   revokeClaimInvitations,
   revokeHolderShareLink,
   updateHolderSharing,
+  verifyClaimEmailOtp,
   verifyInvitationToken,
   verifyRecipientContact,
   enqueueImportJob,
@@ -47,9 +53,17 @@ const claimTokenSchema = z.object({
   token: z.string().min(20).max(256),
 }).strict();
 
+const discoveryClaimSchema = z.object({
+  certificateId: z.string().trim().min(1).max(100),
+}).strict();
+
 const discoverySchema = z.object({
   institutionName: z.string().trim().min(1).max(255),
   institutionReference: z.string().trim().min(1).max(255),
+}).strict();
+
+const claimEmailOtpSchema = z.object({
+  otp: z.string().regex(/^\d{6}$/),
 }).strict();
 
 const sharingSchema = z.object({
@@ -67,6 +81,10 @@ const shareLinkSchema = z.object({
 const importSchema = z.object({
   idempotencyKey: z.string().trim().min(8).max(128),
   rows: z.array(z.record(z.string(), z.string().nullable())).min(1).max(500),
+}).strict();
+const bulkAttestationSchema = z.object({
+  confirmation: z.literal(true),
+  evidence: z.string().trim().min(10).max(1000),
 }).strict();
 
 function clerkUserId(res: Response) {
@@ -123,6 +141,41 @@ export async function getRecipientCertificates(req: Request, res: Response, next
   try {
     const certs = await listRecipientCertificates(clerkUserId(res), recipientId);
     res.json({ success: true, data: { certificates: certs } });
+  } catch (error) {
+    handleError(error, res, next);
+  }
+}
+
+export async function getRecipientCertificateGroups(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  try {
+    const groups = await listIssuerRecipientCertificateGroups(clerkUserId(res));
+    res.json({ success: true, data: groups });
+  } catch (error) {
+    handleError(error, res, next);
+  }
+}
+
+export async function attestAndInviteImport(req: Request, res: Response, next: NextFunction) {
+  const jobId = Number(req.params.jobId);
+  const parsed = bulkAttestationSchema.safeParse(req.body);
+  if (!Number.isSafeInteger(jobId) || jobId < 1 || !parsed.success) {
+    res.status(400).json({
+      success: false,
+      message: "Bulk email attestation details are invalid.",
+    });
+    return;
+  }
+  try {
+    const result = await attestAndInviteBulkImport(
+      clerkUserId(res),
+      jobId,
+      parsed.data.evidence,
+    );
+    res.status(202).json({ success: true, data: result });
   } catch (error) {
     handleError(error, res, next);
   }
@@ -282,10 +335,70 @@ export async function holderClaimRequests(req: Request, res: Response, next: Nex
   }
 }
 
+export async function sendHolderClaimEmailOtp(req: Request, res: Response, next: NextFunction) {
+  try {
+    const result = await sendClaimEmailOtp(clerkUserId(res));
+    res.json({
+      success: true,
+      data: { message: result.message, maskedEmail: result.maskedEmail },
+    });
+  } catch (error) {
+    handleError(error, res, next);
+  }
+}
+
+export async function verifyHolderClaimEmailOtp(req: Request, res: Response, next: NextFunction) {
+  const parsed = claimEmailOtpSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ success: false, message: "OTP must be exactly six digits." });
+    return;
+  }
+  try {
+    const result = await verifyClaimEmailOtp(clerkUserId(res), parsed.data.otp);
+    res.json({ success: true, data: result });
+  } catch (error) {
+    handleError(error, res, next);
+  }
+}
+
 export async function holderInvitations(req: Request, res: Response, next: NextFunction) {
   try {
     const invitations = await listHolderInvitations(clerkUserId(res));
     res.json({ success: true, data: { invitations } });
+  } catch (error) {
+    handleError(error, res, next);
+  }
+}
+
+export async function holderDiscoverableCertificates(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  try {
+    const certificates = await listHolderDiscoverableCertificates(clerkUserId(res));
+    res.json({ success: true, data: { certificates } });
+  } catch (error) {
+    handleError(error, res, next);
+  }
+}
+
+export async function claimHolderDiscoveredCertificateController(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  const parsed = discoveryClaimSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ success: false, message: "Certificate ID is invalid." });
+    return;
+  }
+  try {
+    const result = await claimHolderDiscoveredCertificate(
+      clerkUserId(res),
+      parsed.data.certificateId,
+    );
+    res.json({ success: true, data: result });
   } catch (error) {
     handleError(error, res, next);
   }

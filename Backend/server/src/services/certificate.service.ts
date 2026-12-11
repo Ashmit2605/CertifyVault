@@ -326,10 +326,24 @@ async function runRegistration(
       });
     });
 
-    console.error(
-      "Certificate blockchain registration failed:",
-      error instanceof Error ? error.name : "Unknown error",
-    );
+    const errorCode =
+      typeof error === "object" &&
+      error !== null &&
+      "code" in error &&
+      typeof error.code === "string"
+        ? error.code
+        : undefined;
+    const errorMessage =
+      error instanceof Error
+        ? error.message
+            .replace(/https?:\/\/[^\s"'<>]+/gi, "[redacted-url]")
+            .slice(0, 500)
+        : "Unknown error";
+    console.error("Certificate blockchain registration failed:", {
+      errorName: error instanceof Error ? error.name : "UnknownError",
+      errorCode,
+      errorMessage,
+    });
     return getCertificateRow(certificate.id);
   }
 }
@@ -337,6 +351,7 @@ async function runRegistration(
 export async function issueCertificate(
   clerkUserId: string,
   input: CertificateIssueInput,
+  options: { waitForConfirmation?: boolean } = {},
 ) {
   const issuer = await getAuthorizedIssuer(clerkUserId);
   const institutionName = issuer.institutionName;
@@ -477,7 +492,11 @@ export async function issueCertificate(
     throw error;
   }
 
-  certificate = await runRegistration(certificate, issuer);
+  certificate = await runRegistration(
+    certificate,
+    issuer,
+    options.waitForConfirmation ?? true,
+  );
   return certificateResponse(certificate);
 }
 

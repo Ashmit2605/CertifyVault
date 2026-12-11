@@ -2,6 +2,7 @@ export interface AdminSettingsProfile {
   fullName: string;
   email: string;
   role: string;
+  institutionName: string | null;
   avatarData: string | null;
   twoFactorEnabled: boolean;
 }
@@ -62,6 +63,8 @@ function parseProfile(response: unknown): AdminSettingsProfile {
     typeof profile.email !== "string" ||
     !("role" in profile) ||
     typeof profile.role !== "string" ||
+    !("institutionName" in profile) ||
+    !(typeof profile.institutionName === "string" || profile.institutionName === null) ||
     !("avatarData" in profile) ||
     !(typeof profile.avatarData === "string" || profile.avatarData === null) ||
     !("twoFactorEnabled" in profile) ||
@@ -74,6 +77,7 @@ function parseProfile(response: unknown): AdminSettingsProfile {
     fullName: profile.fullName,
     email: profile.email,
     role: profile.role,
+    institutionName: profile.institutionName,
     avatarData: profile.avatarData,
     twoFactorEnabled: profile.twoFactorEnabled,
   };
@@ -88,11 +92,15 @@ export async function getAdminSettings(
 export async function updateAdminProfile(
   token: string,
   fullName: string,
+  institutionName?: string,
 ): Promise<AdminSettingsProfile> {
   return parseProfile(
     await settingsRequest("/profile", token, {
       method: "PATCH",
-      body: JSON.stringify({ fullName }),
+      body: JSON.stringify({
+        fullName,
+        ...(institutionName ? { institutionName } : {}),
+      }),
     }),
   );
 }
@@ -126,3 +134,9 @@ export async function removeAdminAvatar(token: string): Promise<void> {
 export async function revokeAdminSessions(token: string): Promise<void> {
   await settingsRequest("/sessions/revoke-all", token, { method: "POST" });
 }
+
+export const getSettings = getAdminSettings;
+export const updateProfile = updateAdminProfile;
+export const uploadAvatar = uploadAdminAvatar;
+export const removeAvatar = removeAdminAvatar;
+export const revokeAllSessions = revokeAdminSessions;
