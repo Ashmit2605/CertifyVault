@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import { Link } from "react-router-dom";
 import { HOLDER_CERTIFICATES } from "../../data/holderMockData";
+import PageContainer from "./PageContainer";
 
 const STATS = [
   {
@@ -62,7 +63,7 @@ export default function Home() {
   const recentCertificate = HOLDER_CERTIFICATES[0];
 
   return (
-    <main className="mx-auto w-full max-w-[1440px] space-y-6 px-4 py-6 sm:px-6 xl:px-10 xl:py-8">
+    <PageContainer className="space-y-6">
         {/* Greeting */}
         <div>
           <h1 className="text-[26px] font-semibold tracking-tight text-[#000F3E]">
@@ -137,14 +138,9 @@ export default function Home() {
 
           {/* Recent activity */}
           <div className="rounded-2xl border border-[#EAF1FF] bg-white p-7 shadow-[0_1px_2px_rgba(0,15,62,0.04)]">
-            <div className="mb-4 flex items-center justify-between">
-              <p className="text-[13px] font-semibold uppercase tracking-wide text-[#8993B4]">
-                Recent Activity
-              </p>
-              <Link to="/holderdashboard/activity" className="text-[13px] font-medium text-[#0050F5] no-underline">
-                View All
-              </Link>
-            </div>
+            <p className="mb-4 text-[13px] font-semibold uppercase tracking-wide text-[#8993B4]">
+              Recent Activity
+            </p>
             <ul className="flex flex-col gap-4">
               {RECENT_ACTIVITY.map((a, i) => (
                 <li key={i} className="flex items-start gap-3">
@@ -164,6 +160,6 @@ export default function Home() {
             </ul>
           </div>
         </div>
-      </main>
+      </PageContainer>
   );
 }

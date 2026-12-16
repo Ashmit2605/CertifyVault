@@ -92,6 +92,30 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
 
+function parseCredentialSharingSettings(value: unknown): CredentialSharingSettings | null {
+  if (value === null) return null;
+  if (!isRecord(value)) {
+    throw new Error("The credential service returned invalid sharing settings.");
+  }
+
+  const { visibility, pdfDownloadPolicy, showRecipientName, allowStructuredExport } = value;
+  if (
+    (visibility !== "public" && visibility !== "unlisted" && visibility !== "private") ||
+    (pdfDownloadPolicy !== "private" && pdfDownloadPolicy !== "link" && pdfDownloadPolicy !== "public") ||
+    typeof showRecipientName !== "boolean" ||
+    typeof allowStructuredExport !== "boolean"
+  ) {
+    throw new Error("The credential service returned invalid sharing settings.");
+  }
+
+  return {
+    visibility,
+    pdfDownloadPolicy,
+    showRecipientName,
+    allowStructuredExport,
+  };
+}
+
 async function request(
   path: string,
   token: string,
@@ -154,7 +178,10 @@ export async function getHolderCredential(token: string, certificateId: string) 
   if (!isRecord(result.credential)) {
     throw new Error("The wallet returned an invalid credential detail.");
   }
-  return result.credential as unknown as HolderCredentialDetail;
+  return {
+    ...(result.credential as unknown as HolderCredentialDetail),
+    sharing: parseCredentialSharingSettings(result.credential.sharing),
+  };
 }
 
 export async function getHolderInvitations(token: string) {
@@ -254,7 +281,15 @@ export async function updateCredentialSharing(
   return data(
     `/holder/credentials/${encodeURIComponent(certificateId)}/sharing`,
     token,
-    { method: "PATCH", body: JSON.stringify(settings) },
+    {
+      method: "PATCH",
+      body: JSON.stringify({
+        visibility: settings.visibility,
+        pdfDownloadPolicy: settings.pdfDownloadPolicy,
+        showRecipientName: settings.showRecipientName,
+        allowStructuredExport: settings.allowStructuredExport,
+      }),
+    },
   );
 }
 

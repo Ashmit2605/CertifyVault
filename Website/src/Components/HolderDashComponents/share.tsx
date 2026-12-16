@@ -15,6 +15,7 @@ import {
   type HolderCredentialDetail,
   type HolderShareLink,
 } from "../../utils/holderApi";
+import PageContainer from "./PageContainer";
 
 const defaultSettings: CredentialSharingSettings = {
   visibility: "unlisted",
@@ -42,6 +43,8 @@ export default function Share() {
   const [showQr, setShowQr] = useState(false);
   const [copied, setCopied] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [settingsLoading, setSettingsLoading] = useState(true);
+  const [settingsSaving, setSettingsSaving] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -78,46 +81,60 @@ export default function Share() {
     return () => window.clearTimeout(timer);
   }, [loadCredentials]);
 
-  const loadSelected = useCallback(async () => {
+  useEffect(() => {
+    let cancelled = false;
     if (!certificateId) {
-      return;
+      return () => {
+        cancelled = true;
+      };
     }
-    try {
-      const token = await getToken();
-      if (!token) throw new Error("Your secure session is unavailable.");
-      const [credential, shareLinks] = await Promise.all([
-        getHolderCredential(token, certificateId),
-        getCredentialShareLinks(token, certificateId),
-      ]);
-      setError("");
-      setDetail(credential);
-      setLinks(shareLinks);
-      setSettings(credential.sharing ?? defaultSettings);
-      setGeneratedUrl("");
-    } catch (loadError) {
-      setError(loadError instanceof Error ? loadError.message : "Sharing settings could not be loaded.");
-    }
+
+    const loadSelected = async () => {
+      try {
+        const token = await getToken();
+        if (!token) throw new Error("Your secure session is unavailable.");
+        if (cancelled) return;
+        setSettingsLoading(true);
+        const [credential, shareLinks] = await Promise.all([
+          getHolderCredential(token, certificateId),
+          getCredentialShareLinks(token, certificateId),
+        ]);
+        if (cancelled) return;
+        setError("");
+        setDetail(credential);
+        setLinks(shareLinks);
+        setSettings(credential.sharing ?? defaultSettings);
+      } catch (loadError) {
+        if (cancelled) return;
+        setError(loadError instanceof Error ? loadError.message : "Sharing settings could not be loaded.");
+      } finally {
+        if (!cancelled) setSettingsLoading(false);
+      }
+    };
+
+    void loadSelected();
+    return () => {
+      cancelled = true;
+    };
   }, [certificateId, getToken]);
 
-  useEffect(() => {
-    const timer = window.setTimeout(() => void loadSelected(), 0);
-    return () => window.clearTimeout(timer);
-  }, [loadSelected]);
-
-  const saveSettings = async (next: CredentialSharingSettings) => {
-    setSettings(next);
-    setBusy(true);
+  const saveSettings = async (
+    selectedCertificateId: string,
+    previous: CredentialSharingSettings,
+    next: CredentialSharingSettings,
+  ) => {
+    setSettingsSaving(true);
     setError("");
     try {
       const token = await getToken();
       if (!token) throw new Error("Your secure session is unavailable.");
-      await updateCredentialSharing(token, certificateId, next);
+      await updateCredentialSharing(token, selectedCertificateId, next);
       setLinks((current) => current.map((link) => ({ ...link, revokedAt: link.revokedAt ?? new Date().toISOString() })));
     } catch (saveError) {
       setError(saveError instanceof Error ? saveError.message : "Sharing settings could not be saved.");
-      await loadSelected();
+      setSettings(previous);
     } finally {
-      setBusy(false);
+      setSettingsSaving(false);
     }
   };
 
@@ -168,15 +185,27 @@ export default function Share() {
     key: K,
     value: CredentialSharingSettings[K],
   ) => {
-    void saveSettings({ ...settings, [key]: value });
+    if (settingsLoading || settingsSaving || !detail || detail.certificate.certificateId !== certificateId) {
+      return;
+    }
+    const previous = settings;
+    const next = { ...settings, [key]: value };
+    setSettings(next);
+    void saveSettings(certificateId, previous, next);
   };
 
+  const settingsDisabled =
+    settingsLoading ||
+    settingsSaving ||
+    !detail ||
+    detail.certificate.certificateId !== certificateId;
+
   if (loading) {
-    return <main className="mx-auto flex min-h-[60vh] w-full max-w-[900px] items-center justify-center px-4 py-6 sm:px-6 xl:px-10 xl:py-8"><Loader2 className="h-6 w-6 animate-spin text-[#0050F5]" aria-label="Loading sharing settings" /></main>;
+    return <PageContainer className="flex min-h-[60vh] items-center justify-center"><Loader2 className="h-6 w-6 animate-spin text-[#0050F5]" aria-label="Loading sharing settings" /></PageContainer>;
   }
 
   return (
-    <main className="mx-auto w-full max-w-[900px] px-4 py-6 sm:px-6 xl:px-10 xl:py-8">
+    <PageContainer>
       <h1 className="mb-1 text-[24px] font-semibold tracking-tight text-[#000F3E]">Share Credential</h1>
       <p className="mb-7 text-[14px] text-[#6B7494]">Manage public visibility, private download access, and revocable share links.</p>
       {error && <p role="alert" className="mb-5 rounded-xl bg-rose-50 px-4 py-3 text-sm text-rose-700">{error}</p>}
@@ -186,7 +215,20 @@ export default function Share() {
         <>
           <label className="mb-5 block text-sm font-medium text-[#000F3E]">
             Credential
-            <select value={certificateId} onChange={(event) => setCertificateId(event.target.value)} className="mt-2 w-full rounded-xl border border-[#E4EAFB] bg-white px-3.5 py-3 text-sm">
+            <select
+              value={certificateId}
+              disabled={settingsSaving}
+              onChange={(event) => {
+                setDetail(null);
+                setSettings(defaultSettings);
+                setSettingsLoading(true);
+                setLinks([]);
+                setGeneratedUrl("");
+                setShowQr(false);
+                setCertificateId(event.target.value);
+              }}
+              className="mt-2 w-full rounded-xl border border-[#E4EAFB] bg-white px-3.5 py-3 text-sm"
+            >
               {credentials.map((credential) => <option key={credential.claimId} value={credential.certificateId}>{credential.title} · {credential.certificateId}</option>)}
             </select>
           </label>
@@ -195,7 +237,7 @@ export default function Share() {
             <h2 className="text-sm font-semibold uppercase tracking-wide text-[#8993B4]">Credential privacy</h2>
             <label className="mt-5 block text-sm font-medium text-[#4A5578]">
               Public page visibility
-              <select value={settings.visibility} disabled={busy} onChange={(event) => updateSetting("visibility", event.target.value as CredentialSharingSettings["visibility"])} className="mt-2 w-full rounded-xl border border-[#E4EAFB] bg-white px-3.5 py-3">
+              <select value={settings.visibility} disabled={settingsDisabled} onChange={(event) => updateSetting("visibility", event.target.value as CredentialSharingSettings["visibility"])} className="mt-2 w-full rounded-xl border border-[#E4EAFB] bg-white px-3.5 py-3">
                 <option value="private">Private — share links only</option>
                 <option value="unlisted">Unlisted — anyone with the credential URL</option>
                 <option value="public">Public — publicly accessible</option>
@@ -203,15 +245,15 @@ export default function Share() {
             </label>
             <label className="mt-4 block text-sm font-medium text-[#4A5578]">
               PDF download policy
-              <select value={settings.pdfDownloadPolicy} disabled={busy} onChange={(event) => updateSetting("pdfDownloadPolicy", event.target.value as CredentialSharingSettings["pdfDownloadPolicy"])} className="mt-2 w-full rounded-xl border border-[#E4EAFB] bg-white px-3.5 py-3">
+              <select value={settings.pdfDownloadPolicy} disabled={settingsDisabled} onChange={(event) => updateSetting("pdfDownloadPolicy", event.target.value as CredentialSharingSettings["pdfDownloadPolicy"])} className="mt-2 w-full rounded-xl border border-[#E4EAFB] bg-white px-3.5 py-3">
                 <option value="private">Private — wallet only</option>
                 <option value="link">Allow only share links marked for PDF access</option>
                 <option value="public">Allow public downloads</option>
               </select>
             </label>
             <div className="mt-5 space-y-3">
-              <label className="flex items-center gap-3 text-sm text-[#4A5578]"><input type="checkbox" checked={settings.showRecipientName} disabled={busy} onChange={(event) => updateSetting("showRecipientName", event.target.checked)} className="h-4 w-4 accent-[#0050F5]" />Show my name on public verification</label>
-              <label className="flex items-center gap-3 text-sm text-[#4A5578]"><input type="checkbox" checked={settings.allowStructuredExport} disabled={busy} onChange={(event) => updateSetting("allowStructuredExport", event.target.checked)} className="h-4 w-4 accent-[#0050F5]" />Allow structured credential export</label>
+              <label className="flex items-center gap-3 text-sm text-[#4A5578]"><input type="checkbox" checked={settings.showRecipientName} disabled={settingsDisabled} onChange={(event) => updateSetting("showRecipientName", event.target.checked)} className="h-4 w-4 accent-[#0050F5]" />Show my name on public verification</label>
+              <label className="flex items-center gap-3 text-sm text-[#4A5578]"><input type="checkbox" checked={settings.allowStructuredExport} disabled={settingsDisabled} onChange={(event) => updateSetting("allowStructuredExport", event.target.checked)} className="h-4 w-4 accent-[#0050F5]" />Allow structured credential export</label>
             </div>
           </section>
 
@@ -259,6 +301,6 @@ export default function Share() {
           </section>
         </>
       )}
-    </main>
+    </PageContainer>
   );
 }
