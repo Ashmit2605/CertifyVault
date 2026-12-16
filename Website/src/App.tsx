@@ -63,6 +63,7 @@ const AuditLogs = lazy(() => import("./Components/IssuerDashComponents/AuditLogs
 const Students = lazy(() => import("./Components/IssuerDashComponents/Students/students"));
 const IssuerRecipients = lazy(() => import("./Components/IssuerDashComponents/Students/IssuerRecipients"));
 const IssuerClaims = lazy(() => import("./Components/IssuerDashComponents/Students/IssuerClaims"));
+const IssuerIssues = lazy(() => import("./Components/IssuerDashComponents/Students/IssuerIssues"));
 const StudentCertificateHistory = lazy(async () => {
   const module = await import("./Components/IssuerDashComponents/Students/students");
   return { default: module.StudentCertificateHistory };
@@ -249,6 +250,7 @@ export default function App() {
         <Route path="students/:recipientId" element={<StudentCertificateHistory />} />
         <Route path="recipients" element={<IssuerRecipients />} />
         <Route path="claims" element={<IssuerClaims />} />
+        <Route path="issues" element={<IssuerIssues />} />
 
         {/* Settings */}
         <Route path="settings" element={<SettingsPage />} />
