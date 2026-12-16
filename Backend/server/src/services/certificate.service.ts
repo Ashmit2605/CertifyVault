@@ -37,6 +37,10 @@ import {
   QrTokenConfigurationError,
   verifyCertificateQrToken,
 } from "./qr-token.service.js";
+import {
+  renderTemplateForIssuance,
+  TemplateServiceError,
+} from "./template-management.service.js";
 
 export interface CertificateIssueInput {
   studentName: string;
@@ -49,6 +53,9 @@ export interface CertificateIssueInput {
   expiryDate: string | null;
   recipientId?: number | null;
   bulkImportDocumentId?: number;
+  templateId?: number | null | undefined;
+  templateVersionId?: number | null | undefined;
+  templateValues?: Record<string, string> | undefined;
 }
 
 function getErrorProperty(value: unknown, key: string): unknown {
@@ -399,19 +406,47 @@ export async function issueCertificate(
   const verificationUrl = getVerificationUrl(certificateId, token);
   const publicCredentialUrl = getPublicCredentialUrl(certificateId);
   const issueDate = input.issueDate;
-  const pdf = await renderCertificatePdf({
-    certificateId,
-    certificateNumber: input.certificateNumber,
-    certificateType: input.certificateType,
-    title: input.title,
-    studentName: input.studentName,
-    course: input.course,
-    grade: input.grade,
-    issueDate,
-    institutionName,
-    issuerName: `${issuer.firstName} ${issuer.lastName}`,
-    verificationUrl: publicCredentialUrl,
-  });
+  if ((input.templateVersionId || Object.keys(input.templateValues ?? {}).length > 0) && !input.templateId) {
+    throw new CertificateServiceError("Template values require a selected template.", 400);
+  }
+  let templateVersionId: number | null = null;
+  let pdf: Buffer;
+  if (input.templateId) {
+    if (!input.templateVersionId) {
+      throw new CertificateServiceError("A template version is required for certificate issuance.", 400);
+    }
+    let rendered: Awaited<ReturnType<typeof renderTemplateForIssuance>>;
+    try {
+      rendered = await renderTemplateForIssuance(
+        clerkUserId,
+        input.templateId,
+        input.templateVersionId,
+        input.templateValues ?? {},
+        publicCredentialUrl,
+      );
+    } catch (error) {
+      if (error instanceof TemplateServiceError) {
+        throw new CertificateServiceError(error.message, error.statusCode);
+      }
+      throw error;
+    }
+    pdf = rendered.pdf;
+    templateVersionId = rendered.templateVersionId;
+  } else {
+    pdf = await renderCertificatePdf({
+        certificateId,
+        certificateNumber: input.certificateNumber,
+        certificateType: input.certificateType,
+        title: input.title,
+        studentName: input.studentName,
+        course: input.course,
+        grade: input.grade,
+        issueDate,
+        institutionName,
+        issuerName: `${issuer.firstName} ${issuer.lastName}`,
+        verificationUrl: publicCredentialUrl,
+      });
+  }
   const certificateHash = createHash("sha256").update(pdf).digest("hex");
   const signedCredential = await createSignedAcademicCredential({
     issuerId: issuer.id,
@@ -439,6 +474,7 @@ export async function issueCertificate(
         .values({
           certificateId,
           bulkImportDocumentId: input.bulkImportDocumentId ?? null,
+          templateVersionId,
           certificateNumber: input.certificateNumber,
           issuerId: issuer.id,
           recipientId: input.recipientId ?? null,

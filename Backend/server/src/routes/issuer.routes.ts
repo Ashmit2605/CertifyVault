@@ -22,6 +22,18 @@ import {
   revokeInvitations,
 } from "../controllers/credential-lifecycle.controller.js";
 import { getAnalytics } from "../controllers/analytics.controller.js";
+import express from "express";
+import {
+  createIssuerTemplate,
+  deleteIssuerTemplate,
+  duplicateIssuerTemplate,
+  getIssuerTemplate,
+  listIssuerTemplates,
+  updateIssuerTemplate,
+  uploadIssuerTemplateAsset,
+  downloadIssuerTemplateAsset,
+  previewIssuerTemplate,
+} from "../controllers/template.controller.js";
 
 const router = Router();
 
@@ -43,5 +55,14 @@ router.get("/import-jobs", listActiveImportJobs);
 router.post("/import-jobs", createImportJob);
 router.post("/import-jobs/:jobId/attest-and-invite", attestAndInviteImport);
 router.get("/import-jobs/:jobId", readImportJob);
+router.get("/templates", listIssuerTemplates);
+router.post("/templates", createIssuerTemplate);
+router.get("/templates/:id", getIssuerTemplate);
+router.put("/templates/:id", updateIssuerTemplate);
+router.delete("/templates/:id", deleteIssuerTemplate);
+router.post("/templates/:id/duplicate", duplicateIssuerTemplate);
+router.post("/templates/:id/assets", express.raw({ type: ["application/pdf", "image/png", "image/jpeg"], limit: "10mb" }), uploadIssuerTemplateAsset);
+router.get("/templates/:id/assets/:assetId", downloadIssuerTemplateAsset);
+router.post("/templates/:id/preview", previewIssuerTemplate);
 
 export default router;
