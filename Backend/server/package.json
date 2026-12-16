@@ -24,6 +24,8 @@
   "license": "ISC",
   "type": "module",
   "dependencies": {
+    "@azure/identity": "^4.14.1",
+    "@azure/storage-blob": "^12.34.0",
     "@clerk/backend": "^3.26.3",
     "@digitalbazaar/credentials-context": "^3.2.0",
     "@digitalbazaar/data-integrity": "^2.5.0",
@@ -33,6 +35,9 @@
     "@digitalbazaar/multikey-context": "^2.0.1",
     "@digitalbazaar/security-context": "^1.0.1",
     "@digitalbazaar/vc": "^7.3.0",
+    "@pdfme/common": "^6.2.8",
+    "@pdfme/generator": "^6.2.8",
+    "@pdfme/schemas": "^6.2.8",
     "@simplewebauthn/server": "^14.0.3",
     "dotenv": "^17.4.2",
     "drizzle-orm": "^0.45.2",

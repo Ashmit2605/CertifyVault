@@ -11,6 +11,10 @@
   },
   "dependencies": {
     "@clerk/clerk-react": "^5.61.11",
+    "@pdfme/common": "^6.2.8",
+    "@pdfme/pdf-lib": "^6.2.8",
+    "@pdfme/schemas": "^6.2.8",
+    "@pdfme/ui": "^6.2.8",
     "@simplewebauthn/browser": "^14.0.0",
     "@tailwindcss/vite": "^4.3.3",
     "axios": "^1.19.0",

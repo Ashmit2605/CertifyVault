@@ -44,6 +44,9 @@ const issueSchema = z
     title: z.string().trim().min(1).max(255),
     course: z.string().trim().min(1).max(255),
     grade: z.string().trim().max(50).nullable().optional(),
+    templateId: z.number().int().positive().nullable().optional(),
+    templateVersionId: z.number().int().positive().nullable().optional(),
+    templateValues: z.record(z.string().min(1).max(255), z.string().max(10 * 1024 * 1024)).optional(),
     issueDate: dateOnly,
     expiryDate: dateOnly.nullable().optional(),
     recipientId: z.number().int().positive().nullable().optional(),
@@ -57,6 +60,10 @@ const issueSchema = z
       message: "Expiry date cannot be before the issue date.",
       path: ["expiryDate"],
     },
+  )
+  .refine(
+    (value) => !value.templateVersionId || Boolean(value.templateId),
+    { message: "A template is required when specifying a template version.", path: ["templateId"] },
   );
 
 const revokeSchema = z

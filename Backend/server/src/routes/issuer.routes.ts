@@ -32,6 +32,7 @@ import {
   updateIssuerTemplate,
   uploadIssuerTemplateAsset,
   downloadIssuerTemplateAsset,
+  previewIssuerTemplate,
 } from "../controllers/template.controller.js";
 
 const router = Router();
@@ -62,5 +63,6 @@ router.delete("/templates/:id", deleteIssuerTemplate);
 router.post("/templates/:id/duplicate", duplicateIssuerTemplate);
 router.post("/templates/:id/assets", express.raw({ type: ["application/pdf", "image/png", "image/jpeg"], limit: "10mb" }), uploadIssuerTemplateAsset);
 router.get("/templates/:id/assets/:assetId", downloadIssuerTemplateAsset);
+router.post("/templates/:id/preview", previewIssuerTemplate);
 
 export default router;
