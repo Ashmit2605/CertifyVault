@@ -43,6 +43,13 @@
       "when": 1793967704661,
       "tag": "0005_black_thunderbolt_ross",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797010614277,
+      "tag": "0006_strange_onslaught",
+      "breakpoints": true
     }
   ]
 }

@@ -57,10 +57,6 @@ const TemplateEditor = lazy(async () => {
   const module = await import("./Components/IssuerDashComponents/Certificates/Templates/Templates");
   return { default: module.TemplateEditor };
 });
-const RevocationsProvider = lazy(async () => {
-  const module = await import("./Components/IssuerDashComponents/Verifications/revocations");
-  return { default: module.RevocationsProvider };
-});
 const Revocations = lazy(() => import("./Components/IssuerDashComponents/Verifications/revocations"));
 const RevokeCertificate = lazy(async () => {
   const module = await import("./Components/IssuerDashComponents/Verifications/revocations");
@@ -248,23 +244,8 @@ export default function App() {
         <Route path="verification" element={<Navigate to="/issuerdashboard/revocations" replace />} />
 
         {/* Revocations */}
-        <Route
-          path="revocations"
-          element={
-            <RevocationsProvider>
-              <Revocations />
-            </RevocationsProvider>
-          }
-        />
-
-        <Route
-          path="revocations/:certId"
-          element={
-            <RevocationsProvider>
-              <RevokeCertificate />
-            </RevocationsProvider>
-          }
-        />
+        <Route path="revocations" element={<Revocations />} />
+        <Route path="revocations/:certId" element={<RevokeCertificate />} />
 
         {/* Fraud Alerts */}
         <Route path="fraud-alerts" element={<FraudAlerts />} />

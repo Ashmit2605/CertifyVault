@@ -24,6 +24,8 @@
   "license": "ISC",
   "type": "module",
   "dependencies": {
+    "@azure/identity": "^4.14.1",
+    "@azure/storage-blob": "^12.34.0",
     "@clerk/backend": "^3.26.3",
     "@digitalbazaar/credentials-context": "^3.2.0",
     "@digitalbazaar/data-integrity": "^2.5.0",

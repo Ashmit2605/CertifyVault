@@ -29,7 +29,7 @@ import {
 } from "../../../utils/issuerLifecycleApi";
 
 type RecipientFilter = "all" | "attested" | "pending" | "no-email";
-type RecipientView = "recipients" | "attestation";
+type RecipientView = "recipients" | "individual" | "bulk";
 type BulkImportGroup = {
   jobId: number;
   jobCreatedAt: string;
@@ -52,6 +52,9 @@ export default function IssuerRecipients() {
   const [evidence, setEvidence] = useState("");
   const [confirmContact, setConfirmContact] = useState(false);
   const [query, setQuery] = useState("");
+  const [individualQuery, setIndividualQuery] = useState("");
+  const [bulkQuery, setBulkQuery] = useState("");
+  const [viewingBulkQuery, setViewingBulkQuery] = useState("");
   const [filter, setFilter] = useState<RecipientFilter>("all");
   const [page, setPage] = useState(1);
   const [showAddModal, setShowAddModal] = useState(false);
@@ -122,6 +125,25 @@ export default function IssuerRecipients() {
     (currentPage - 1) * pageSize,
     currentPage * pageSize,
   );
+  const successfulIndividualCertificates = useMemo(
+    () => individualCertificates.filter((certificate) => certificate.status === "issued"),
+    [individualCertificates],
+  );
+  const filteredIndividualCertificates = useMemo(() => {
+    const normalizedQuery = individualQuery.trim().toLowerCase();
+    return successfulIndividualCertificates.filter((certificate) =>
+      [
+        certificate.title,
+        certificate.certificateId,
+        certificate.certificateNumber,
+        certificate.recipientName,
+        certificate.studentName,
+        certificate.email,
+        certificate.course,
+        certificate.institutionReference,
+      ].some((value) => value?.toLowerCase().includes(normalizedQuery)),
+    );
+  }, [individualQuery, successfulIndividualCertificates]);
   const successfulBulkCertificates = useMemo(
     () => bulkCertificates.filter((certificate) => certificate.status === "issued"),
     [bulkCertificates],
@@ -143,6 +165,41 @@ export default function IssuerRecipients() {
     }
     return [...groups.values()];
   }, [successfulBulkCertificates]);
+  const filteredBulkImportGroups = useMemo(() => {
+    const normalizedQuery = bulkQuery.trim().toLowerCase();
+    return bulkImportGroups.filter((group) =>
+      [
+        String(group.jobId),
+        group.jobCreatedAt,
+        group.jobStatus,
+        ...group.certificates.flatMap((certificate) => [
+          certificate.title,
+          certificate.certificateId,
+          certificate.certificateNumber,
+          certificate.recipientName,
+          certificate.studentName,
+          certificate.email,
+          certificate.course,
+          certificate.institutionReference,
+        ]),
+      ].some((value) => value?.toLowerCase().includes(normalizedQuery)),
+    );
+  }, [bulkImportGroups, bulkQuery]);
+  const filteredViewingBulkCertificates = useMemo(() => {
+    const normalizedQuery = viewingBulkQuery.trim().toLowerCase();
+    return (viewingBulkGroup?.certificates ?? []).filter((certificate) =>
+      [
+        certificate.title,
+        certificate.certificateId,
+        certificate.certificateNumber,
+        certificate.recipientName,
+        certificate.studentName,
+        certificate.email,
+        certificate.course,
+        certificate.institutionReference,
+      ].some((value) => value?.toLowerCase().includes(normalizedQuery)),
+    );
+  }, [viewingBulkGroup, viewingBulkQuery]);
 
   const totalAttested = recipients.filter((recipient) => recipient.emailVerifiedAt).length;
   const pendingAttestation = recipients.filter(
@@ -281,7 +338,7 @@ export default function IssuerRecipients() {
 
   return (
     <main className="mx-auto max-w-7xl space-y-7">
-      <header className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
+      <header className="flex flex-col justify-between gap-4 lg:flex-row lg:items-end">
         <div>
           <p className="text-xs font-bold uppercase tracking-[0.16em] text-brand">Issuer workspace</p>
           <h1 className="mt-2 text-3xl font-bold tracking-tight text-navy">Recipient records</h1>
@@ -289,63 +346,83 @@ export default function IssuerRecipients() {
             Manage recipient details and attest email addresses against your institution’s records.
           </p>
         </div>
-        {activeView === "recipients" && (
-          <button
-            type="button"
-            onClick={() => { setError(""); setShowAddModal(true); }}
-            className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-brand px-4 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-brand/90 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-brand/20"
-          >
-            <Plus size={18} />
-            Add recipient
-          </button>
-        )}
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center lg:justify-end">
+          <nav aria-label="Recipient dashboard view" className="inline-flex w-fit rounded-lg border border-slate-200 bg-white p-1 shadow-sm">
+            {([
+              ["recipients", "Recipients"],
+              ["individual", "Individual attestation"],
+              ["bulk", "Bulk attestation"],
+            ] as const).map(([view, label]) => (
+              <button
+                key={view}
+                type="button"
+                aria-pressed={activeView === view}
+                onClick={() => setActiveView(view)}
+                className={`whitespace-nowrap rounded-md px-3 py-2 text-xs font-semibold transition sm:px-3.5 ${activeView === view ? "bg-brand text-white shadow-sm" : "text-slate-600 hover:bg-slate-50"}`}
+              >
+                {label}
+              </button>
+            ))}
+          </nav>
+          {activeView === "recipients" && (
+            <button
+              type="button"
+              onClick={() => { setError(""); setShowAddModal(true); }}
+              className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-brand px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-brand/90 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-brand/20"
+            >
+              <Plus size={18} />
+              Add recipient
+            </button>
+          )}
+        </div>
       </header>
 
       {error && <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">{error}</p>}
       {notice && <p role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">{notice}</p>}
 
-      <div role="group" aria-label="Recipient dashboard view" className="inline-flex rounded-xl border border-slate-200 bg-white p-1 shadow-sm">
-        <button
-          type="button"
-          aria-pressed={activeView === "recipients"}
-          onClick={() => setActiveView("recipients")}
-          className={`rounded-lg px-4 py-2.5 text-sm font-semibold transition ${activeView === "recipients" ? "bg-brand text-white shadow-sm" : "text-slate-600 hover:bg-slate-50"}`}
-        >
-          Recipients
-        </button>
-        <button
-          type="button"
-          aria-pressed={activeView === "attestation"}
-          onClick={() => setActiveView("attestation")}
-          className={`rounded-lg px-4 py-2.5 text-sm font-semibold transition ${activeView === "attestation" ? "bg-brand text-white shadow-sm" : "text-slate-600 hover:bg-slate-50"}`}
-        >
-          Certificate attestation
-        </button>
-      </div>
-
-      {activeView === "attestation" && (
+      {activeView !== "recipients" && (
       <section aria-label="Certificates by issuance type" className="space-y-5">
         <div>
-          <h2 className="text-xl font-bold text-navy">Certificates by issuance</h2>
+          <h2 className="text-xl font-bold text-navy">
+            {activeView === "individual" ? "Individual certificate attestation" : "Bulk certificate attestation"}
+          </h2>
           <p className="mt-1 text-sm text-slate-500">
-            Individual certificates are listed separately. Every bulk import has its own group.
+            {activeView === "individual"
+              ? "Review individually issued certificates and attest recipient email addresses."
+              : "Review bulk-issued certificates by import and attest recipient email addresses for each group."}
           </p>
         </div>
 
+        {activeView === "individual" && (
         <section className="overflow-hidden rounded-2xl border border-slate-100 bg-white shadow-sm">
-          <header className="border-b border-slate-100 px-5 py-4">
-            <h3 className="font-bold text-navy">Individual certificates</h3>
-            <p className="mt-1 text-sm text-slate-500">
-              {individualCertificates.length} certificate{individualCertificates.length === 1 ? "" : "s"}
-            </p>
+          <header className="flex flex-col gap-3 border-b border-slate-100 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <h3 className="font-bold text-navy">Issued individually</h3>
+              <p className="mt-1 text-sm text-slate-500">
+                {filteredIndividualCertificates.length} of {successfulIndividualCertificates.length} certificate{successfulIndividualCertificates.length === 1 ? "" : "s"}
+              </p>
+            </div>
+            <label className="relative block sm:w-80">
+              <Search size={17} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+              <input
+                type="search"
+                value={individualQuery}
+                onChange={(event) => setIndividualQuery(event.target.value)}
+                placeholder="Search certificates or recipients"
+                aria-label="Search individual certificates"
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2.5 pl-10 pr-3 text-sm outline-none transition placeholder:text-slate-400 focus:border-brand focus:bg-white focus:ring-4 focus:ring-brand/10"
+              />
+            </label>
           </header>
           {loading ? (
             <div className="flex justify-center p-8"><Loader2 className="h-5 w-5 animate-spin text-brand" /></div>
-          ) : individualCertificates.length === 0 ? (
+          ) : successfulIndividualCertificates.length === 0 ? (
             <p className="p-6 text-sm text-slate-500">No individually issued certificates yet.</p>
+          ) : filteredIndividualCertificates.length === 0 ? (
+            <p className="p-6 text-sm text-slate-500">No individual certificates match your search.</p>
           ) : (
             <div className="divide-y divide-slate-100">
-              {individualCertificates.map((certificate) => (
+              {filteredIndividualCertificates.map((certificate) => (
                 <article key={certificate.id} className="flex flex-col gap-3 p-5 sm:flex-row sm:items-center sm:justify-between">
                   <div className="min-w-0">
                     <h4 className="truncate font-semibold text-navy">{certificate.title}</h4>
@@ -400,21 +477,38 @@ export default function IssuerRecipients() {
             </div>
           )}
         </section>
+        )}
 
+        {activeView === "bulk" && (
         <section className="overflow-hidden rounded-2xl border border-slate-100 bg-white shadow-sm">
-          <header className="border-b border-slate-100 px-5 py-4">
-            <h3 className="font-bold text-navy">Bulk imports</h3>
-            <p className="mt-1 text-sm text-slate-500">
-              Only successfully issued certificates are shown. Each upload stays separate, and already queued or sent invitations will not be sent again.
-            </p>
+          <header className="flex flex-col gap-3 border-b border-slate-100 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <h3 className="font-bold text-navy">Bulk imports</h3>
+              <p className="mt-1 text-sm text-slate-500">
+                Only successfully issued certificates are shown; each upload stays separate.
+              </p>
+            </div>
+            <label className="relative block sm:w-80">
+              <Search size={17} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+              <input
+                type="search"
+                value={bulkQuery}
+                onChange={(event) => setBulkQuery(event.target.value)}
+                placeholder="Search imports or certificates"
+                aria-label="Search bulk certificates"
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2.5 pl-10 pr-3 text-sm outline-none transition placeholder:text-slate-400 focus:border-brand focus:bg-white focus:ring-4 focus:ring-brand/10"
+              />
+            </label>
           </header>
           {loading ? (
             <div className="flex justify-center p-8"><Loader2 className="h-5 w-5 animate-spin text-brand" /></div>
           ) : bulkImportGroups.length === 0 ? (
             <p className="p-6 text-sm text-slate-500">No bulk-imported certificates yet.</p>
+          ) : filteredBulkImportGroups.length === 0 ? (
+            <p className="p-6 text-sm text-slate-500">No bulk imports match your search.</p>
           ) : (
             <div className="divide-y divide-slate-100">
-              {bulkImportGroups.map((group) => (
+              {filteredBulkImportGroups.map((group) => (
                 <article key={group.jobId} className="p-5">
                   <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                     <div>
@@ -425,7 +519,7 @@ export default function IssuerRecipients() {
                     </div>
                     <button
                       type="button"
-                      onClick={() => setViewingBulkGroup(group)}
+                      onClick={() => { setViewingBulkQuery(""); setViewingBulkGroup(group); }}
                       className="inline-flex items-center gap-2 self-start rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 sm:self-auto"
                     >
                       <Eye size={14} />
@@ -466,6 +560,7 @@ export default function IssuerRecipients() {
             </div>
           )}
         </section>
+        )}
       </section>
       )}
 
@@ -714,43 +809,58 @@ export default function IssuerRecipients() {
               </button>
             </header>
             <div className="max-h-[calc(90vh-88px)] overflow-auto p-4 sm:p-6">
-              <table className="w-full min-w-[760px] text-left text-sm">
-                <thead className="sticky top-0 bg-slate-50 text-xs font-semibold uppercase tracking-wide text-slate-500">
-                  <tr>
-                    <th className="px-4 py-3">Recipient</th>
-                    <th className="px-4 py-3">Email / attestation</th>
-                    <th className="px-4 py-3">Certificate</th>
-                    <th className="px-4 py-3">Status</th>
-                    <th className="px-4 py-3 text-right">View</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {viewingBulkGroup.certificates.map((certificate) => (
-                    <tr key={certificate.id}>
-                      <td className="px-4 py-3 font-medium text-navy">{certificate.recipientName ?? certificate.studentName}</td>
-                      <td className="px-4 py-3 text-slate-600">
-                        {certificate.email ?? "No email"}
-                        {certificate.email && (
-                          <span className={`ml-2 text-xs ${certificate.emailVerifiedAt ? "text-emerald-700" : "text-amber-700"}`}>
-                            {certificate.emailVerifiedAt ? "Attested" : "Pending"}
-                          </span>
-                        )}
-                      </td>
-                      <td className="px-4 py-3 text-slate-600">{certificate.title} · {certificate.certificateId}</td>
-                      <td className="px-4 py-3 capitalize text-slate-600">{certificate.status.replaceAll("_", " ")}</td>
-                      <td className="px-4 py-3 text-right">
-                        <button
-                          type="button"
-                          onClick={() => setViewingCertificate(certificate)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                        >
-                          <Eye size={13} /> View
-                        </button>
-                      </td>
+              <label className="relative mb-4 block sm:max-w-sm">
+                <Search size={17} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                <input
+                  type="search"
+                  value={viewingBulkQuery}
+                  onChange={(event) => setViewingBulkQuery(event.target.value)}
+                  placeholder="Search recipient or certificate"
+                  aria-label="Search certificates in this bulk import"
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2.5 pl-10 pr-3 text-sm outline-none transition placeholder:text-slate-400 focus:border-brand focus:bg-white focus:ring-4 focus:ring-brand/10"
+                />
+              </label>
+              {filteredViewingBulkCertificates.length === 0 ? (
+                <p className="py-8 text-center text-sm text-slate-500">No certificates in this import match your search.</p>
+              ) : (
+                <table className="w-full min-w-[760px] text-left text-sm">
+                  <thead className="sticky top-0 bg-slate-50 text-xs font-semibold uppercase tracking-wide text-slate-500">
+                    <tr>
+                      <th className="px-4 py-3">Recipient</th>
+                      <th className="px-4 py-3">Email / attestation</th>
+                      <th className="px-4 py-3">Certificate</th>
+                      <th className="px-4 py-3">Status</th>
+                      <th className="px-4 py-3 text-right">View</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {filteredViewingBulkCertificates.map((certificate) => (
+                      <tr key={certificate.id}>
+                        <td className="px-4 py-3 font-medium text-navy">{certificate.recipientName ?? certificate.studentName}</td>
+                        <td className="px-4 py-3 text-slate-600">
+                          {certificate.email ?? "No email"}
+                          {certificate.email && (
+                            <span className={`ml-2 text-xs ${certificate.emailVerifiedAt ? "text-emerald-700" : "text-amber-700"}`}>
+                              {certificate.emailVerifiedAt ? "Attested" : "Pending"}
+                            </span>
+                          )}
+                        </td>
+                        <td className="px-4 py-3 text-slate-600">{certificate.title} · {certificate.certificateId}</td>
+                        <td className="px-4 py-3 capitalize text-slate-600">{certificate.status.replaceAll("_", " ")}</td>
+                        <td className="px-4 py-3 text-right">
+                          <button
+                            type="button"
+                            onClick={() => setViewingCertificate(certificate)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                          >
+                            <Eye size={13} /> View
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
             </div>
           </section>
         </div>
