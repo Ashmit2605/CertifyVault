@@ -40,6 +40,9 @@ export interface CertificateIssueInput {
   issueDate: string;
   expiryDate: string | null;
   recipientId?: number | null;
+  templateId?: number | null;
+  templateVersionId?: number | null;
+  templateValues?: Record<string, string>;
 }
 
 export interface CertificateListResult {
