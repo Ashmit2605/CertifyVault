@@ -86,7 +86,7 @@ const ClaimCredentials = lazy(() => import("./Components/HolderDashComponents/Cl
 const CertificateDiscovery = lazy(() => import("./Pages/CertificateDiscovery"));
 const HolderVerification = lazy(() => import("./Components/HolderDashComponents/Verification"));
 const Share = lazy(() => import("./Components/HolderDashComponents/share"));
-const Activity = lazy(() => import("./Components/HolderDashComponents/Activity"));
+const RaiseIssue = lazy(() => import("./Components/HolderDashComponents/RaiseIssue"));
 const HolderSettings = lazy(() => import("./Components/HolderDashComponents/Settings"));
 
 // Administrator dashboard
@@ -216,7 +216,7 @@ export default function App() {
         <Route path="certificate-discovery" element={<CertificateDiscovery />} />
         <Route path="verification" element={<HolderVerification />} />
         <Route path="share" element={<Share />} />
-        <Route path="activity" element={<Activity />} />
+        <Route path="raise-issue" element={<RaiseIssue />} />
         <Route path="settings" element={<HolderSettings />} />
         <Route path="profile" element={<Navigate to="/holderdashboard/settings" replace />} />
         <Route path="security" element={<Navigate to="/holderdashboard/settings" replace />} />

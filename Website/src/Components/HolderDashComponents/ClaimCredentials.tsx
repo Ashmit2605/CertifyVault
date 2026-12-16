@@ -18,6 +18,7 @@ import {
   type HolderClaimRequest,
   type HolderInvitation,
 } from "../../utils/holderApi";
+import PageContainer from "./PageContainer";
 
 const inputClass =
   "mt-1.5 w-full rounded-xl border border-[#E4EAFB] bg-white px-3.5 py-3 text-sm text-[#000F3E] outline-none transition focus:border-[#0050F5] focus:ring-2 focus:ring-[#0050F5]/10 placeholder:text-[#A0A9C1] disabled:cursor-not-allowed disabled:bg-[#F8FAFF]";
@@ -159,7 +160,7 @@ export default function ClaimCredentials() {
   };
 
   return (
-    <main className="mx-auto w-full max-w-5xl space-y-6 px-4 py-6 sm:px-6 xl:px-10 xl:py-8">
+    <PageContainer className="space-y-6">
 
       {/* PAGE HEADING */}
       <header>
@@ -476,6 +477,6 @@ export default function ClaimCredentials() {
         </p>
       )}
 
-    </main>
+    </PageContainer>
   );
 }

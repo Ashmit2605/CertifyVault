@@ -32,6 +32,7 @@ import {
   updateProfile,
   uploadAvatar,
 } from "../../utils/settingsApi";
+import PageContainer from "./PageContainer";
 
 /*
  * The full page scrolls naturally when the profile and security content
@@ -39,7 +40,7 @@ import {
  */
 export default function HolderSettings() {
   return (
-    <main className="mx-auto min-w-0 w-full max-w-[1440px] flex-1 px-4 pt-5 pb-8 xl:px-10 xl:pt-7 xl:pb-[50px]">
+    <PageContainer className="min-w-0 flex-1">
     <div
       className="flex flex-col gap-4"
       style={{ fontFamily: "'Figtree', sans-serif" }}
@@ -124,7 +125,7 @@ export default function HolderSettings() {
         .btn-ghost:disabled { opacity: 0.5; cursor: not-allowed; }
       `}</style>
     </div>
-    </main>
+    </PageContainer>
   );
 }
 

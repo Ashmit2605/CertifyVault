@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { QrCode, Download, Check, X, Clock } from "lucide-react";
+import PageContainer from "./PageContainer";
 
 type VerificationStatus = "verified" | "pending" | "failed";
 
@@ -75,7 +76,7 @@ export default function Verification() {
   };
 
   return (
-    <main className="mx-auto w-full max-w-[1200px] px-4 py-6 sm:px-6 xl:px-10 xl:py-8">
+    <PageContainer>
       <div className="mb-8">
         <h1 className="text-2xl font-semibold text-gray-900">Certificate Verification</h1>
         <p className="mt-1 text-gray-600">Track verification requests from employers and organizations</p>
@@ -178,6 +179,6 @@ export default function Verification() {
           </div>
         </div>
       </div>
-    </main>
+    </PageContainer>
   );
 }

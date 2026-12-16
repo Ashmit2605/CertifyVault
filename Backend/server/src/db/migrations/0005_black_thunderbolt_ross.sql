@@ -1,1 +1,1 @@
-ALTER TABLE "users" ADD COLUMN "avatar_data" text;
+ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "avatar_data" text;
