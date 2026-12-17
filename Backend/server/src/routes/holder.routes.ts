@@ -4,11 +4,13 @@ import {
   downloadHolderPdf,
   exportHolderCredential,
   claimHolderDiscoveredCertificateController,
+  claimHolderCertificateByInstitutionController,
   holderClaimRequests,
   holderCredentialDetail,
   holderCredentials,
   holderDiscoverableCertificates,
   holderInvitations,
+  searchHolderCertificatesByInstitutionController,
   holderShareLinks,
   revokeShareLink,
   sendHolderClaimEmailOtp,
@@ -33,6 +35,14 @@ router.get("/credentials", holderCredentials);
 router.get("/credential-invitations", holderInvitations);
 router.get("/certificate-discovery", holderDiscoverableCertificates);
 router.post("/certificate-discovery/claim", claimHolderDiscoveredCertificateController);
+router.post(
+  "/certificate-discovery/institution-search",
+  searchHolderCertificatesByInstitutionController,
+);
+router.post(
+  "/certificate-discovery/institution-claim",
+  claimHolderCertificateByInstitutionController,
+);
 router.get("/claim-requests", holderClaimRequests);
 router.post("/claim-email-otp/send", sendHolderClaimEmailOtp);
 router.post("/claim-email-otp/verify", verifyHolderClaimEmailOtp);
