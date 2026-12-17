@@ -2,20 +2,26 @@
 import { useCallback, useEffect, useState } from "react";
 import { useAuth } from "@clerk/clerk-react";
 import {
+  Award,
+  Building2,
+  CalendarDays,
   Loader2,
   Mail,
   Search,
   ShieldCheck,
   Send,
 } from "lucide-react";
+import { Link } from "react-router-dom";
 
 import {
+  claimHolderCertificateByInstitution,
   getHolderClaimRequests,
   getHolderInvitations,
-  requestCredentialDiscovery,
+  searchHolderCertificatesByInstitution,
   sendClaimEmailOtp,
   verifyClaimEmailOtp,
   type HolderClaimRequest,
+  type HolderInstitutionCertificate,
   type HolderInvitation,
 } from "../../utils/holderApi";
 
@@ -26,6 +32,146 @@ const labelClass = "text-sm font-medium text-[#4A5578]";
 
 const buttonClass =
   "flex items-center justify-center gap-2 rounded-xl bg-[#0050F5] px-5 py-3 text-sm font-semibold text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50";
+
+const institutions = [
+  "PCCOE",
+  "PCCOER",
+  "NMIT",
+  "PCET NUTAN",
+  "PCU",
+  "VIT",
+  "COEP",
+  "VIIT",
+  "PICT",
+  "CUMMINS",
+];
+
+function formatDiscoveryDate(value: string) {
+  const parsed = new Date(`${value}T00:00:00`);
+  return Number.isNaN(parsed.getTime()) ? value : parsed.toLocaleDateString();
+}
+
+type ClaimStatusLabel =
+  | "Invitation pending"
+  | "Request pending"
+  | "Claimed"
+  | "Rejected"
+  | "Revoked"
+  | "Expired";
+
+const claimStatusClasses: Record<ClaimStatusLabel, string> = {
+  "Invitation pending": "bg-blue-50 text-blue-700",
+  "Request pending": "bg-amber-50 text-amber-800",
+  Claimed: "bg-emerald-50 text-emerald-700",
+  Rejected: "bg-rose-50 text-rose-700",
+  Revoked: "bg-slate-100 text-slate-700",
+  Expired: "bg-slate-100 text-slate-700",
+};
+
+type ConsolidatedClaimStatus = {
+  certificateId: string;
+  title: string;
+  institutionName: string | null;
+  invitations: HolderInvitation[];
+  claims: HolderClaimRequest[];
+};
+
+function consolidateClaimStatuses(
+  invitations: HolderInvitation[],
+  claims: HolderClaimRequest[],
+) {
+  const statusesByCertificate = new Map<string, ConsolidatedClaimStatus>();
+  const getStatus = (
+    certificateId: string,
+    title: string,
+    institutionName: string | null,
+  ) => {
+    let status = statusesByCertificate.get(certificateId);
+    if (!status) {
+      status = {
+        certificateId,
+        title,
+        institutionName,
+        invitations: [],
+        claims: [],
+      };
+      statusesByCertificate.set(certificateId, status);
+    }
+    return status;
+  };
+
+  for (const claim of claims) {
+    getStatus(
+      claim.certificateId,
+      claim.title,
+      claim.institutionName,
+    ).claims.push(claim);
+  }
+  for (const invitation of invitations) {
+    getStatus(
+      invitation.certificateId,
+      invitation.title,
+      invitation.institutionName,
+    ).invitations.push(invitation);
+  }
+
+  const now = Date.now();
+  return Array.from(statusesByCertificate.values()).map((entry) => {
+    const claimed =
+      entry.claims.some((claim) => claim.status === "claimed") ||
+      entry.invitations.some(
+        (invitation) =>
+          invitation.claimStatus === "claimed" || invitation.usedAt !== null,
+      );
+    const rejected = entry.claims.some((claim) => claim.status === "rejected");
+    const pendingInvitation = entry.invitations.some(
+      (invitation) =>
+        invitation.usedAt === null &&
+        invitation.revokedAt === null &&
+        new Date(invitation.expiresAt).getTime() > now,
+    );
+    const pendingRequest = entry.claims.some(
+      (claim) =>
+        claim.status === "requested" &&
+        claim.claimMethod !== "issuer_invitation",
+    );
+    const revokedInvitation = entry.invitations.some(
+      (invitation) =>
+        invitation.usedAt === null && invitation.revokedAt !== null,
+    );
+    const expiredInvitation = entry.invitations.some(
+      (invitation) =>
+        invitation.usedAt === null &&
+        invitation.revokedAt === null &&
+        new Date(invitation.expiresAt).getTime() <= now,
+    );
+    const invitationRequestWithoutToken = entry.claims.some(
+      (claim) =>
+        claim.status === "requested" &&
+        claim.claimMethod === "issuer_invitation" &&
+        entry.invitations.length === 0,
+    );
+
+    let status: ClaimStatusLabel;
+    if (claimed) {
+      status = "Claimed";
+    } else if (rejected) {
+      status = "Rejected";
+    } else if (pendingInvitation || invitationRequestWithoutToken) {
+      status = "Invitation pending";
+    } else if (pendingRequest) {
+      status = "Request pending";
+    } else if (revokedInvitation) {
+      status = "Revoked";
+    } else if (expiredInvitation) {
+      status = "Expired";
+    } else {
+      status = "Request pending";
+    }
+
+    return { ...entry, status };
+  });
+}
 
 export default function ClaimCredentials() {
   const { getToken } = useAuth();
@@ -40,16 +186,30 @@ export default function ClaimCredentials() {
     type: "success" | "error";
     message: string;
   } | null>(null);
-  const [institutionName, setInstitutionName] = useState("");
-  const [institutionReference, setInstitutionReference] = useState("");
 
   const [invitations, setInvitations] = useState<HolderInvitation[]>([]);
   const [claims, setClaims] = useState<HolderClaimRequest[]>([]);
 
   const [loading, setLoading] = useState(true);
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
+
+  const [discoveryInstitution, setDiscoveryInstitution] = useState("");
+  const [discoveryHolderFullName, setDiscoveryHolderFullName] = useState("");
+  const [discoveryDateOfBirth, setDiscoveryDateOfBirth] = useState("");
+  const [discoveryCriteria, setDiscoveryCriteria] = useState<{
+    institutionName: string;
+    holderFullName: string;
+  } | null>(null);
+  const [discoveryCertificates, setDiscoveryCertificates] = useState<
+    HolderInstitutionCertificate[]
+  >([]);
+  const [discoverySearched, setDiscoverySearched] = useState(false);
+  const [discoveryLoading, setDiscoveryLoading] = useState(false);
+  const [discoveryError, setDiscoveryError] = useState("");
+  const [claimingCertificateId, setClaimingCertificateId] = useState<
+    string | null
+  >(null);
+  const [claimedCertificateId, setClaimedCertificateId] = useState("");
 
   const loadClaims = useCallback(async () => {
     try {
@@ -132,31 +292,81 @@ export default function ClaimCredentials() {
     }
   };
 
-  const discover = async (event: React.FormEvent) => {
-    event.preventDefault();
-    setBusy(true);
-    setError("");
-    setNotice("");
+  const searchInstitutionCertificates = async (criteria: {
+    institutionName: string;
+    holderFullName: string;
+  }) => {
+    setDiscoveryLoading(true);
+    setDiscoveryError("");
+    setDiscoveryCertificates([]);
+    setClaimedCertificateId("");
+    setDiscoverySearched(true);
+    setDiscoveryCriteria(criteria);
     try {
       const token = await getToken();
       if (!token) throw new Error("Your secure session is unavailable.");
-      await requestCredentialDiscovery(
+      const results = await searchHolderCertificatesByInstitution(
         token,
-        institutionName.trim(),
-        institutionReference.trim(),
+        criteria.institutionName,
+        criteria.holderFullName,
       );
-      setNotice("Request submitted. The institution will review matching credentials.");
-      await loadClaims();
-    } catch (requestError) {
-      setError(
-        requestError instanceof Error
-          ? requestError.message
-          : "The request could not be submitted.",
+      setDiscoveryCertificates(results);
+    } catch (searchError) {
+      setDiscoveryError(
+        searchError instanceof Error
+          ? searchError.message
+          : "Certificates could not be searched.",
       );
     } finally {
-      setBusy(false);
+      setDiscoveryLoading(false);
     }
   };
+
+  const submitInstitutionSearch = async (
+    event: React.FormEvent<HTMLFormElement>,
+  ) => {
+    event.preventDefault();
+    await searchInstitutionCertificates({
+      institutionName: discoveryInstitution,
+      holderFullName: discoveryHolderFullName.trim(),
+    });
+  };
+
+  const claimInstitutionCertificate = async (
+    certificate: HolderInstitutionCertificate,
+  ) => {
+    if (claimingCertificateId !== null || !discoveryCriteria) return;
+    setClaimingCertificateId(certificate.certificateId);
+    setClaimedCertificateId("");
+    setDiscoveryError("");
+    try {
+      const token = await getToken();
+      if (!token) throw new Error("Your secure session is unavailable.");
+      await claimHolderCertificateByInstitution(
+        token,
+        certificate.certificateId,
+        discoveryCriteria.institutionName,
+        discoveryCriteria.holderFullName,
+      );
+      setDiscoveryCertificates((current) =>
+        current.filter(
+          (item) => item.certificateId !== certificate.certificateId,
+        ),
+      );
+      setClaimedCertificateId(certificate.certificateId);
+      await loadClaims();
+    } catch (claimError) {
+      setDiscoveryError(
+        claimError instanceof Error
+          ? claimError.message
+          : "The certificate could not be claimed.",
+      );
+    } finally {
+      setClaimingCertificateId(null);
+    }
+  };
+
+  const statusEntries = consolidateClaimStatuses(invitations, claims);
 
   return (
     <main className="mx-auto w-full max-w-5xl space-y-6 px-4 py-6 sm:px-6 xl:px-10 xl:py-8">
@@ -168,7 +378,7 @@ export default function ClaimCredentials() {
         </h1>
 
         <p className="mt-1 text-sm text-[#6B7494]">
-          Accept an institution invitation or request a search using your verified account email and institution reference.
+          Claim an invitation, verify your account email to discover and claim credentials, or search for eligible certificates without an invitation.
         </p>
       </header>
 
@@ -180,15 +390,6 @@ export default function ClaimCredentials() {
           {error}
         </p>
       )}
-      {notice && (
-        <p
-          role="status"
-          className="rounded-xl bg-emerald-50 px-4 py-3 text-sm text-emerald-800"
-        >
-          {notice}
-        </p>
-      )}
-
       {/* ===================================== */}
       {/* OPTION 1: CLAIM THROUGH EMAIL INVITATION */}
       {/* ===================================== */}
@@ -333,60 +534,194 @@ export default function ClaimCredentials() {
         </div>
       </section>
 
-      {/* OR SEPARATOR */}
-      <div className="flex items-center gap-4">
-        <div className="h-px flex-1 bg-[#EAF1FF]" />
-
-        <span className="text-xs font-semibold text-[#8993B4]">
-          OR
-        </span>
-
-        <div className="h-px flex-1 bg-[#EAF1FF]" />
-      </div>
-
-      <form
-        onSubmit={(event) => void discover(event)}
-        className="grid gap-4 rounded-2xl border border-[#EAF1FF] bg-white p-6 sm:grid-cols-2"
-      >
-        <div className="sm:col-span-2">
-          <h2 className="font-semibold text-[#000F3E]">Find an unclaimed credential</h2>
+      <section className="space-y-5 rounded-2xl border border-[#EAF1FF] bg-white p-5 sm:p-6">
+        <header>
+          <h2 className="font-semibold text-[#000F3E]">
+            2. Find and claim without invitation
+          </h2>
           <p className="mt-1 text-sm text-[#6B7494]">
-            The institution receives a request only when an exact name and verified-email/reference match is found. The response does not reveal whether a record exists.
+            Search issued certificates using your institution and full name.
           </p>
-        </div>
-        <label className="text-sm font-medium text-[#4A5578]">
-          Institution name
-          <input
-            required
-            maxLength={255}
-            value={institutionName}
-            onChange={(event) => setInstitutionName(event.target.value)}
-            className="mt-1.5 w-full rounded-xl border border-[#E4EAFB] px-3.5 py-3"
-          />
-        </label>
-        <label className="text-sm font-medium text-[#4A5578]">
-          Student / institution reference
-          <input
-            required
-            maxLength={255}
-            value={institutionReference}
-            onChange={(event) => setInstitutionReference(event.target.value)}
-            className="mt-1.5 w-full rounded-xl border border-[#E4EAFB] px-3.5 py-3"
-          />
-        </label>
-        <button
-          type="submit"
-          disabled={
-            busy ||
-            !institutionName.trim() ||
-            !institutionReference.trim()
-          }
-          className="flex items-center justify-center gap-2 rounded-xl bg-[#0050F5] px-4 py-3 text-sm font-semibold text-white disabled:opacity-50 sm:col-span-2"
+        </header>
+
+        <form
+          onSubmit={(event) => void submitInstitutionSearch(event)}
+          className="grid gap-4 sm:grid-cols-2"
         >
-          <Search size={16} />
-          Request credential search
-        </button>
-      </form>
+          <label className={labelClass}>
+            Institution
+            <select
+              required
+              value={discoveryInstitution}
+              onChange={(event) => setDiscoveryInstitution(event.target.value)}
+              className={inputClass}
+            >
+              <option value="" disabled>
+                Select an institution
+              </option>
+              {institutions.map((institution) => (
+                <option key={institution} value={institution}>
+                  {institution}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <label className={labelClass}>
+            Holder full name
+            <input
+              required
+              type="text"
+              maxLength={255}
+              value={discoveryHolderFullName}
+              onChange={(event) =>
+                setDiscoveryHolderFullName(event.target.value)
+              }
+              className={inputClass}
+            />
+          </label>
+
+          <label className={labelClass}>
+            Date of birth
+            <input
+              required
+              type="date"
+              value={discoveryDateOfBirth}
+              onChange={(event) => setDiscoveryDateOfBirth(event.target.value)}
+              className={inputClass}
+            />
+          </label>
+
+          <p className="self-end text-xs text-[#8993B4]">
+            Date of birth is collected on this form only and is not used to
+            match certificates.
+          </p>
+
+          <button
+            type="submit"
+            disabled={
+              discoveryLoading ||
+              !discoveryInstitution ||
+              !discoveryHolderFullName.trim() ||
+              !discoveryDateOfBirth
+            }
+            className={`${buttonClass} sm:col-span-2`}
+          >
+            {discoveryLoading ? (
+              <Loader2 size={16} className="animate-spin" />
+            ) : (
+              <Search size={16} />
+            )}
+            Search certificates
+          </button>
+        </form>
+
+        {discoveryError && (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-rose-50 px-4 py-3 text-sm text-rose-700"
+          >
+            <span>{discoveryError}</span>
+            {!discoveryLoading && discoveryCriteria && (
+              <button
+                type="button"
+                onClick={() => void searchInstitutionCertificates(discoveryCriteria)}
+                className="font-semibold underline underline-offset-2"
+              >
+                Try again
+              </button>
+            )}
+          </div>
+        )}
+
+        {discoveryLoading ? (
+          <div
+            role="status"
+            className="flex items-center justify-center gap-2 rounded-2xl border border-[#E4EAFB] bg-white px-5 py-12 text-sm text-[#6B7494]"
+          >
+            <Loader2 size={16} className="animate-spin" />
+            Searching eligible certificates...
+          </div>
+        ) : discoverySearched &&
+          discoveryCertificates.length === 0 &&
+          !claimedCertificateId &&
+          !discoveryError ? (
+          <p className="rounded-2xl border border-[#E4EAFB] bg-white px-5 py-12 text-center text-sm text-[#6B7494]">
+            No eligible certificates were found.
+          </p>
+        ) : (
+          <ul className="grid gap-4 sm:grid-cols-2">
+            {discoveryCertificates.map((certificate) => (
+              <li
+                key={certificate.certificateId}
+                className="flex flex-col rounded-2xl border border-[#E4EAFB] bg-white p-5 shadow-[0_8px_24px_rgba(0,15,62,0.04)]"
+              >
+                <div className="flex items-start gap-3">
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#EAF1FF] text-[#0050F5]">
+                    <Award size={20} />
+                  </span>
+                  <div className="min-w-0">
+                    <h3 className="font-semibold text-[#000F3E]">
+                      {certificate.title}
+                    </h3>
+                    <p className="mt-1 flex items-center gap-1.5 text-sm text-[#6B7494]">
+                      <Building2 size={16} className="shrink-0" />
+                      {certificate.institutionName ?? "Issuing institution"}
+                    </p>
+                  </div>
+                </div>
+
+                <p className="mt-4 break-all text-xs text-[#8993B4]">
+                  Certificate ID: {certificate.certificateId}
+                </p>
+                {(certificate.issueDate || certificate.expiryDate) && (
+                  <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-[#6B7494]">
+                    {certificate.issueDate && (
+                      <span className="inline-flex items-center gap-1.5">
+                        <CalendarDays size={14} />
+                        Issued: {formatDiscoveryDate(certificate.issueDate)}
+                      </span>
+                    )}
+                    {certificate.expiryDate && (
+                      <span>
+                        Expires: {formatDiscoveryDate(certificate.expiryDate)}
+                      </span>
+                    )}
+                  </div>
+                )}
+                <button
+                  type="button"
+                  disabled={
+                    claimingCertificateId !== null || discoveryLoading
+                  }
+                  onClick={() => void claimInstitutionCertificate(certificate)}
+                  className={`${buttonClass} mt-5 w-full`}
+                >
+                  {claimingCertificateId === certificate.certificateId && (
+                    <Loader2 size={16} className="animate-spin" />
+                  )}
+                  Claim
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+
+        {claimedCertificateId && (
+          <p
+            role="status"
+            className="rounded-xl bg-emerald-50 px-4 py-3 text-sm text-emerald-800"
+          >
+            Certificate {claimedCertificateId} was successfully claimed.{" "}
+            <Link
+              to="/holderdashboard/certificates"
+              className="font-semibold underline underline-offset-2"
+            >
+              View My Certificates
+            </Link>
+          </p>
+        )}
+      </section>
 
       {/* ===================================== */}
       {/* EXISTING INVITATION AND CLAIM STATUS */}
@@ -404,77 +739,39 @@ export default function ClaimCredentials() {
           <div className="flex justify-center p-10">
             <Loader2 className="h-5 w-5 animate-spin text-[#0050F5]" />
           </div>
-        ) : invitations.length === 0 && claims.length === 0 ? (
+        ) : statusEntries.length === 0 ? (
           <p className="p-8 text-center text-sm text-[#8993B4]">
             No invitations or claim requests found.
           </p>
         ) : (
           <div className="divide-y divide-[#EDF1FA]">
-
-            {invitations.map((invite, index) => (
+            {statusEntries.map((entry) => (
               <article
-                key={`${invite.claimId}-${invite.expiresAt}-${index}`}
+                key={entry.certificateId}
                 className="flex flex-col gap-2 p-5 sm:flex-row sm:items-center sm:justify-between"
               >
                 <div>
                   <h3 className="font-medium text-[#000F3E]">
-                    {invite.title}
+                    {entry.title}
                   </h3>
 
                   <p className="mt-1 text-sm text-[#6B7494]">
-                    {invite.institutionName ?? "Issuing institution"} ·{" "}
-                    {invite.certificateId}
-                  </p>
-                </div>
-
-                <span className="w-fit rounded-full bg-blue-50 px-3 py-1 text-xs font-medium text-blue-700">
-                  {invite.usedAt
-                    ? "Claimed"
-                    : invite.revokedAt
-                    ? "Revoked"
-                    : "Invitation sent"}
-                </span>
-              </article>
-            ))}
-
-            {claims.map((claim) => (
-              <article
-                key={claim.claimId}
-                className="flex flex-col gap-2 p-5 sm:flex-row sm:items-center sm:justify-between"
-              >
-                <div>
-                  <h3 className="font-medium text-[#000F3E]">
-                    {claim.title}
-                  </h3>
-
-                  <p className="mt-1 text-sm text-[#6B7494]">
-                    {claim.institutionName ?? "Issuing institution"} ·{" "}
-                    {claim.certificateId}
+                    {entry.institutionName ?? "Issuing institution"} ·{" "}
+                    {entry.certificateId}
                   </p>
                 </div>
 
                 <span
-                  className={`w-fit rounded-full px-3 py-1 text-xs font-medium ${
-                    claim.status === "rejected"
-                      ? "bg-rose-50 text-rose-700"
-                      : "bg-amber-50 text-amber-800"
-                  }`}
+                  className={`w-fit rounded-full px-3 py-1 text-xs font-medium ${claimStatusClasses[entry.status]}`}
                 >
                   <ShieldCheck className="mr-1 inline h-3.5 w-3.5" />
-                  {claim.status}
+                  {entry.status}
                 </span>
               </article>
             ))}
-
           </div>
         )}
       </section>
-
-      {busy && (
-        <p className="sr-only" aria-live="polite">
-          Submitting request
-        </p>
-      )}
 
     </main>
   );

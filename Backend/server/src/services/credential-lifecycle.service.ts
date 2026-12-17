@@ -96,18 +96,30 @@ function hashToken(token: string) {
   return createHash("sha256").update(token).digest("hex");
 }
 
-function hashClaimEmailOtp(otp: string) {
+function claimEmailOtpHmac(value: string) {
   const secret = process.env.CLAIM_OTP_SECRET?.trim();
   if (!secret || Buffer.byteLength(secret, "utf8") < 32) {
     throw new Error(
       "CLAIM_OTP_SECRET must be configured with at least 32 bytes.",
     );
   }
-  return createHmac("sha256", secret).update(otp, "utf8").digest("hex");
+  return createHmac("sha256", secret).update(value, "utf8").digest("hex");
 }
 
-function matchesClaimEmailOtp(otp: string, expectedHash: string) {
-  const actual = Buffer.from(hashClaimEmailOtp(otp), "hex");
+function normalizeClaimEmail(email: string) {
+  return email.trim().toLowerCase();
+}
+
+function hashClaimEmailOtp(otp: string, email: string) {
+  return claimEmailOtpHmac(`otp\0${normalizeClaimEmail(email)}\0${otp}`);
+}
+
+function hashClaimEmail(email: string) {
+  return claimEmailOtpHmac(`email\0${normalizeClaimEmail(email)}`);
+}
+
+function matchesClaimEmailOtp(otp: string, email: string, expectedHash: string) {
+  const actual = Buffer.from(hashClaimEmailOtp(otp, email), "hex");
   const expected = Buffer.from(expectedHash, "hex");
   return actual.length === expected.length && timingSafeEqual(actual, expected);
 }
@@ -778,8 +790,11 @@ async function getHolder(
   return holder;
 }
 
-export async function sendClaimEmailOtp(clerkUserId: string) {
+export async function sendClaimEmailOtp(clerkUserId: string, email?: string) {
   const holder = await getHolder(clerkUserId);
+  const normalizedEmail = normalizeClaimEmail(email ?? holder.email);
+  const isAccountEmail =
+    normalizedEmail === normalizeClaimEmail(holder.email);
   const now = new Date();
   const otp = randomInt(0, 1_000_000).toString().padStart(6, "0");
   const otpRecord = await db.transaction(async (transaction) => {
@@ -840,7 +855,7 @@ export async function sendClaimEmailOtp(clerkUserId: string) {
       .insert(holderEmailOtps)
       .values({
         userId: holder.id,
-        otpHash: hashClaimEmailOtp(otp),
+        otpHash: hashClaimEmailOtp(otp, normalizedEmail),
         expiresAt: new Date(now.getTime() + 5 * 60_000),
       })
       .returning({ id: holderEmailOtps.id });
@@ -868,7 +883,7 @@ export async function sendClaimEmailOtp(clerkUserId: string) {
       },
       body: JSON.stringify({
         from,
-        to: [holder.email],
+        to: [normalizedEmail],
         subject: "Your CertifyVault email verification code",
         text: `Your CertifyVault verification code is ${otp}. It expires in 5 minutes.`,
       }),
@@ -895,13 +910,22 @@ export async function sendClaimEmailOtp(clerkUserId: string) {
   }
 
   return {
-    message: "Verification code sent to your registered email.",
-    maskedEmail: maskHolderEmail(holder.email),
+    message: isAccountEmail
+      ? "Verification code sent to your registered email."
+      : "Verification code sent to the entered email.",
+    maskedEmail: maskHolderEmail(normalizedEmail),
   };
 }
 
-export async function verifyClaimEmailOtp(clerkUserId: string, otp: string) {
+export async function verifyClaimEmailOtp(
+  clerkUserId: string,
+  otp: string,
+  email?: string,
+) {
   const holder = await getHolder(clerkUserId);
+  const normalizedEmail = normalizeClaimEmail(email ?? holder.email);
+  const isAccountEmail =
+    normalizedEmail === normalizeClaimEmail(holder.email);
   const result = await db.transaction(async (transaction) => {
     const [latestOtp] = await transaction
       .select()
@@ -915,6 +939,7 @@ export async function verifyClaimEmailOtp(clerkUserId: string, otp: string) {
       latestOtp.expiresAt <= new Date() ||
       latestOtp.consumedAt !== null ||
       latestOtp.verifiedAt !== null ||
+      latestOtp.proofHash !== null ||
       latestOtp.attempts >= 5
     ) {
       throw new CredentialLifecycleError(
@@ -923,7 +948,7 @@ export async function verifyClaimEmailOtp(clerkUserId: string, otp: string) {
       );
     }
 
-    if (!matchesClaimEmailOtp(otp, latestOtp.otpHash)) {
+    if (!matchesClaimEmailOtp(otp, normalizedEmail, latestOtp.otpHash)) {
       const [updated] = await transaction
         .update(holderEmailOtps)
         .set({ attempts: sql`${holderEmailOtps.attempts} + 1` })
@@ -933,6 +958,7 @@ export async function verifyClaimEmailOtp(clerkUserId: string, otp: string) {
             lt(holderEmailOtps.attempts, 5),
             isNull(holderEmailOtps.consumedAt),
             isNull(holderEmailOtps.verifiedAt),
+            isNull(holderEmailOtps.proofHash),
           ),
         )
         .returning({ id: holderEmailOtps.id });
@@ -949,7 +975,8 @@ export async function verifyClaimEmailOtp(clerkUserId: string, otp: string) {
     const [updated] = await transaction
       .update(holderEmailOtps)
       .set({
-        verifiedAt,
+        verifiedAt: isAccountEmail ? verifiedAt : null,
+        proofHash: hashClaimEmail(normalizedEmail),
         proofExpiresAt: new Date(verifiedAt.getTime() + 10 * 60_000),
       })
       .where(
@@ -957,6 +984,7 @@ export async function verifyClaimEmailOtp(clerkUserId: string, otp: string) {
           eq(holderEmailOtps.id, latestOtp.id),
           isNull(holderEmailOtps.consumedAt),
           isNull(holderEmailOtps.verifiedAt),
+          isNull(holderEmailOtps.proofHash),
           gt(holderEmailOtps.expiresAt, verifiedAt),
           lt(holderEmailOtps.attempts, 5),
         ),
@@ -973,7 +1001,11 @@ export async function verifyClaimEmailOtp(clerkUserId: string, otp: string) {
   if (!result.verified) {
     throw new CredentialLifecycleError("The verification code is incorrect.", 400);
   }
-  return { message: "Registered email verified successfully." };
+  return {
+    message: isAccountEmail
+      ? "Registered email verified successfully."
+      : "Email address verified successfully.",
+  };
 }
 
 export async function verifyInvitationToken(
@@ -1669,6 +1701,7 @@ export async function listHolderClaimRequests(clerkUserId: string) {
         or(
           eq(credentialClaims.status, "requested"),
           eq(credentialClaims.status, "rejected"),
+          eq(credentialClaims.status, "claimed"),
         ),
       ),
     )
@@ -1704,27 +1737,42 @@ export async function listHolderInvitations(clerkUserId: string) {
     .orderBy(desc(credentialClaimTokens.createdAt));
 }
 
-export async function listHolderDiscoverableCertificates(clerkUserId: string) {
+export async function listHolderDiscoverableCertificates(
+  clerkUserId: string,
+  email?: string,
+) {
   const now = new Date();
   return db.transaction(async (transaction) => {
     const holder = await getHolder(clerkUserId, transaction);
+    const normalizedEmail = normalizeClaimEmail(email ?? holder.email);
+    const expectedProofHash = hashClaimEmail(normalizedEmail);
+    const proofEmailCondition =
+      normalizedEmail === normalizeClaimEmail(holder.email)
+        ? or(
+            eq(holderEmailOtps.proofHash, expectedProofHash),
+            and(
+              isNull(holderEmailOtps.proofHash),
+              isNotNull(holderEmailOtps.verifiedAt),
+            ),
+          )
+        : eq(holderEmailOtps.proofHash, expectedProofHash);
     const [proof] = await transaction
       .select({ id: holderEmailOtps.id })
       .from(holderEmailOtps)
       .where(
         and(
           eq(holderEmailOtps.userId, holder.id),
-          isNotNull(holderEmailOtps.verifiedAt),
+          proofEmailCondition,
           isNull(holderEmailOtps.consumedAt),
           gt(holderEmailOtps.proofExpiresAt, now),
         ),
       )
-      .orderBy(desc(holderEmailOtps.verifiedAt))
+      .orderBy(desc(holderEmailOtps.createdAt))
       .limit(1)
       .for("update");
     if (!proof) {
       throw new CredentialLifecycleError(
-        "Verify your registered account email before discovering certificates.",
+        "Verify the email address before discovering certificates.",
         403,
       );
     }
@@ -1750,7 +1798,7 @@ export async function listHolderDiscoverableCertificates(clerkUserId: string) {
       .where(
         and(
           eq(certificates.status, "issued"),
-          sql`lower(trim(${recipientRecords.email})) = ${holder.email.trim().toLowerCase()}`,
+          sql`lower(trim(${recipientRecords.email})) = ${normalizedEmail}`,
           or(
             isNull(credentialClaims.id),
             and(
@@ -1768,6 +1816,7 @@ export async function listHolderDiscoverableCertificates(clerkUserId: string) {
 export async function claimHolderDiscoveredCertificate(
   clerkUserId: string,
   certificateId: string,
+  email?: string,
 ) {
   return db.transaction(async (transaction) => {
     const holder = await getHolder(clerkUserId, transaction);
@@ -1786,7 +1835,18 @@ export async function claimHolderDiscoveredCertificate(
     if (!lockedHolder) {
       throw new CredentialLifecycleError("An active holder account is required.", 403);
     }
-    const holderEmail = lockedHolder.email.trim().toLowerCase();
+    const normalizedEmail = normalizeClaimEmail(email ?? lockedHolder.email);
+    const expectedProofHash = hashClaimEmail(normalizedEmail);
+    const proofEmailCondition =
+      normalizedEmail === normalizeClaimEmail(lockedHolder.email)
+        ? or(
+            eq(holderEmailOtps.proofHash, expectedProofHash),
+            and(
+              isNull(holderEmailOtps.proofHash),
+              isNotNull(holderEmailOtps.verifiedAt),
+            ),
+          )
+        : eq(holderEmailOtps.proofHash, expectedProofHash);
 
     const [certificate] = await transaction
       .select({
@@ -1806,7 +1866,7 @@ export async function claimHolderDiscoveredCertificate(
     if (
       !certificate ||
       certificate.status !== "issued" ||
-      certificate.recipientEmail?.trim().toLowerCase() !== holderEmail
+      certificate.recipientEmail?.trim().toLowerCase() !== normalizedEmail
     ) {
       throw new CredentialLifecycleError("Eligible certificate not found.", 404);
     }
@@ -1835,17 +1895,17 @@ export async function claimHolderDiscoveredCertificate(
       .where(
         and(
           eq(holderEmailOtps.userId, holder.id),
-          isNotNull(holderEmailOtps.verifiedAt),
+          proofEmailCondition,
           isNull(holderEmailOtps.consumedAt),
           gt(holderEmailOtps.proofExpiresAt, now),
         ),
       )
-      .orderBy(desc(holderEmailOtps.verifiedAt))
+      .orderBy(desc(holderEmailOtps.createdAt))
       .limit(1)
       .for("update");
     if (!proof) {
       throw new CredentialLifecycleError(
-        "Verify your registered account email before claiming this certificate.",
+        "Verify the email address before claiming this certificate.",
         403,
       );
     }
@@ -1933,6 +1993,13 @@ export async function claimHolderDiscoveredCertificate(
     }
 
     const consumedAt = new Date();
+    const consumedProofEmailCondition =
+      proof.proofHash === null
+        ? and(
+            isNull(holderEmailOtps.proofHash),
+            isNotNull(holderEmailOtps.verifiedAt),
+          )
+        : eq(holderEmailOtps.proofHash, expectedProofHash);
     const [consumedProof] = await transaction
       .update(holderEmailOtps)
       .set({ consumedAt })
@@ -1940,7 +2007,7 @@ export async function claimHolderDiscoveredCertificate(
         and(
           eq(holderEmailOtps.id, proof.id),
           eq(holderEmailOtps.userId, holder.id),
-          isNotNull(holderEmailOtps.verifiedAt),
+          consumedProofEmailCondition,
           isNull(holderEmailOtps.consumedAt),
           gt(holderEmailOtps.proofExpiresAt, consumedAt),
           proof.claimId === null
@@ -1967,6 +2034,152 @@ export async function claimHolderDiscoveredCertificate(
       metadata: { claimId: claim.id },
     });
     return { certificateId: certificate.certificateId, status: "claimed" };
+  });
+}
+
+export async function searchHolderCertificatesByInstitution(
+  clerkUserId: string,
+  institutionName: string,
+  holderFullName: string,
+) {
+  await getHolder(clerkUserId);
+  const normalizedInstitution = institutionName.trim().toLowerCase();
+  const normalizedHolderName = holderFullName.trim().toLowerCase();
+
+  return db
+    .select({
+      certificateId: certificates.certificateId,
+      title: certificates.title,
+      institutionName: users.institutionName,
+      issueDate: certificates.issueDate,
+      expiryDate: certificates.expiryDate,
+    })
+    .from(certificates)
+    .innerJoin(
+      recipientRecords,
+      eq(certificates.recipientId, recipientRecords.id),
+    )
+    .innerJoin(users, eq(certificates.issuerId, users.id))
+    .leftJoin(
+      credentialClaims,
+      eq(credentialClaims.certificateRowId, certificates.id),
+    )
+    .where(
+      and(
+        eq(certificates.status, "issued"),
+        sql`lower(trim(${users.institutionName})) = ${normalizedInstitution}`,
+        sql`lower(trim(${recipientRecords.recipientName})) = ${normalizedHolderName}`,
+        isNull(credentialClaims.id),
+      ),
+    );
+}
+
+export async function claimHolderCertificateByInstitution(
+  clerkUserId: string,
+  certificateId: string,
+  institutionName: string,
+  holderFullName: string,
+) {
+  const normalizedInstitution = institutionName.trim().toLowerCase();
+  const normalizedHolderName = holderFullName.trim().toLowerCase();
+
+  return db.transaction(async (transaction) => {
+    const holder = await getHolder(clerkUserId, transaction);
+    const [lockedHolder] = await transaction
+      .select({ id: users.id })
+      .from(users)
+      .where(
+        and(
+          eq(users.id, holder.id),
+          eq(users.role, "holder"),
+          eq(users.isActive, true),
+        ),
+      )
+      .for("update");
+    if (!lockedHolder) {
+      throw new CredentialLifecycleError(
+        "An active holder account is required.",
+        403,
+      );
+    }
+
+    const [certificate] = await transaction
+      .select({
+        id: certificates.id,
+        certificateId: certificates.certificateId,
+        status: certificates.status,
+        recipientId: recipientRecords.id,
+        recipientName: recipientRecords.recipientName,
+        institutionName: users.institutionName,
+      })
+      .from(certificates)
+      .innerJoin(
+        recipientRecords,
+        eq(certificates.recipientId, recipientRecords.id),
+      )
+      .innerJoin(users, eq(certificates.issuerId, users.id))
+      .where(eq(certificates.certificateId, certificateId.trim()))
+      .for("update");
+
+    if (
+      !certificate ||
+      certificate.status !== "issued" ||
+      (certificate.institutionName ?? "").trim().toLowerCase() !==
+        normalizedInstitution ||
+      certificate.recipientName.trim().toLowerCase() !== normalizedHolderName
+    ) {
+      throw new CredentialLifecycleError(
+        "Eligible certificate not found.",
+        404,
+      );
+    }
+
+    const [existingClaim] = await transaction
+      .select({ id: credentialClaims.id })
+      .from(credentialClaims)
+      .where(eq(credentialClaims.certificateRowId, certificate.id))
+      .limit(1)
+      .for("update");
+    if (existingClaim) {
+      throw new CredentialLifecycleError(
+        "This certificate already has a claim record.",
+        409,
+      );
+    }
+
+    const now = new Date();
+    const [claim] = await transaction
+      .insert(credentialClaims)
+      .values({
+        certificateRowId: certificate.id,
+        recipientId: certificate.recipientId,
+        holderId: holder.id,
+        status: "claimed",
+        claimMethod: "institution_name_discovery",
+        claimedAt: now,
+        updatedAt: now,
+      })
+      .onConflictDoNothing({ target: credentialClaims.certificateRowId })
+      .returning({ id: credentialClaims.id });
+    if (!claim) {
+      throw new CredentialLifecycleError(
+        "This certificate already has a claim record.",
+        409,
+      );
+    }
+
+    await transaction
+      .insert(credentialSharingSettings)
+      .values({ claimId: claim.id })
+      .onConflictDoNothing();
+    await transaction.insert(certificateAuditLogs).values({
+      actorId: holder.id,
+      certificateRowId: certificate.id,
+      action: "claim.completed",
+      metadata: { claimId: claim.id },
+    });
+
+    return { certificateId: certificate.certificateId, status: "claimed" as const };
   });
 }
 
