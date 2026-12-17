@@ -39,7 +39,7 @@ server/
 - Separate route, controller, service, and middleware layers
 - Drizzle migration configuration and SQL schema support
 - Issuer-scoped certificate issuance, listings, downloads, retries, and revocation
-- Final-PDF SHA-256, Ed25519-signed issuance proofs, and private local file storage
+- Final-PDF SHA-256, Ed25519-signed issuance proofs, and private Google Cloud Storage or local file storage
 - Holder claims, recipient records, invitation outbox delivery, privacy controls, and revocable share links
 - W3C Verifiable Credential Data Model 2.0 credentials with EdDSA RDFc 2022 Data Integrity proofs
 - Durable, idempotent CSV import jobs processed by a background worker
@@ -70,7 +70,15 @@ The website also needs `VITE_CLERK_PUBLISHABLE_KEY`, `VITE_API_URL=http://localh
 
 Certificate issuance requires the following additional backend configuration:
 
-- `CERTIFICATE_STORAGE_PATH`: private, persistent local directory for generated PDFs. It is not served as static content.
+- `CERTIFICATE_STORAGE_PROVIDER`: `gcs` for Google Cloud Storage, or `local` for development (default).
+- `GCS_BUCKET_NAME`: name of the private Cloud Storage bucket used when the provider is `gcs`. The backend uses Google Application Default Credentials (ADC); it does not expose object URLs.
+- `GOOGLE_APPLICATION_CREDENTIALS`: optional local-development path to a service-account JSON key file. Prefer `gcloud auth application-default login` locally and Workload Identity Federation or an attached service account in hosted environments. Never commit service-account key files.
+- `CERTIFICATE_STORAGE_PATH`: local storage directory and source for the one-time GCS migration. Existing certificate IDs, storage keys, database records, download routes, and SHA-256 validation remain unchanged.
+
+To configure GCS, create a bucket with uniform bucket-level access and Public Access Prevention enforced. Create a dedicated runtime service account and grant it `Storage Object Admin` scoped to this bucket; avoid project-wide permissions. For local development, authenticate using `gcloud auth application-default login` or set `GOOGLE_APPLICATION_CREDENTIALS` to a service-account JSON file stored outside the repository. Set `CERTIFICATE_STORAGE_PROVIDER=gcs` and `GCS_BUCKET_NAME` in the backend environment.
+
+To migrate existing local PDFs, stop the backend, keep `CERTIFICATE_STORAGE_PATH` pointed at the existing `private-certificates` directory, configure ADC and `GCS_BUCKET_NAME`, and run `npm run migrate:certificates:gcs` from `Backend/server`. It uploads and verifies every object using SHA-256, safely skips matching objects if rerun, and does not delete local files. Keep those files until the migration is verified and a suitable backup/retention policy is in place. Start the backend with `CERTIFICATE_STORAGE_PROVIDER=gcs` after migration; new single and bulk certificate issuance then stores PDFs in GCS.
+
 - `PUBLIC_CREDENTIAL_URL`: public HTTPS website origin used to generate permanent `/credentials/:certificateId` links (HTTP is accepted only for localhost). It defaults to the first origin in `FRONTEND_URL`.
 - `PUBLIC_VERIFICATION_URL`: public HTTPS base for backend-stored signed verification proofs and legacy direct-verification QR links. New PDFs use `PUBLIC_CREDENTIAL_URL` for their QR page.
 - `CERTIFICATE_QR_KEY_ID`, `CERTIFICATE_QR_PRIVATE_KEY_BASE64`, and `CERTIFICATE_QR_PUBLIC_KEYS`: Ed25519 signing and verification keys. Keep the private key only on the backend; the JSON public-key map can retain older IDs during key rotation.
@@ -187,7 +195,7 @@ The `db:fresh:generate` and `db:fresh:migrate` package scripts are disabled and 
 - `GET /api/verification/:certificateId?token=...` and `POST /api/verification` with `{ "certificateId": "...", "token": "..." }` — signed-token, lifecycle, and on-chain verification
 - `GET /api/blockchain/health` — restricted to administrators
 
-The issued PDF is finalized with its QR before SHA-256 is calculated. Files remain private on local disk, and downloads are authorized by issuer ownership and checked against the stored hash. A certificate becomes `issued` only after a successful configured-chain confirmation. Missing RPC/key/contract settings result in a visible failed or pending registration state; no success-shaped placeholder transaction is returned.
+The issued PDF is finalized with its QR before SHA-256 is calculated. Files remain private in Cloud Storage or on local disk when using the local provider, and downloads are authorized by issuer ownership and checked against the stored hash. A certificate becomes `issued` only after a successful configured-chain confirmation. Missing RPC/key/contract settings result in a visible failed or pending registration state; no success-shaped placeholder transaction is returned.
 
 The frontend waits until Clerk reports an active session before requesting its session JWT and calling the API. It sends tokens using `Authorization: Bearer <token>`. The API validates them with `CLERK_SECRET_KEY` and the configured allowed frontend origins, obtains the user's canonical email and name from Clerk, and stores the Clerk user ID in the PostgreSQL `users` table. Passwords, email verification, OAuth, and reset codes stay with Clerk and are never stored by this API. A user's role is assigned only when their profile is first created and cannot be changed by later registration requests. New issuer and verifier accounts remain inactive until an administrator activates them; only active accounts can access their dashboards and protected API routes, and only active issuers can issue certificates. Admin accounts must be provisioned by a trusted operator and cannot be self-registered.
 
@@ -201,5 +209,5 @@ After changing the Drizzle schema, do not generate or apply migrations until a s
 - Compile and test the registry locally with `npm run compile:blockchain` and `npm run test:blockchain`; run service tests with `npm test`.
 - Deploy to the configured test network with `npm run deploy:blockchain`, then set the printed address as `BLOCKCHAIN_CONTRACT_ADDRESS`. The deployment account is the contract owner and initial registrar. If using a separate backend registrar, authorize it from the owner account using `setRegistrar`.
 - Hardhat loads `Backend/server/.env` for blockchain commands. Before deployment, set `BLOCKCHAIN_RPC_URL` to a Polygon Amoy RPC endpoint and `BLOCKCHAIN_PRIVATE_KEY` to a funded test wallet key; the deployment script checks the key format and confirms the RPC chain ID matches `BLOCKCHAIN_CHAIN_ID`. Never share or commit the private key. Use a supported Node.js LTS release for Hardhat.
-- Local filesystem storage is an MVP; the application does not encrypt PDF files at rest. Production requires encrypted, persistent, access-controlled storage, backups, and appropriate retention. Configure HTTPS for public QR verification and retain old QR public keys during key rotation.
+- Local filesystem storage is for development. For GCS, enforce Public Access Prevention, use bucket-scoped service-account permissions, and keep key files out of the repository. Plan backups, retention, and data residency for the selected deployment. Configure HTTPS for public QR verification and retain old QR public keys during key rotation.
 - Bulk CSV imports are persisted as jobs and processed by a background worker; each job reports row-level status and failures. PDF splitting and OCR are not supported.
