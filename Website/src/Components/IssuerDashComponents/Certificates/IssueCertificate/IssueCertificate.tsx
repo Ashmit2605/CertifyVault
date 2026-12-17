@@ -27,17 +27,12 @@ import {
   type CertificateIssueInput,
   type CertificateRecord,
 } from "../../../../utils/certificateApi";
+import {
+  listCertificateTemplates,
+  templateHasQrCode,
+  type CertificateTemplate,
+} from "../../../../utils/templateApi";
 
-const certificateTypes = [
-  { value: "degree", label: "Degree Certificate" },
-  { value: "diploma", label: "Diploma" },
-  { value: "bonafide", label: "Bonafide" },
-  { value: "course", label: "Course Certificate" },
-  { value: "internship", label: "Internship Certificate" },
-  { value: "training", label: "Training Certificate" },
-  { value: "achievement", label: "Achievement Certificate" },
-  { value: "custom", label: "Custom Certificate" },
-];
 const maxBulkDocuments = 500;
 
 const initialForm = (): CertificateIssueInput => ({
@@ -110,7 +105,26 @@ function parseCsv(text: string): string[][] {
   return rows;
 }
 
-function parseBulkRows(rows: string[][]): BulkRow[] {
+function getDynamicTemplateFields(template?: CertificateTemplate) {
+  const fields = template?.version?.schemaJson.fields;
+  if (!Array.isArray(fields)) return [] as { name: string; type: string; required: boolean }[];
+  return fields.filter((field): field is { name: string; type: string; required: boolean; readOnly: boolean } =>
+    typeof field === "object" &&
+    field !== null &&
+    "name" in field &&
+    typeof field.name === "string" &&
+    "type" in field &&
+    typeof field.type === "string" &&
+    "required" in field &&
+    typeof field.required === "boolean" &&
+    "readOnly" in field &&
+    typeof field.readOnly === "boolean" &&
+    !field.readOnly &&
+    field.type !== "qrcode",
+  );
+}
+
+function parseBulkRows(rows: string[][], template?: CertificateTemplate): BulkRow[] {
   if (rows.length < 2) {
     throw new Error("The spreadsheet must include a header and at least one certificate.");
   }
@@ -119,40 +133,53 @@ function parseBulkRows(rows: string[][]): BulkRow[] {
   }
 
   const headers = rows[0].map((header) => header.trim().toLowerCase());
-  const required = [
-    "studentname",
-    "certificatetype",
-    "title",
-    "course",
-    "issuedate",
-  ];
+  const dynamicFields = getDynamicTemplateFields(template);
+  const required = template
+    ? ["studentname", "issuedate"]
+    : ["studentname", "title", "course", "issuedate"];
   const missing = required.filter((header) => !headers.includes(header));
   if (missing.length) {
     throw new Error(`Missing required columns: ${missing.join(", ")}.`);
   }
 
   const index = (name: string) => headers.indexOf(name);
+  const dynamicIndexes = dynamicFields.map((field) => ({
+    ...field,
+    index: rows[0].findIndex((header) => header.trim() === field.name),
+  }));
   const parsedRows = rows.slice(1).map((cells, rowIndex) => {
     const value = (name: string) => cells[index(name)]?.trim() ?? "";
     const input: NonNullable<BulkRow["input"]> = {
       studentName: value("studentname"),
       certificateNumber: value("certificatenumber") || null,
-      certificateType: value("certificatetype").toLowerCase(),
-      title: value("title"),
-      course: value("course"),
+      certificateType: "degree",
+      title: template?.templateName ?? value("title"),
+      course: template?.templateName ?? value("course"),
       grade: value("grade") || null,
       issueDate: value("issuedate"),
       expiryDate: value("expirydate") || null,
       recipientEmail: value("recipientemail") || null,
       institutionReference: value("institutionreference") || null,
+      ...(template ? {
+        templateId: template.id,
+        templateVersionId: template.version?.id ?? null,
+        templateValues: Object.fromEntries(
+          dynamicIndexes
+            .filter(({ index: fieldIndex }) => fieldIndex >= 0)
+            .map(({ name, index: fieldIndex }) => [name, cells[fieldIndex]?.trim() ?? ""]),
+        ),
+      } : {}),
     };
     const errors: string[] = [];
-    if (!input.studentName) errors.push("Student name is required.");
-    if (!certificateTypes.some((type) => type.value === input.certificateType)) {
-      errors.push("Certificate type is invalid.");
+    if (template && !template.version?.id) errors.push("The selected template has no saved version.");
+    for (const field of dynamicIndexes) {
+      if (field.required && (field.index < 0 || !cells[field.index]?.trim())) {
+        errors.push(`Template field "${field.name}" is required.`);
+      }
     }
-    if (!input.title) errors.push("Title is required.");
-    if (!input.course) errors.push("Course is required.");
+    if (!input.studentName) errors.push("Student name is required.");
+    if (!template && !input.title) errors.push("Title is required.");
+    if (!template && !input.course) errors.push("Course is required.");
     if (!/^\d{4}-\d{2}-\d{2}$/.test(input.issueDate)) {
       errors.push("Issue date must use YYYY-MM-DD.");
     }
@@ -201,7 +228,24 @@ function excelCellToString(value: unknown): string {
   return value == null ? "" : String(value).trim();
 }
 
-async function parseBulkExcel(file: File): Promise<BulkRow[]> {
+function readImageAsDataUrl(file: File): Promise<string> {
+  if (!["image/png", "image/jpeg"].includes(file.type)) {
+    return Promise.reject(new Error("Template image fields accept PNG or JPEG files."));
+  }
+  if (file.size > 7_000_000) {
+    return Promise.reject(new Error("Template images must be smaller than 7 MB."));
+  }
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => typeof reader.result === "string"
+      ? resolve(reader.result)
+      : reject(new Error("The selected image could not be read."));
+    reader.onerror = () => reject(new Error("The selected image could not be read."));
+    reader.readAsDataURL(file);
+  });
+}
+
+async function parseBulkExcel(file: File, template?: CertificateTemplate): Promise<BulkRow[]> {
   const { default: readXlsxFile } = await import("read-excel-file/browser");
   const worksheets = await readXlsxFile(file);
   const firstWorksheet = worksheets[0];
@@ -212,6 +256,7 @@ async function parseBulkExcel(file: File): Promise<BulkRow[]> {
     firstWorksheet.data
       .filter((row) => row.some((value) => value != null && String(value).trim()))
       .map((row) => row.map(excelCellToString)),
+    template,
   );
 }
 
@@ -244,6 +289,8 @@ export default function IssueCertificate() {
   const navigate = useNavigate();
   const [activeTab, setActiveTab] = useState<"single" | "bulk">("single");
   const [form, setForm] = useState<CertificateIssueInput>(initialForm);
+  const [templates, setTemplates] = useState<CertificateTemplate[]>([]);
+  const [templateLoadError, setTemplateLoadError] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [issued, setIssued] = useState<CertificateRecord | null>(null);
@@ -263,6 +310,26 @@ export default function IssueCertificate() {
   const [activeJobs, setActiveJobs] = useState<{ id: number; status: string; totalDocuments: number; completedDocuments: number }[]>([]);
   // Ref so the poll loop can check if it should stop after unmount.
   const pollingRef = useRef(false);
+
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      try {
+        const token = await getToken();
+        if (!token) throw new Error("Your secure session is unavailable.");
+        const loaded = await listCertificateTemplates(token);
+        if (active) {
+          setTemplates(loaded.filter((template) => template.status === "active" && templateHasQrCode(template)));
+          setTemplateLoadError("");
+        }
+      } catch (loadError) {
+        if (active) {
+          setTemplateLoadError(loadError instanceof Error ? loadError.message : "Unable to load certificate templates.");
+        }
+      }
+    })();
+    return () => { active = false; };
+  }, [getToken]);
 
   // On mount: fetch any in-progress jobs from the server so the issuer can
   // reconnect even after a page refresh.
@@ -298,6 +365,17 @@ export default function IssueCertificate() {
     key: K,
     value: CertificateIssueInput[K],
   ) => setForm((current) => ({ ...current, [key]: value }));
+  const selectedTemplate = templates.find((template) => template.id === form.templateId);
+  const dynamicFields = getDynamicTemplateFields(selectedTemplate);
+  const missingRequiredTemplateValue = dynamicFields.some(
+    (field) => field.required && !form.templateValues?.[field.name]?.trim(),
+  );
+  const updateTemplateValue = (name: string, value: string) => {
+    setForm((current) => ({
+      ...current,
+      templateValues: { ...current.templateValues, [name]: value },
+    }));
+  };
 
   const handleIssue = async () => {
     setBusy(true);
@@ -320,6 +398,9 @@ export default function IssueCertificate() {
       }
       const certificate = await issueCertificate(token, {
         ...form,
+        certificateType: "degree",
+        title: selectedTemplate?.templateName ?? form.title,
+        course: selectedTemplate?.templateName ?? form.course,
         recipientId: recipient.id,
       });
       setIssued(certificate);
@@ -402,9 +483,9 @@ export default function IssueCertificate() {
     try {
       const extension = file.name.split(".").pop()?.toLowerCase();
       if (extension === "csv") {
-        setBulkRows(parseBulkRows(parseCsv(await file.text())));
+        setBulkRows(parseBulkRows(parseCsv(await file.text()), selectedTemplate));
       } else if (extension === "xlsx") {
-        setBulkRows(await parseBulkExcel(file));
+        setBulkRows(await parseBulkExcel(file, selectedTemplate));
       } else {
         throw new Error("Choose a CSV or Excel workbook (.xlsx) file.");
       }
@@ -511,6 +592,9 @@ export default function IssueCertificate() {
           expiryDate: input.expiryDate,
           recipientEmail: input.recipientEmail ?? null,
           institutionReference: input.institutionReference ?? null,
+          templateId: input.templateId ? String(input.templateId) : null,
+          templateVersionId: input.templateVersionId ? String(input.templateVersionId) : null,
+          templateValuesJson: input.templateValues ? JSON.stringify(input.templateValues) : null,
         })),
       );
       setBulkJobId(job.id);
@@ -575,31 +659,61 @@ export default function IssueCertificate() {
             </button>
           ))}
         </div>
+        <div className="border-b border-slate-100 bg-slate-50/60 px-6 py-4">
+          <label className="mb-1.5 block text-sm font-medium text-navy" htmlFor="certificate-template">
+            Certificate design
+          </label>
+          <select
+            id="certificate-template"
+            value={form.templateId ?? ""}
+            onChange={(event) => {
+              const templateId = event.target.value ? Number(event.target.value) : null;
+              const template = templates.find((item) => item.id === templateId);
+              setForm((current) => ({
+                ...current,
+                templateId,
+                templateVersionId: template?.version?.id ?? null,
+                templateValues: template ? {} : undefined,
+              }));
+              setBulkRows([]);
+              setBulkError("");
+            }}
+            className="w-full max-w-xl rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm outline-none focus:ring-2 focus:ring-brand/40"
+          >
+            <option value="">Built-in certificate layout</option>
+            {templates.map((template) => (
+              <option key={template.id} value={template.id}>
+                {template.templateName}
+              </option>
+            ))}
+          </select>
+          {templateLoadError ? (
+            <p role="alert" className="mt-1 text-xs text-rose-600">{templateLoadError}</p>
+          ) : (
+            <p className="mt-1 text-xs text-slate-500">
+              {selectedTemplate
+                ? "Dynamic values are taken from this saved template. Static fields are filled in the Designer."
+                : "Choose an active template or use the built-in layout."}
+            </p>
+          )}
+        </div>
 
         {activeTab === "single" && (
           <div className="grid gap-8 p-6 xl:grid-cols-[minmax(0,1fr)_minmax(320px,0.8fr)]">
             <div className="space-y-4">
-              <div>
+              {!selectedTemplate && <div>
                 <label className="mb-1.5 block text-sm font-medium text-navy">
-                  Certificate template
+                  Certificate title
                 </label>
-                <select
-                  value={form.certificateType}
-                  onChange={(event) =>
-                    updateForm("certificateType", event.target.value)
-                  }
+                <input
+                  value={form.title}
+                  maxLength={255}
+                  onChange={(event) => updateForm("title", event.target.value)}
+                  placeholder="Bachelor of Technology"
                   className="w-full rounded-lg bg-brand-light px-3 py-2.5 text-sm outline-none focus:ring-2 focus:ring-brand/40"
-                >
-                  {certificateTypes.map((type) => (
-                    <option key={type.value} value={type.value}>
-                      {type.label}
-                    </option>
-                  ))}
-                </select>
-                <p className="mt-1 text-xs text-slate-500">
-                  Uses the built-in print-ready certificate layout.
-                </p>
-              </div>
+                  required
+                />
+              </div>}
 
               <div>
                 <label className="mb-1.5 block text-sm font-medium text-navy">
@@ -649,47 +763,35 @@ export default function IssueCertificate() {
                 />
               </div>
 
-              <div>
-                <label className="mb-1.5 block text-sm font-medium text-navy">
-                  Certificate title
-                </label>
-                <input
-                  value={form.title}
-                  maxLength={255}
-                  onChange={(event) => updateForm("title", event.target.value)}
-                  placeholder="Bachelor of Technology"
-                  className="w-full rounded-lg bg-brand-light px-3 py-2.5 text-sm outline-none focus:ring-2 focus:ring-brand/40"
-                  required
-                />
-              </div>
-
-              <div className="grid gap-4 sm:grid-cols-2">
-                <div>
-                  <label className="mb-1.5 block text-sm font-medium text-navy">
-                    Degree / course
-                  </label>
-                  <input
-                    value={form.course}
-                    maxLength={255}
-                    onChange={(event) => updateForm("course", event.target.value)}
-                    className="w-full rounded-lg bg-brand-light px-3 py-2.5 text-sm outline-none focus:ring-2 focus:ring-brand/40"
-                    required
-                  />
+              {!selectedTemplate && (
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1.5 block text-sm font-medium text-navy">
+                      Degree / course
+                    </label>
+                    <input
+                      value={form.course}
+                      maxLength={255}
+                      onChange={(event) => updateForm("course", event.target.value)}
+                      className="w-full rounded-lg bg-brand-light px-3 py-2.5 text-sm outline-none focus:ring-2 focus:ring-brand/40"
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1.5 block text-sm font-medium text-navy">
+                      Grade / CGPA
+                    </label>
+                    <input
+                      value={form.grade ?? ""}
+                      maxLength={50}
+                      onChange={(event) =>
+                        updateForm("grade", event.target.value || null)
+                      }
+                      className="w-full rounded-lg bg-brand-light px-3 py-2.5 text-sm outline-none focus:ring-2 focus:ring-brand/40"
+                    />
+                  </div>
                 </div>
-                <div>
-                  <label className="mb-1.5 block text-sm font-medium text-navy">
-                    Grade / CGPA
-                  </label>
-                  <input
-                    value={form.grade ?? ""}
-                    maxLength={50}
-                    onChange={(event) =>
-                      updateForm("grade", event.target.value || null)
-                    }
-                    className="w-full rounded-lg bg-brand-light px-3 py-2.5 text-sm outline-none focus:ring-2 focus:ring-brand/40"
-                  />
-                </div>
-              </div>
+              )}
 
               <div className="grid gap-4 sm:grid-cols-2">
                 <div>
@@ -720,6 +822,58 @@ export default function IssueCertificate() {
                 </div>
               </div>
 
+              {dynamicFields.length > 0 && !issued && (
+                <>
+                  {dynamicFields.map((field) => {
+                    const value = form.templateValues?.[field.name] ?? "";
+                    const inputType = field.type === "date" ? "date"
+                      : field.type === "dateTime" ? "datetime-local"
+                      : field.type === "time" ? "time"
+                      : "text";
+                    return (
+                      <label key={field.name} className="mb-1.5 block text-sm font-medium text-navy">
+                        {field.name}{field.required ? " *" : ""}
+                        {field.type === "image" || field.type === "signature" ? (
+                          <input
+                            type="file"
+                            accept="image/png,image/jpeg"
+                            required={field.required}
+                            onChange={(event) => {
+                              const file = event.target.files?.[0];
+                              if (!file) {
+                                updateTemplateValue(field.name, "");
+                                return;
+                              }
+                              void readImageAsDataUrl(file).then(
+                                (dataUrl) => updateTemplateValue(field.name, dataUrl),
+                                (cause: unknown) => setError(cause instanceof Error ? cause.message : "The image could not be read."),
+                              );
+                            }}
+                            className="mt-1 block w-full rounded-lg bg-brand-light px-3 py-2.5 text-sm outline-none focus:ring-2 focus:ring-brand/40"
+                          />
+                        ) : field.type === "multiVariableText" || field.type === "table" || field.type === "list" ? (
+                          <textarea
+                            value={value}
+                            required={field.required}
+                            onChange={(event) => updateTemplateValue(field.name, event.target.value)}
+                            rows={3}
+                            className="mt-1 w-full rounded-lg bg-brand-light px-3 py-2.5 text-sm outline-none focus:ring-2 focus:ring-brand/40"
+                          />
+                        ) : (
+                          <input
+                            type={inputType}
+                            value={value}
+                            required={field.required}
+                            onChange={(event) => updateTemplateValue(field.name, event.target.value)}
+                            className="mt-1 w-full rounded-lg bg-brand-light px-3 py-2.5 text-sm outline-none focus:ring-2 focus:ring-brand/40"
+                          />
+                        )}
+                      </label>
+                    );
+                  })}
+                </>
+              )}
+
               {error && (
                 <p role="alert" className="rounded-lg bg-rose-50 p-3 text-sm text-rose-700">
                   {error}
@@ -733,9 +887,10 @@ export default function IssueCertificate() {
                   disabled={
                     busy ||
                     !form.studentName.trim() ||
-                    !form.title.trim() ||
-                    !form.course.trim() ||
-                    !form.issueDate
+                    (!selectedTemplate && (!form.title.trim() || !form.course.trim())) ||
+                    !form.issueDate ||
+                    missingRequiredTemplateValue ||
+                    (selectedTemplate && !form.templateVersionId)
                   }
                   className="flex w-full items-center justify-center gap-2 rounded-lg bg-brand px-5 py-3 text-sm font-medium text-white transition-colors hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-50"
                 >
@@ -818,7 +973,7 @@ export default function IssueCertificate() {
             <div className="self-start rounded-2xl border-2 border-brand/20 bg-brand-light p-8 text-center">
               <ShieldCheck className="mx-auto mb-3 text-brand" size={34} />
               <p className="text-xs uppercase tracking-widest text-slate-500">
-                {certificateTypes.find((type) => type.value === form.certificateType)?.label}
+                {selectedTemplate?.templateName ?? "Built-in certificate"}
               </p>
               <h2 className="mt-2 break-words text-2xl font-bold text-navy">
                 {form.title || "Certificate title"}
@@ -877,10 +1032,22 @@ export default function IssueCertificate() {
               <button
                 type="button"
                 onClick={() => {
-                  const csv = [
-                    "studentName,certificateNumber,certificateType,title,course,grade,issueDate,expiryDate,recipientEmail,institutionReference",
-                    "Example Student,INST-2026-001,degree,Bachelor of Science,Computer Science,8.5,2026-06-01,",
-                  ].join("\r\n");
+                  const headers = [
+                    "studentName", "certificateNumber",
+                    ...(!selectedTemplate ? ["title", "course", "grade"] : []),
+                    "issueDate", "expiryDate", "recipientEmail", "institutionReference",
+                    ...dynamicFields.map((field) => field.name),
+                  ];
+                  const example = [
+                    "Example Student", "INST-2026-001",
+                    ...(!selectedTemplate ? ["Bachelor of Science", "Computer Science", "8.5"] : []),
+                    "2026-06-01", "", "", "",
+                    ...dynamicFields.map(() => ""),
+                  ];
+                  const csvCell = (value: string) => /[",\r\n]/.test(value)
+                    ? `"${value.replace(/"/g, '""')}"`
+                    : value;
+                  const csv = [headers, example].map((row) => row.map(csvCell).join(",")).join("\r\n");
                   const link = document.createElement("a");
                   link.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
                   link.download = "certifyvault-certificates.csv";
@@ -899,7 +1066,10 @@ export default function IssueCertificate() {
                 Choose a CSV or Excel (.xlsx) file
               </span>
               <span className="text-xs text-slate-400">
-                Required columns: studentName, certificateType, title, course, issueDate; certificateNumber is optional
+                Required columns: studentName, issueDate{!selectedTemplate ? ", title, course" : ""}.
+                {dynamicFields.length > 0
+                  ? ` Template values use exact field names: ${dynamicFields.map((field) => field.name).join(", ")}.`
+                  : " Add template-specific columns when using a template."}
               </span>
               <input
                 type="file"

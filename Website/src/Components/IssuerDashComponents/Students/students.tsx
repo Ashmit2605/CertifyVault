@@ -220,7 +220,7 @@ export default function Students() {
   return (
     <div className="bg-white rounded-2xl border border-slate-100 shadow-sm overflow-hidden">
       <PageHeader
-        title="Recipients"
+        title="Students"
         description="Manage credential recipients. Each recipient can hold one or more certificates."
         action={{ label: "Add Recipient", icon: <UserPlus size={15} />, onClick: () => setShowAdd(true) }}
       />

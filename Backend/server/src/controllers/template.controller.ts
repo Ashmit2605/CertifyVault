@@ -6,6 +6,7 @@ import {
   duplicateTemplate,
   getTemplate,
   listTemplates,
+  previewTemplate,
   readTemplateAsset,
   storeTemplateAsset,
   updateTemplate,
@@ -95,5 +96,16 @@ export async function downloadIssuerTemplateAsset(req: Request, res: Response, n
     res.setHeader("Content-Type", asset.mimeType);
     res.setHeader("Cache-Control", "private, no-store");
     res.send(bytes);
+  } catch (error) { handle(error, res, next); }
+}
+
+export async function previewIssuerTemplate(req: Request, res: Response, next: NextFunction) {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id)) throw new TemplateServiceError("Invalid template ID.");
+    const pdf = await previewTemplate(clerkId(res), id);
+    res.setHeader("Content-Type", "application/pdf");
+    res.setHeader("Cache-Control", "private, no-store");
+    res.send(pdf);
   } catch (error) { handle(error, res, next); }
 }

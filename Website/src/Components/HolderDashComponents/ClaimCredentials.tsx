@@ -24,6 +24,7 @@ import {
   type HolderInstitutionCertificate,
   type HolderInvitation,
 } from "../../utils/holderApi";
+import PageContainer from "./PageContainer";
 
 const inputClass =
   "mt-1.5 w-full rounded-xl border border-[#E4EAFB] bg-white px-3.5 py-3 text-sm text-[#000F3E] outline-none transition focus:border-[#0050F5] focus:ring-2 focus:ring-[#0050F5]/10 placeholder:text-[#A0A9C1] disabled:cursor-not-allowed disabled:bg-[#F8FAFF]";
@@ -366,10 +367,15 @@ export default function ClaimCredentials() {
     }
   };
 
+  const busy =
+    sendingEmailOtp ||
+    verifyingEmailOtp ||
+    discoveryLoading ||
+    claimingCertificateId !== null;
   const statusEntries = consolidateClaimStatuses(invitations, claims);
 
   return (
-    <main className="mx-auto w-full max-w-5xl space-y-6 px-4 py-6 sm:px-6 xl:px-10 xl:py-8">
+    <PageContainer className="space-y-6">
 
       {/* PAGE HEADING */}
       <header>
@@ -537,7 +543,7 @@ export default function ClaimCredentials() {
       <section className="space-y-5 rounded-2xl border border-[#EAF1FF] bg-white p-5 sm:p-6">
         <header>
           <h2 className="font-semibold text-[#000F3E]">
-            2. Find and claim without invitation
+            3. Find and claim without invitation
           </h2>
           <p className="mt-1 text-sm text-[#6B7494]">
             Search issued certificates using your institution and full name.
@@ -773,6 +779,12 @@ export default function ClaimCredentials() {
         )}
       </section>
 
-    </main>
+      {busy && (
+        <p className="sr-only" aria-live="polite">
+          Submitting request
+        </p>
+      )}
+
+    </PageContainer>
   );
 }

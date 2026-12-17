@@ -23,8 +23,21 @@ export interface CertificateTemplate {
   status: "draft" | "active" | "archived";
   createdAt: string;
   updatedAt: string;
-  version?: { id: number; layoutJson: Record<string, unknown>; schemaJson: Record<string, unknown>; backgroundAssetId: number | null } | null;
+  version?: { id: number; versionNumber: number; layoutJson: Record<string, unknown>; schemaJson: Record<string, unknown>; backgroundAssetId: number | null } | null;
   assets?: TemplateAsset[];
+}
+
+export function templateHasQrCode(template: CertificateTemplate) {
+  const layout = template.version?.layoutJson;
+  if (!layout || typeof layout !== "object") return false;
+  const pdfmeTemplate = layout.pdfmeTemplate;
+  if (!pdfmeTemplate || typeof pdfmeTemplate !== "object" || !("schemas" in pdfmeTemplate)) return false;
+  const schemas = pdfmeTemplate.schemas;
+  return Array.isArray(schemas) && schemas.some((page) =>
+    Array.isArray(page) && page.some((field) =>
+      typeof field === "object" && field !== null && "type" in field && field.type === "qrcode",
+    ),
+  );
 }
 
 async function request(path: string, token: string, options: RequestInit = {}) {
@@ -57,7 +70,6 @@ export async function listCertificateTemplates(token: string) {
 
 export async function createCertificateTemplate(token: string, input: {
   templateName: string;
-  documentType: "semester_result" | "degree_certificate";
   pageSize: "A4" | "A3" | "LETTER" | "CUSTOM";
   orientation: "portrait" | "landscape";
   pageWidth?: number;
@@ -77,7 +89,7 @@ export async function updateCertificateTemplate(token: string, id: number, input
   templateName?: string;
   description?: string;
   status?: "draft" | "active" | "archived";
-  layout: Record<string, unknown>;
+  layout?: Record<string, unknown>;
   schema?: Record<string, unknown>;
   backgroundAssetId?: number | null;
 }) {
@@ -123,5 +135,17 @@ export async function fetchCertificateTemplateAsset(token: string, templateId: n
     headers: { Authorization: `Bearer ${token}` },
   });
   if (!response.ok) throw new Error("Unable to load the template background.");
+  return response.blob();
+}
+
+export async function previewCertificateTemplate(token: string, templateId: number) {
+  const response = await fetch(`${apiBaseUrl}/issuer/templates/${templateId}/preview`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!response.ok) {
+    const result = await response.json().catch(() => null) as { message?: string } | null;
+    throw new Error(result?.message ?? "Unable to generate template preview.");
+  }
   return response.blob();
 }

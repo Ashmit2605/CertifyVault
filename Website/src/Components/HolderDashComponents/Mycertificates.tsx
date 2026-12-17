@@ -9,6 +9,7 @@ import {
   type HolderCredential,
   type HolderCredentialDetail,
 } from "../../utils/holderApi";
+import PageContainer from "./PageContainer";
 
 const FILTERS = ["All", "Degree", "Course", "Internship", "Training", "Other"];
 
@@ -102,7 +103,7 @@ export default function MyCertificates() {
 
   return (
     <>
-      <main className="mx-auto w-full max-w-[1440px] px-4 py-6 sm:px-6 xl:px-10 xl:py-8">
+      <PageContainer>
         <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <h1 className="text-[24px] font-semibold tracking-tight text-[#000F3E]">My Certificates</h1>
@@ -179,21 +180,21 @@ export default function MyCertificates() {
             ))}
           </div>
         )}
-      </main>
+      </PageContainer>
       {selected && (
         <div className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/40 p-4" onClick={() => setSelected(null)}>
-          <section role="dialog" aria-modal="true" aria-labelledby="credential-details-title" className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-xl" onClick={(event) => event.stopPropagation()}>
+          <section role="dialog" aria-modal="true" aria-labelledby="credential-details-title" className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-6 shadow-xl" onClick={(event) => event.stopPropagation()}>
             <div className="mb-5 flex items-start justify-between gap-4">
               <div><h2 id="credential-details-title" className="text-lg font-semibold text-[#000F3E]">Credential details</h2><p className="mt-1 text-sm text-[#6B7494]">{selected.certificate.title}</p></div>
               <button type="button" onClick={() => setSelected(null)} className="rounded-lg px-3 py-1 text-sm text-[#4A5578] hover:bg-[#F5F8FF]">Close</button>
             </div>
-            <dl className="grid gap-3 text-sm sm:grid-cols-2">
+            <dl className="grid min-w-0 gap-3 text-sm sm:grid-cols-2">
               <div><dt className="text-[#8993B4]">Credential ID</dt><dd className="break-all font-medium text-[#000F3E]">{selected.certificate.certificateId}</dd></div>
               <div><dt className="text-[#8993B4]">Institution</dt><dd className="font-medium text-[#000F3E]">{selected.institutionName ?? "Not provided"}</dd></div>
               <div><dt className="text-[#8993B4]">Course</dt><dd className="font-medium text-[#000F3E]">{selected.certificate.course}</dd></div>
               <div><dt className="text-[#8993B4]">Issued</dt><dd className="font-medium text-[#000F3E]">{formatDate(selected.certificate.issueDate)}</dd></div>
               <div><dt className="text-[#8993B4]">Status</dt><dd className="font-medium capitalize text-[#000F3E]">{selected.certificate.status} / {selected.certificate.revocationStatus}</dd></div>
-              <div><dt className="text-[#8993B4]">Blockchain</dt><dd className="font-medium text-[#000F3E]">{selected.certificate.blockchainTxHash ?? "Not registered"}</dd></div>
+              <div className="min-w-0"><dt className="text-[#8993B4]">Blockchain</dt><dd className="break-all font-medium text-[#000F3E]">{selected.certificate.blockchainTxHash ?? "Not registered"}</dd></div>
             </dl>
             <button type="button" onClick={() => void downloadPdf(selected.certificate.certificateId)} disabled={busy || isRevoked(selected.certificate.status)} className="mt-5 flex w-full items-center justify-center gap-2 rounded-xl bg-[#0050F5] py-3 text-sm font-semibold text-white disabled:opacity-50"><Download className="h-4 w-4" />Download original PDF</button>
           </section>

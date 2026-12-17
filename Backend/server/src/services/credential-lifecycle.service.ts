@@ -2376,6 +2376,9 @@ function importIssueInput(
   const grade = value("grade");
   const recipientEmail = value("recipientEmail").toLowerCase();
   const institutionReference = value("institutionReference");
+  const templateIdValue = value("templateId");
+  const templateVersionIdValue = value("templateVersionId");
+  const templateValuesJson = value("templateValuesJson");
   const validTypes = [
     "degree",
     "diploma",
@@ -2405,6 +2408,37 @@ function importIssueInput(
     throw new Error("Recipient email is invalid.");
   }
   if (institutionReference.length > 255) throw new Error("Institution reference must be at most 255 characters.");
+  let templateValues: Record<string, string> | undefined;
+  if (templateValuesJson) {
+    let parsedValues: unknown;
+    try {
+      parsedValues = JSON.parse(templateValuesJson);
+    } catch {
+      throw new Error("Template values must be valid JSON.");
+    }
+    if (
+      typeof parsedValues !== "object" ||
+      parsedValues === null ||
+      Array.isArray(parsedValues) ||
+      Object.values(parsedValues).some((item) => typeof item !== "string")
+    ) {
+      throw new Error("Template values must be a JSON object containing text values.");
+    }
+    templateValues = parsedValues as Record<string, string>;
+  }
+  const parseTemplateId = (rawValue: string) => {
+    if (!rawValue) return null;
+    const parsedId = Number(rawValue);
+    if (!Number.isSafeInteger(parsedId) || parsedId <= 0) {
+      throw new Error("Template ID, version, and values are invalid.");
+    }
+    return parsedId;
+  };
+  const templateId = parseTemplateId(templateIdValue);
+  const templateVersionId = parseTemplateId(templateVersionIdValue);
+  if (Boolean(templateId) !== Boolean(templateVersionId) || (templateValuesJson && !templateId)) {
+    throw new Error("Template ID, version, and values are invalid.");
+  }
   return {
     studentName,
     certificateNumber: certificateNumber || null,
@@ -2416,6 +2450,9 @@ function importIssueInput(
     expiryDate: expiryDate || null,
     recipientEmail: recipientEmail || null,
     institutionReference: institutionReference || null,
+    templateId,
+    templateVersionId,
+    templateValues,
   };
 }
 

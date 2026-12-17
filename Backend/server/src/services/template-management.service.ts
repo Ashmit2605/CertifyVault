@@ -2,8 +2,12 @@ import { and, desc, eq } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { db } from "../db/index.js";
-import { documentTemplates, templateAssets, templateVersions, users } from "../db/schema.js";
+import { certificates, documentTemplates, templateAssets, templateVersions, users } from "../db/schema.js";
+import { generate } from "@pdfme/generator";
+import { text, image, svg, barcodes, table, line, rectangle, ellipse, multiVariableText, list } from "@pdfme/schemas";
+import type { Template } from "@pdfme/common";
 
 export class TemplateServiceError extends Error {
   constructor(message: string, public statusCode = 400) {
@@ -11,18 +15,26 @@ export class TemplateServiceError extends Error {
   }
 }
 
-const registry: Record<string, Set<string>> = {
-  semester_result: new Set([
-    "student_name","prn","roll_number","enrollment_number","course_name","branch","department","academic_year","semester","examination_session","date_of_birth","sgpa","cgpa","total_marks","obtained_marks","percentage","result_status","credits_earned","issue_date","institution_name","institution_logo","institution_address","university_name","authorized_signatory","signatory_designation",
-  ]),
-  degree_certificate: new Set([
-    "student_name","prn","enrollment_number","course_name","degree_name","branch","specialization","passing_year","completion_date","institution_name","institution_logo","university_name","institution_address","authorized_signatory","signatory_designation","institution_seal","certificate_number","issue_date","verification_url","qr_code",
-  ]),
+const pdfmePlugins = {
+  text,
+  image,
+  svg,
+  ...barcodes,
+  table,
+  line,
+  rectangle,
+  ellipse,
+  multiVariableText,
+  list,
 };
 
-const subjectFields = new Set([
-  "subject_code","subject_name","maximum_marks","obtained_marks","grade","credits","grade_points","subject_result",
+const dynamicSchemaTypes = new Set([
+  "text", "multiVariableText", "image", "signature", "svg", "table", "list",
+  "date", "dateTime", "time", "select", "radioGroup", "checkbox", "circleMark",
+  "qrcode", "japanpost", "ean13", "ean8", "code39", "code128", "nw7",
+  "itf14", "upca", "upce", "gs1datamatrix", "pdf417",
 ]);
+const supportedSchemaTypes = new Set([...dynamicSchemaTypes, "line", "rectangle", "ellipse"]);
 
 function pageDimensions(pageSize: string, orientation: string, width?: number, height?: number) {
   const normalized = pageSize.toUpperCase();
@@ -59,7 +71,7 @@ export async function listTemplates(clerkUserId: string) {
 export async function createTemplate(clerkUserId: string, input: Record<string, unknown>) {
   const issuer = await issuerForClerkId(clerkUserId);
   const templateName = typeof input.templateName === "string" ? input.templateName.trim() : "";
-  const documentType = typeof input.documentType === "string" ? input.documentType : "";
+  const documentType = typeof input.documentType === "string" ? input.documentType : "degree_certificate";
   const pageSize = typeof input.pageSize === "string" ? input.pageSize : "";
   const orientation = typeof input.orientation === "string" ? input.orientation : "";
   if (!templateName) throw new TemplateServiceError("Template name is required.");
@@ -80,32 +92,54 @@ export async function createTemplate(clerkUserId: string, input: Record<string, 
     status: "draft",
   }).returning();
   if (!template) throw new TemplateServiceError("Unable to create template.", 500);
-  const layout = { document: { type: documentType, pageSize, orientation, width: dimensions.width, height: dimensions.height, unit: "pt" }, background: null, elements: [] };
+  const layout = {
+    document: { type: documentType, pageSize, orientation, width: dimensions.width, height: dimensions.height, unit: "pt" },
+    pdfmeTemplate: {
+      basePdf: { width: dimensions.width, height: dimensions.height, padding: [0, 0, 0, 0] },
+      schemas: [[]],
+    },
+  };
   await db.insert(templateVersions).values({ templateId: template.id, versionNumber: 1, layoutJson: layout, schemaJson: { documentType, fields: [] } });
   return getTemplate(clerkUserId, template.id);
 }
 
-function validateLayout(layout: unknown, documentType: string) {
+function validateLayout(layout: unknown) {
   if (typeof layout !== "object" || layout === null) throw new TemplateServiceError("Invalid layout.");
   const record = layout as Record<string, unknown>;
-  if (!Array.isArray(record.elements)) throw new TemplateServiceError("Layout elements must be an array.");
-  for (const element of record.elements) {
-    if (typeof element !== "object" || element === null) throw new TemplateServiceError("Invalid layout element.");
-    const el = element as Record<string, unknown>;
-    if (typeof el.id !== "string" || typeof el.type !== "string") throw new TemplateServiceError("Layout elements require id and type.");
-    if (el.type === "dynamic_text" || el.type === "subject_table") {
-      if (el.type === "dynamic_text") {
-        if (typeof el.fieldKey !== "string" || !registry[documentType]?.has(el.fieldKey)) throw new TemplateServiceError(`Invalid dynamic field: ${String(el.fieldKey)}`);
-      } else {
-        if (!Array.isArray(el.columns)) throw new TemplateServiceError("Subject table columns are required.");
-        for (const column of el.columns as unknown[]) {
-          if (typeof column !== "object" || column === null || typeof (column as Record<string, unknown>).fieldKey !== "string") throw new TemplateServiceError("Invalid subject table column.");
-          if (!subjectFields.has((column as Record<string, unknown>).fieldKey as string)) throw new TemplateServiceError("Invalid subject field mapping.");
-        }
-      }
-    }
+  const pdfmeTemplate = record.pdfmeTemplate;
+  if (typeof pdfmeTemplate !== "object" || pdfmeTemplate === null) throw new TemplateServiceError("A pdfme template is required.");
+  const pdfmeRecord = pdfmeTemplate as Record<string, unknown>;
+  if (!Array.isArray(pdfmeRecord.schemas)) throw new TemplateServiceError("pdfme schemas must be a page array.");
+  for (const page of pdfmeRecord.schemas) {
+    if (!Array.isArray(page)) throw new TemplateServiceError("Each pdfme page must contain a schema array.");
   }
   return record;
+}
+
+function extractTemplateFields(pdfmeTemplate: Record<string, unknown>) {
+  const fields: { name: string; type: string; required: boolean; readOnly: boolean }[] = [];
+  const names = new Set<string>();
+  for (const page of pdfmeTemplate.schemas as unknown[][]) {
+    for (const item of page) {
+      if (typeof item !== "object" || item === null) throw new TemplateServiceError("Invalid pdfme schema.");
+      const schema = item as Record<string, unknown>;
+      if (typeof schema.name !== "string" || !schema.name.trim() || schema.name !== schema.name.trim() || schema.name.length > 255) {
+        throw new TemplateServiceError("Every pdfme field must have a valid name.");
+      }
+      if (typeof schema.type !== "string" || !supportedSchemaTypes.has(schema.type)) {
+        throw new TemplateServiceError(`Unsupported pdfme field type: ${String(schema.type)}`);
+      }
+      if (names.has(schema.name)) throw new TemplateServiceError(`Duplicate pdfme field name: ${schema.name}`);
+      names.add(schema.name);
+      fields.push({
+        name: schema.name,
+        type: schema.type,
+        required: schema.required === true,
+        readOnly: schema.readOnly === true,
+      });
+    }
+  }
+  return fields;
 }
 
 export async function getTemplate(clerkUserId: string, templateId: number) {
@@ -119,20 +153,79 @@ export async function getTemplate(clerkUserId: string, templateId: number) {
 export async function updateTemplate(clerkUserId: string, templateId: number, input: Record<string, unknown>) {
   const issuer = await issuerForClerkId(clerkUserId);
   const template = await ownedTemplate(templateId, issuer.id);
-  const layout = validateLayout(input.layout, template.documentType);
-  const [latest] = await db.select().from(templateVersions).where(eq(templateVersions.templateId, template.id)).orderBy(desc(templateVersions.versionNumber)).limit(1);
-  const versionNumber = (latest?.versionNumber ?? 0) + 1;
-  await db.insert(templateVersions).values({
-    templateId: template.id,
-    versionNumber,
-    layoutJson: layout,
-    schemaJson: { documentType: template.documentType, fields: input.schema ?? [] },
-    backgroundAssetId: typeof input.backgroundAssetId === "number" ? input.backgroundAssetId : null,
-  });
   const updates: Record<string, unknown> = { updatedAt: new Date() };
+  let versionFields: ReturnType<typeof extractTemplateFields> | undefined;
+  let pendingLayout: Record<string, unknown> | undefined;
+  let pendingBackgroundAssetId: number | null = null;
   if (typeof input.templateName === "string" && input.templateName.trim()) updates.templateName = input.templateName.trim();
   if (typeof input.description === "string") updates.description = input.description.trim();
-  if (typeof input.status === "string" && ["draft", "active", "archived"].includes(input.status)) updates.status = input.status;
+  if (typeof input.status === "string") {
+    if (!["draft", "active", "archived"].includes(input.status)) throw new TemplateServiceError("Invalid template status.");
+    updates.status = input.status;
+  }
+  if (input.layout !== undefined) {
+    const layout = validateLayout(input.layout);
+    const pdfmeTemplate = layout.pdfmeTemplate as Record<string, unknown>;
+    const fields = extractTemplateFields(pdfmeTemplate);
+    versionFields = fields;
+    pendingLayout = layout;
+    pendingBackgroundAssetId = typeof input.backgroundAssetId === "number" ? input.backgroundAssetId : null;
+  } else if (input.status === undefined && input.templateName === undefined && input.description === undefined) {
+    throw new TemplateServiceError("No template changes were provided.");
+  }
+  const activating = input.status === "active" || (template.status === "active" && input.status === undefined);
+  if (activating) {
+    if (!versionFields) {
+      const [latest] = await db.select().from(templateVersions)
+        .where(eq(templateVersions.templateId, template.id))
+        .orderBy(desc(templateVersions.versionNumber))
+        .limit(1);
+      const latestLayout = latest?.layoutJson as Record<string, unknown> | undefined;
+      const latestPdfmeTemplate = latestLayout?.pdfmeTemplate;
+      if (typeof latestPdfmeTemplate !== "object" || latestPdfmeTemplate === null) {
+        throw new TemplateServiceError("Add a QR code element to the design before activating this template.");
+      }
+      versionFields = extractTemplateFields(latestPdfmeTemplate as Record<string, unknown>);
+    }
+    if (!versionFields.some((field) => field.type === "qrcode")) {
+      throw new TemplateServiceError("Add a QR code element to the design before activating this template.");
+    }
+  }
+  if (pendingLayout) {
+    const [latest] = await db.select().from(templateVersions)
+      .where(eq(templateVersions.templateId, template.id))
+      .orderBy(desc(templateVersions.versionNumber))
+      .limit(1);
+    const schemaJson = { documentType: template.documentType, fields: versionFields };
+    const unchanged = latest &&
+      isDeepStrictEqual(latest.layoutJson, pendingLayout) &&
+      isDeepStrictEqual(latest.schemaJson, schemaJson) &&
+      latest.backgroundAssetId === pendingBackgroundAssetId;
+    if (!unchanged) {
+      const [issuedFromLatest] = latest
+        ? await db.select({ id: certificates.id })
+          .from(certificates)
+          .where(eq(certificates.templateVersionId, latest.id))
+          .limit(1)
+        : [];
+      if (latest && !issuedFromLatest) {
+        await db.update(templateVersions).set({
+          layoutJson: pendingLayout,
+          schemaJson,
+          backgroundAssetId: pendingBackgroundAssetId,
+          updatedAt: new Date(),
+        }).where(eq(templateVersions.id, latest.id));
+      } else {
+        await db.insert(templateVersions).values({
+          templateId: template.id,
+          versionNumber: (latest?.versionNumber ?? 0) + 1,
+          layoutJson: pendingLayout,
+          schemaJson,
+          backgroundAssetId: pendingBackgroundAssetId,
+        });
+      }
+    }
+  }
   await db.update(documentTemplates).set(updates).where(eq(documentTemplates.id, template.id));
   return getTemplate(clerkUserId, template.id);
 }
@@ -159,6 +252,14 @@ export async function duplicateTemplate(clerkUserId: string, templateId: number)
 export async function deleteTemplate(clerkUserId: string, templateId: number) {
   const issuer = await issuerForClerkId(clerkUserId);
   await ownedTemplate(templateId, issuer.id);
+  const [issuedCertificate] = await db.select({ id: certificates.id })
+    .from(certificates)
+    .innerJoin(templateVersions, eq(certificates.templateVersionId, templateVersions.id))
+    .where(eq(templateVersions.templateId, templateId))
+    .limit(1);
+  if (issuedCertificate) {
+    throw new TemplateServiceError("Templates used for issued certificates cannot be deleted. Archive the template instead.", 409);
+  }
   const assets = await db.select().from(templateAssets).where(eq(templateAssets.templateId, templateId));
   await db.delete(documentTemplates).where(and(eq(documentTemplates.id, templateId), eq(documentTemplates.institutionId, issuer.id)));
   for (const asset of assets) await removeAssetFile(asset.storagePath);
@@ -213,4 +314,102 @@ export async function readTemplateAsset(clerkUserId: string, templateId: number,
   const filePath = path.resolve(root, asset.storagePath);
   if (!filePath.startsWith(`${root}${path.sep}`)) throw new TemplateServiceError("Invalid asset path.");
   return { asset, bytes: await readFile(filePath) };
+}
+
+export async function previewTemplate(clerkUserId: string, templateId: number) {
+  const issuer = await issuerForClerkId(clerkUserId);
+  const template = await ownedTemplate(templateId, issuer.id);
+  const [version] = await db.select().from(templateVersions).where(eq(templateVersions.templateId, templateId)).orderBy(desc(templateVersions.versionNumber)).limit(1);
+  if (!version) throw new TemplateServiceError("Template version not found.", 404);
+  const layout = version.layoutJson as Record<string, unknown>;
+  const pdfmeTemplate = layout.pdfmeTemplate as Record<string, unknown> | undefined;
+  if (!pdfmeTemplate || !Array.isArray(pdfmeTemplate.schemas)) throw new TemplateServiceError("The template does not contain a valid pdfme layout.");
+  let basePdf = pdfmeTemplate.basePdf;
+  if (typeof basePdf === "string" && basePdf.startsWith("asset:")) {
+    const assetId = Number(basePdf.slice(6));
+    if (!assetId) throw new TemplateServiceError("The template base PDF is missing.");
+    const result = await readTemplateAsset(clerkUserId, templateId, assetId);
+    basePdf = new Uint8Array(result.bytes);
+  }
+
+  const sampleValues: Record<string, string> = {
+    text: "Sample text",
+    multiVariableText: "Sample text",
+    qrcode: "https://example.test/verify/sample",
+    table: '[["Sample"]]',
+    list: '["Sample"]',
+    image: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l7sAAAAASUVORK5CYII=",
+    signature: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l7sAAAAASUVORK5CYII=",
+  };
+  const inputs: Record<string, string> = {};
+  for (const field of extractTemplateFields(pdfmeTemplate)) {
+    if (field.type === "qrcode") {
+      inputs[field.name] = sampleValues.qrcode ?? "";
+      continue;
+    }
+    if (field.readOnly || !dynamicSchemaTypes.has(field.type)) continue;
+    inputs[field.name] = sampleValues[field.type] ?? "Sample value";
+  }
+  const templateForGenerator = { ...pdfmeTemplate, basePdf } as Template;
+  const result = await generate({
+    template: templateForGenerator,
+    inputs: [inputs],
+    plugins: pdfmePlugins,
+  });
+  return Buffer.from(result);
+}
+
+export async function renderTemplateForIssuance(
+  clerkUserId: string,
+  templateId: number,
+  templateVersionId: number,
+  values: Record<string, string>,
+  verificationUrl: string,
+) {
+  const issuer = await issuerForClerkId(clerkUserId);
+  const template = await ownedTemplate(templateId, issuer.id);
+  if (template.status !== "active") throw new TemplateServiceError("An active template is required.", 409);
+  const [version] = await db.select().from(templateVersions).where(and(
+    eq(templateVersions.id, templateVersionId),
+    eq(templateVersions.templateId, template.id),
+  )).limit(1);
+  if (!version) throw new TemplateServiceError("Template version not found.", 404);
+  const layout = version.layoutJson as Record<string, unknown>;
+  const pdfmeTemplate = layout.pdfmeTemplate as Record<string, unknown> | undefined;
+  if (!pdfmeTemplate || !Array.isArray(pdfmeTemplate.schemas)) throw new TemplateServiceError("The template does not contain a valid pdfme layout.");
+  let basePdf = pdfmeTemplate.basePdf;
+  if (typeof basePdf === "string" && basePdf.startsWith("asset:")) {
+    const assetId = Number(basePdf.slice(6));
+    if (!assetId) throw new TemplateServiceError("The template base PDF is missing.");
+    const asset = await readTemplateAsset(clerkUserId, templateId, assetId);
+    basePdf = new Uint8Array(asset.bytes);
+  }
+  const fields = extractTemplateFields(pdfmeTemplate);
+  const qrFields = fields.filter((field) => field.type === "qrcode");
+  if (qrFields.length === 0) throw new TemplateServiceError("The active template must include a QR code element.", 409);
+  const dynamicFields = fields.filter((field) => !field.readOnly && field.type !== "qrcode" && dynamicSchemaTypes.has(field.type));
+  const allowedFieldNames = new Set(dynamicFields.map((field) => field.name));
+  for (const name of Object.keys(values)) {
+    if (!allowedFieldNames.has(name)) throw new TemplateServiceError(`Unknown dynamic field: ${name}`);
+  }
+  const valueSize = Object.values(values).reduce((total, value) => total + Buffer.byteLength(value, "utf8"), 0);
+  if (valueSize > 10 * 1024 * 1024) throw new TemplateServiceError("Dynamic field data exceeds the 10MB limit.", 413);
+  const inputs: Record<string, string> = {};
+  for (const field of dynamicFields) {
+    const value = values[field.name] ?? "";
+    if (field.required && !value.trim()) throw new TemplateServiceError(`Dynamic field "${field.name}" is required.`);
+    if (field.type === "image" || field.type === "signature") {
+      if (value && !/^data:image\/(?:png|jpeg);base64,[A-Za-z0-9+/]+=*$/.test(value)) {
+        throw new TemplateServiceError(`Image field "${field.name}" must contain a PNG or JPEG data URL.`);
+      }
+    }
+    inputs[field.name] = value;
+  }
+  for (const field of qrFields) inputs[field.name] = verificationUrl;
+  const result = await generate({
+    template: { ...pdfmeTemplate, basePdf } as Template,
+    inputs: [inputs],
+    plugins: pdfmePlugins,
+  });
+  return { pdf: Buffer.from(result), templateVersionId: version.id };
 }

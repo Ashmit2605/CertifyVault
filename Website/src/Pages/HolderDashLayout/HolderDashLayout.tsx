@@ -7,7 +7,7 @@ import {
   BadgeCheck,
   ScanSearch,
   Share2,
-  Activity,
+  CircleAlert,
   Settings,
   Menu,
   X,
@@ -28,7 +28,7 @@ const navItems: NavItem[] = [
   { title: "Claim credentials", path: "/holderdashboard/claims", icon: BadgeCheck },
   { title: "Verification", path: "/holderdashboard/verification", icon: ScanSearch },
   { title: "Share", path: "/holderdashboard/share", icon: Share2 },
-  { title: "Activity", path: "/holderdashboard/activity", icon: Activity },
+  { title: "Raise Issue", path: "/holderdashboard/raise-issue", icon: CircleAlert },
   { title: "Settings", path: "/holderdashboard/settings", icon: Settings },
 ];
 

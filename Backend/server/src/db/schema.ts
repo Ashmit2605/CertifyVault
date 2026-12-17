@@ -168,6 +168,7 @@ export const certificates = pgTable("certificates", {
   id: serial("id").primaryKey(),
   certificateId: varchar("certificate_id", { length: 100 }).notNull().unique(),
   bulkImportDocumentId: integer("bulk_import_document_id"),
+  templateVersionId: integer("template_version_id").references(() => templateVersions.id),
   certificateNumber: varchar("certificate_number", { length: 100 }).unique(),
   issuerId: integer("issuer_id").references(() => users.id),
   recipientId: integer("recipient_id").references(() => recipientRecords.id),
