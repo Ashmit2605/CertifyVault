@@ -17,7 +17,8 @@
     "db:migrate": "drizzle-kit migrate",
     "db:push": "drizzle-kit push",
     "db:fresh:generate": "node scripts/fresh-migrations-disabled.mjs",
-    "db:fresh:migrate": "node scripts/fresh-migrations-disabled.mjs"
+    "db:fresh:migrate": "node scripts/fresh-migrations-disabled.mjs",
+    "migrate:certificates:gcs": "tsx src/scripts/migrate-certificate-pdfs-to-gcs.ts"
   },
   "keywords": [],
   "author": "",
@@ -27,6 +28,7 @@
     "@azure/identity": "^4.14.1",
     "@azure/storage-blob": "^12.34.0",
     "@clerk/backend": "^3.26.3",
+    "@google-cloud/storage": "^7.17.3",
     "@digitalbazaar/credentials-context": "^3.2.0",
     "@digitalbazaar/data-integrity": "^2.5.0",
     "@digitalbazaar/did-method-key": "^5.3.0",

@@ -53,7 +53,14 @@ const navGroups: NavGroup[] = [
   { title: "Recipients", path: "/issuerdashboard/recipients", icon: Users },
   { title: "Claim requests", path: "/issuerdashboard/claims", icon: BadgeCheck },
   { title: "Issues raised", path: "/issuerdashboard/issues", icon: MessageSquareWarning },
-  { title: "Fraud & Alerts", path: "/issuerdashboard/fraud-alerts", icon: AlertTriangle },
+  {
+    title: "Verification",
+    icon: ShieldCheck,
+    children: [
+      { title: "Revocations", path: "/issuerdashboard/revocations", icon: Ban },
+      { title: "Fraud & Alerts", path: "/issuerdashboard/fraud-alerts", icon: AlertTriangle },
+    ],
+  },
   { title: "Analytics", path: "/issuerdashboard/analytics", icon: BarChart3 },
   // "More" removed: these are now independent top-level items
   { title: "Audit Logs", path: "/issuerdashboard/audit-logs", icon: ScrollText },
@@ -141,10 +148,9 @@ export function TopNav() {
                     to={group.path!}
                     end={group.path === "/issuerdashboard"}
                     className={({ isActive }) =>
-                      `flex items-center gap-1.5 px-2.5 py-2.5 rounded-[10px] text-[13px] whitespace-nowrap transition-colors ${
-                        isActive
-                          ? `${SOFT_BG} text-brand font-bold`
-                          : `text-[#6B7BA6] font-semibold ${SOFT_HOVER} hover:text-navy`
+                      `flex items-center gap-1.5 px-2.5 py-2.5 rounded-[10px] text-[13px] whitespace-nowrap transition-colors ${isActive
+                        ? `${SOFT_BG} text-brand font-bold`
+                        : `text-[#6B7BA6] font-semibold ${SOFT_HOVER} hover:text-navy`
                       }`
                     }
                   >
@@ -160,11 +166,10 @@ export function TopNav() {
                 <div key={group.title} className="relative">
                   <button
                     onClick={() => setOpenDropdown(isOpen ? null : group.title)}
-                    className={`flex items-center gap-1.5 px-2.5 py-2.5 rounded-[10px] text-[13px] whitespace-nowrap transition-colors ${
-                      isOpen || active
+                    className={`flex items-center gap-1.5 px-2.5 py-2.5 rounded-[10px] text-[13px] whitespace-nowrap transition-colors ${isOpen || active
                         ? `${SOFT_BG} text-brand font-bold`
                         : `text-[#6B7BA6] font-semibold ${SOFT_HOVER} hover:text-navy`
-                    }`}
+                      }`}
                   >
                     <Icon size={16} strokeWidth={1.9} />
                     {group.title}
@@ -181,10 +186,9 @@ export function TopNav() {
                             to={child.path}
                             onClick={() => setOpenDropdown(null)}
                             className={({ isActive }) =>
-                              `flex items-center gap-2.5 px-4 py-2.5 text-sm transition-colors ${
-                                isActive
-                                  ? `text-brand ${SOFT_BG} font-semibold`
-                                  : `text-slate-600 ${SOFT_HOVER} hover:text-navy`
+                              `flex items-center gap-2.5 px-4 py-2.5 text-sm transition-colors ${isActive
+                                ? `text-brand ${SOFT_BG} font-semibold`
+                                : `text-slate-600 ${SOFT_HOVER} hover:text-navy`
                               }`
                             }
                           >
@@ -267,10 +271,9 @@ export function TopNav() {
                   end={group.path === "/issuerdashboard"}
                   onClick={() => setIsMobileMenuOpen(false)}
                   className={({ isActive }) =>
-                    `flex items-center gap-3 px-4 py-3 rounded-xl mb-1 text-[14.5px] transition-colors ${
-                      isActive
-                        ? `${SOFT_BG} text-brand font-bold`
-                        : `text-navy font-semibold ${SOFT_HOVER}`
+                    `flex items-center gap-3 px-4 py-3 rounded-xl mb-1 text-[14.5px] transition-colors ${isActive
+                      ? `${SOFT_BG} text-brand font-bold`
+                      : `text-navy font-semibold ${SOFT_HOVER}`
                     }`
                   }
                 >
@@ -292,10 +295,9 @@ export function TopNav() {
                       to={child.path}
                       onClick={() => setIsMobileMenuOpen(false)}
                       className={({ isActive }) =>
-                        `flex items-center gap-3 px-4 py-3 rounded-xl mb-1 text-[14.5px] transition-colors ${
-                          isActive
-                            ? `${SOFT_BG} text-brand font-bold`
-                            : `text-navy font-semibold ${SOFT_HOVER}`
+                        `flex items-center gap-3 px-4 py-3 rounded-xl mb-1 text-[14.5px] transition-colors ${isActive
+                          ? `${SOFT_BG} text-brand font-bold`
+                          : `text-navy font-semibold ${SOFT_HOVER}`
                         }`
                       }
                     >

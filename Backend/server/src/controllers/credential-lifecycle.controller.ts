@@ -3,6 +3,7 @@ import { z } from "zod";
 import {
   CredentialLifecycleError,
   claimHolderDiscoveredCertificate,
+  claimHolderCertificateByInstitution,
   attestAndInviteBulkImport,
   createClaimInvitation,
   createHolderShareLink,
@@ -25,6 +26,7 @@ import {
   listIssuerRecipientCertificateGroups,
   completeInvitationClaim,
   requestCredentialDiscovery,
+  searchHolderCertificatesByInstitution,
   sendClaimEmailOtp,
   revokeClaimInvitations,
   revokeHolderShareLink,
@@ -53,8 +55,26 @@ const claimTokenSchema = z.object({
   token: z.string().min(20).max(256),
 }).strict();
 
+const optionalEmailSchema = z.string().trim().email().max(320).optional();
+
 const discoveryClaimSchema = z.object({
   certificateId: z.string().trim().min(1).max(100),
+  email: optionalEmailSchema,
+}).strict();
+
+const discoverableEmailSchema = z.object({
+  email: optionalEmailSchema,
+}).strict();
+
+const institutionDiscoverySearchSchema = z.object({
+  institutionName: z.string().trim().min(1).max(255),
+  holderFullName: z.string().trim().min(1).max(255),
+}).strict();
+
+const institutionDiscoveryClaimSchema = z.object({
+  certificateId: z.string().trim().min(1).max(100),
+  institutionName: z.string().trim().min(1).max(255),
+  holderFullName: z.string().trim().min(1).max(255),
 }).strict();
 
 const discoverySchema = z.object({
@@ -62,8 +82,13 @@ const discoverySchema = z.object({
   institutionReference: z.string().trim().min(1).max(255),
 }).strict();
 
+const claimEmailOtpSendSchema = z.object({
+  email: optionalEmailSchema,
+}).strict();
+
 const claimEmailOtpSchema = z.object({
   otp: z.string().regex(/^\d{6}$/),
+  email: optionalEmailSchema,
 }).strict();
 
 const sharingSchema = z.object({
@@ -336,8 +361,16 @@ export async function holderClaimRequests(req: Request, res: Response, next: Nex
 }
 
 export async function sendHolderClaimEmailOtp(req: Request, res: Response, next: NextFunction) {
+  const parsed = claimEmailOtpSendSchema.safeParse(req.body ?? {});
+  if (!parsed.success) {
+    res.status(400).json({ success: false, message: "Email address is invalid." });
+    return;
+  }
   try {
-    const result = await sendClaimEmailOtp(clerkUserId(res));
+    const result = await sendClaimEmailOtp(
+      clerkUserId(res),
+      parsed.data.email,
+    );
     res.json({
       success: true,
       data: { message: result.message, maskedEmail: result.maskedEmail },
@@ -354,7 +387,11 @@ export async function verifyHolderClaimEmailOtp(req: Request, res: Response, nex
     return;
   }
   try {
-    const result = await verifyClaimEmailOtp(clerkUserId(res), parsed.data.otp);
+    const result = await verifyClaimEmailOtp(
+      clerkUserId(res),
+      parsed.data.otp,
+      parsed.data.email,
+    );
     res.json({ success: true, data: result });
   } catch (error) {
     handleError(error, res, next);
@@ -375,8 +412,19 @@ export async function holderDiscoverableCertificates(
   res: Response,
   next: NextFunction,
 ) {
+  const parsed = discoverableEmailSchema.safeParse(req.query);
+  if (!parsed.success) {
+    res.status(400).json({
+      success: false,
+      message: "Email address is invalid.",
+    });
+    return;
+  }
   try {
-    const certificates = await listHolderDiscoverableCertificates(clerkUserId(res));
+    const certificates = await listHolderDiscoverableCertificates(
+      clerkUserId(res),
+      parsed.data.email,
+    );
     res.json({ success: true, data: { certificates } });
   } catch (error) {
     handleError(error, res, next);
@@ -397,6 +445,58 @@ export async function claimHolderDiscoveredCertificateController(
     const result = await claimHolderDiscoveredCertificate(
       clerkUserId(res),
       parsed.data.certificateId,
+      parsed.data.email,
+    );
+    res.json({ success: true, data: result });
+  } catch (error) {
+    handleError(error, res, next);
+  }
+}
+
+export async function searchHolderCertificatesByInstitutionController(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  const parsed = institutionDiscoverySearchSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({
+      success: false,
+      message: "Institution and holder name are required.",
+    });
+    return;
+  }
+  try {
+    const certificates = await searchHolderCertificatesByInstitution(
+      clerkUserId(res),
+      parsed.data.institutionName,
+      parsed.data.holderFullName,
+    );
+    res.json({ success: true, data: { certificates } });
+  } catch (error) {
+    handleError(error, res, next);
+  }
+}
+
+export async function claimHolderCertificateByInstitutionController(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  const parsed = institutionDiscoveryClaimSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({
+      success: false,
+      message: "Institution, holder name, and certificate ID are required.",
+    });
+    return;
+  }
+  try {
+    const result = await claimHolderCertificateByInstitution(
+      clerkUserId(res),
+      parsed.data.certificateId,
+      parsed.data.institutionName,
+      parsed.data.holderFullName,
     );
     res.json({ success: true, data: result });
   } catch (error) {
