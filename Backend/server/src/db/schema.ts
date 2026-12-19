@@ -266,6 +266,7 @@ export const credentialClaimTokens = pgTable("credential_claim_tokens", {
     .notNull()
     .references(() => credentialClaims.id),
   tokenHash: varchar("token_hash", { length: 64 }).notNull().unique(),
+  claimCodeHash: varchar("claim_code_hash", { length: 64 }),
   recipientEmail: varchar("recipient_email", { length: 320 }).notNull(),
   expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
   revokedAt: timestamp("revoked_at", { withTimezone: true }),
@@ -274,6 +275,9 @@ export const credentialClaimTokens = pgTable("credential_claim_tokens", {
     .notNull()
     .defaultNow(),
 }, (table) => [
+  uniqueIndex("credential_claim_tokens_code_unique")
+    .on(table.claimCodeHash)
+    .where(sql`claim_code_hash IS NOT NULL`),
   index("credential_claim_tokens_claim_idx").on(table.claimId),
   index("credential_claim_tokens_expiry_idx").on(table.expiresAt),
 ]);

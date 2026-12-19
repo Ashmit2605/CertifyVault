@@ -1,5 +1,5 @@
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useAuth } from "@clerk/clerk-react";
 import {
   Award,
@@ -14,13 +14,22 @@ import {
 import { Link } from "react-router-dom";
 
 import {
+  claimHolderDiscoveredCertificate,
+  completeHolderClaimWithCode,
   claimHolderCertificateByInstitution,
   getHolderClaimRequests,
+  getHolderDiscoverableCertificates,
+  getActiveIssuerInstitutions,
   getHolderInvitations,
   searchHolderCertificatesByInstitution,
+  sendInstitutionClaimEmailOtp,
+  verifyInstitutionClaimEmailOtp,
+  requestInstitutionCertificateApproval,
   sendClaimEmailOtp,
   verifyClaimEmailOtp,
+  verifyHolderClaimCode,
   type HolderClaimRequest,
+  type HolderDiscoverableCertificate,
   type HolderInstitutionCertificate,
   type HolderInvitation,
 } from "../../utils/holderApi";
@@ -33,19 +42,6 @@ const labelClass = "text-sm font-medium text-[#4A5578]";
 
 const buttonClass =
   "flex items-center justify-center gap-2 rounded-xl bg-[#0050F5] px-5 py-3 text-sm font-semibold text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50";
-
-const institutions = [
-  "PCCOE",
-  "PCCOER",
-  "NMIT",
-  "PCET NUTAN",
-  "PCU",
-  "VIT",
-  "COEP",
-  "VIIT",
-  "PICT",
-  "CUMMINS",
-];
 
 function formatDiscoveryDate(value: string) {
   const parsed = new Date(`${value}T00:00:00`);
@@ -177,7 +173,24 @@ function consolidateClaimStatuses(
 export default function ClaimCredentials() {
   const { getToken } = useAuth();
 
+  const [claimEmail, setClaimEmail] = useState("");
   const [emailOtp, setEmailOtp] = useState("");
+  const [emailCertificates, setEmailCertificates] = useState<
+    HolderDiscoverableCertificate[]
+  >([]);
+  const [loadingEmailCertificates, setLoadingEmailCertificates] = useState(false);
+  const claimEmailInput = useRef<HTMLInputElement>(null);
+  const [claimingEmailCertificateId, setClaimingEmailCertificateId] =
+    useState<string | null>(null);
+  const [claimedEmailCertificateId, setClaimedEmailCertificateId] = useState("");
+  const [directClaimCode, setDirectClaimCode] = useState("");
+  const [verifiedCodeClaim, setVerifiedCodeClaim] = useState<{
+    certificateId: string;
+    title: string;
+    institutionName: string | null;
+  } | null>(null);
+  const [claimCodeBusy, setClaimCodeBusy] = useState(false);
+  const [claimCodeMessage, setClaimCodeMessage] = useState("");
   const [emailOtpSent, setEmailOtpSent] = useState(false);
   const [emailOtpVerified, setEmailOtpVerified] = useState(false);
   const [maskedOtpEmail, setMaskedOtpEmail] = useState("");
@@ -195,11 +208,32 @@ export default function ClaimCredentials() {
   const [error, setError] = useState("");
 
   const [discoveryInstitution, setDiscoveryInstitution] = useState("");
+  const [institutions, setInstitutions] = useState<string[]>([]);
   const [discoveryHolderFullName, setDiscoveryHolderFullName] = useState("");
   const [discoveryDateOfBirth, setDiscoveryDateOfBirth] = useState("");
+  const [discoveryInstitutionReference, setDiscoveryInstitutionReference] =
+    useState("");
+  const [discoveryPrn, setDiscoveryPrn] = useState("");
+  const [discoverySeatNumber, setDiscoverySeatNumber] = useState("");
+  const [discoveryMotherName, setDiscoveryMotherName] = useState("");
+  const [discoveryUseReference, setDiscoveryUseReference] = useState(true);
+  const [discoveryVerificationOtp, setDiscoveryVerificationOtp] =
+    useState("");
+  const [discoveryMaskedEmail, setDiscoveryMaskedEmail] = useState("");
+  const [discoveryOtpSent, setDiscoveryOtpSent] = useState(false);
+  const [discoveryOtpVerified, setDiscoveryOtpVerified] = useState(false);
+  const [discoveryVerificationBusy, setDiscoveryVerificationBusy] =
+    useState(false);
+  const [discoveryApprovalSubmitted, setDiscoveryApprovalSubmitted] =
+    useState(false);
   const [discoveryCriteria, setDiscoveryCriteria] = useState<{
     institutionName: string;
     holderFullName: string;
+    institutionReference?: string;
+    prn?: string;
+    seatNumber?: string;
+    dateOfBirth?: string;
+    motherName?: string;
   } | null>(null);
   const [discoveryCertificates, setDiscoveryCertificates] = useState<
     HolderInstitutionCertificate[]
@@ -220,14 +254,16 @@ export default function ClaimCredentials() {
         throw new Error("Your secure session is unavailable.");
       }
 
-      const [pendingInvitations, requests] = await Promise.all([
+      const [pendingInvitations, requests, issuerInstitutions] = await Promise.all([
         getHolderInvitations(token),
         getHolderClaimRequests(token),
+        getActiveIssuerInstitutions(token),
       ]);
 
       setError("");
       setInvitations(pendingInvitations);
       setClaims(requests);
+      setInstitutions(issuerInstitutions);
     } catch (loadError) {
       setError(
         loadError instanceof Error
@@ -246,15 +282,18 @@ export default function ClaimCredentials() {
   }, [loadClaims]);
 
   const sendEmailOtp = async () => {
+    if (!claimEmailInput.current?.reportValidity()) return;
     setSendingEmailOtp(true);
     setOtpFeedback(null);
     try {
       const token = await getToken();
       if (!token) throw new Error("Your secure session is unavailable.");
-      const result = await sendClaimEmailOtp(token);
+      const email = claimEmail.trim().toLowerCase();
+      const result = await sendClaimEmailOtp(token, email);
       setEmailOtp("");
       setEmailOtpSent(true);
       setEmailOtpVerified(false);
+      setEmailCertificates([]);
       setMaskedOtpEmail(result.maskedEmail);
       setOtpFeedback({ type: "success", message: result.message });
     } catch (sendError) {
@@ -276,10 +315,13 @@ export default function ClaimCredentials() {
     try {
       const token = await getToken();
       if (!token) throw new Error("Your secure session is unavailable.");
-      const message = await verifyClaimEmailOtp(token, emailOtp);
+      const email = claimEmail.trim().toLowerCase();
+      const message = await verifyClaimEmailOtp(token, emailOtp, email);
+      setLoadingEmailCertificates(true);
+      const certificates = await getHolderDiscoverableCertificates(token, email);
+      setEmailCertificates(certificates);
       setEmailOtpVerified(true);
       setOtpFeedback({ type: "success", message });
-      window.location.assign("/holderdashboard/certificate-discovery");
     } catch (verifyError) {
       setOtpFeedback({
         type: "error",
@@ -289,13 +331,104 @@ export default function ClaimCredentials() {
             : "The verification code could not be verified.",
       });
     } finally {
+      setLoadingEmailCertificates(false);
       setVerifyingEmailOtp(false);
+    }
+  };
+
+  const claimEmailCertificate = async (
+    certificate: HolderDiscoverableCertificate,
+  ) => {
+    if (claimingEmailCertificateId !== null || !emailOtpVerified) return;
+    setClaimingEmailCertificateId(certificate.certificateId);
+    setClaimedEmailCertificateId("");
+    setOtpFeedback(null);
+    try {
+      const token = await getToken();
+      if (!token) throw new Error("Your secure session is unavailable.");
+      await claimHolderDiscoveredCertificate(
+        token,
+        certificate.certificateId,
+        claimEmail.trim().toLowerCase(),
+      );
+      setEmailCertificates((current) =>
+        current.filter(
+          (item) => item.certificateId !== certificate.certificateId,
+        ),
+      );
+      setClaimedEmailCertificateId(certificate.certificateId);
+      setEmailOtp("");
+      setEmailOtpSent(false);
+      setEmailOtpVerified(false);
+      setOtpFeedback({
+        type: "success",
+        message:
+          "Certificate claimed. Verify your email again before claiming another certificate.",
+      });
+    } catch (claimError) {
+      setOtpFeedback({
+        type: "error",
+        message:
+          claimError instanceof Error
+            ? claimError.message
+            : "The certificate could not be claimed.",
+      });
+    } finally {
+      setClaimingEmailCertificateId(null);
+    }
+  };
+
+  const checkClaimCode = async () => {
+    setClaimCodeBusy(true);
+    setClaimCodeMessage("");
+    setVerifiedCodeClaim(null);
+    try {
+      const token = await getToken();
+      if (!token) throw new Error("Your secure session is unavailable.");
+      const result = await verifyHolderClaimCode(token, directClaimCode.trim());
+      setVerifiedCodeClaim(result);
+    } catch (verificationError) {
+      setClaimCodeMessage(
+        verificationError instanceof Error
+          ? verificationError.message
+          : "The claim code could not be verified.",
+      );
+    } finally {
+      setClaimCodeBusy(false);
+    }
+  };
+
+  const submitClaimCode = async () => {
+    if (!verifiedCodeClaim || claimCodeBusy) return;
+    setClaimCodeBusy(true);
+    setClaimCodeMessage("");
+    try {
+      const token = await getToken();
+      if (!token) throw new Error("Your secure session is unavailable.");
+      await completeHolderClaimWithCode(token, directClaimCode.trim());
+      setClaimCodeMessage("Certificate claimed and added to your wallet.");
+      setVerifiedCodeClaim(null);
+      setDirectClaimCode("");
+      await loadClaims();
+    } catch (claimError) {
+      setClaimCodeMessage(
+        claimError instanceof Error
+          ? claimError.message
+          : "The certificate could not be claimed.",
+      );
+    } finally {
+      setClaimCodeBusy(false);
     }
   };
 
   const searchInstitutionCertificates = async (criteria: {
     institutionName: string;
     holderFullName: string;
+    institutionReference?: string;
+    prn?: string;
+    seatNumber?: string;
+    dateOfBirth?: string;
+    motherName?: string;
   }) => {
     setDiscoveryLoading(true);
     setDiscoveryError("");
@@ -303,6 +436,11 @@ export default function ClaimCredentials() {
     setClaimedCertificateId("");
     setDiscoverySearched(true);
     setDiscoveryCriteria(criteria);
+    setDiscoveryOtpSent(false);
+    setDiscoveryOtpVerified(false);
+    setDiscoveryVerificationOtp("");
+    setDiscoveryMaskedEmail("");
+    setDiscoveryApprovalSubmitted(false);
     try {
       const token = await getToken();
       if (!token) throw new Error("Your secure session is unavailable.");
@@ -310,6 +448,7 @@ export default function ClaimCredentials() {
         token,
         criteria.institutionName,
         criteria.holderFullName,
+        criteria,
       );
       setDiscoveryCertificates(results);
     } catch (searchError) {
@@ -330,7 +469,109 @@ export default function ClaimCredentials() {
     await searchInstitutionCertificates({
       institutionName: discoveryInstitution,
       holderFullName: discoveryHolderFullName.trim(),
+      ...(discoveryUseReference
+        ? { institutionReference: discoveryInstitutionReference.trim() }
+        : {
+            prn: discoveryPrn.trim() || undefined,
+            seatNumber: discoverySeatNumber.trim() || undefined,
+            dateOfBirth: discoveryDateOfBirth || undefined,
+            motherName: discoveryMotherName.trim() || undefined,
+          }),
     });
+  };
+
+  const sendDiscoveryVerificationOtp = async () => {
+    if (!discoveryCriteria || discoveryCertificates.length !== 1) return;
+    setDiscoveryVerificationBusy(true);
+    setDiscoveryError("");
+    try {
+      const token = await getToken();
+      if (!token) throw new Error("Your secure session is unavailable.");
+      const candidate = discoveryCertificates[0];
+      const result = await sendInstitutionClaimEmailOtp(
+        token,
+        candidate.certificateId,
+        discoveryCriteria.institutionName,
+        discoveryCriteria.holderFullName,
+        discoveryCriteria,
+      );
+      setDiscoveryMaskedEmail(result.maskedEmail);
+      setDiscoveryOtpSent(true);
+      setDiscoveryOtpVerified(false);
+      setDiscoveryVerificationOtp("");
+    } catch (sendError) {
+      setDiscoveryError(
+        sendError instanceof Error
+          ? sendError.message
+          : "The original issued email verification could not be started.",
+      );
+    } finally {
+      setDiscoveryVerificationBusy(false);
+    }
+  };
+
+  const verifyDiscoveryOtp = async () => {
+    if (
+      !discoveryCriteria ||
+      discoveryCertificates.length !== 1 ||
+      discoveryVerificationOtp.length !== 6
+    ) return;
+    setDiscoveryVerificationBusy(true);
+    setDiscoveryError("");
+    try {
+      const token = await getToken();
+      if (!token) throw new Error("Your secure session is unavailable.");
+      await verifyInstitutionClaimEmailOtp(
+        token,
+        discoveryCertificates[0].certificateId,
+        discoveryCriteria.institutionName,
+        discoveryCriteria.holderFullName,
+        discoveryVerificationOtp,
+        discoveryCriteria,
+      );
+      setDiscoveryOtpVerified(true);
+    } catch (verifyError) {
+      setDiscoveryError(
+        verifyError instanceof Error
+          ? verifyError.message
+          : "The verification code could not be verified.",
+      );
+    } finally {
+      setDiscoveryVerificationBusy(false);
+    }
+  };
+
+  const requestDiscoveryApproval = async () => {
+    if (!discoveryCriteria || discoveryCertificates.length !== 1) return;
+    setDiscoveryVerificationBusy(true);
+    setDiscoveryError("");
+    try {
+      const token = await getToken();
+      if (!token) throw new Error("Your secure session is unavailable.");
+      await requestInstitutionCertificateApproval(
+        token,
+        discoveryCertificates[0].certificateId,
+        discoveryCriteria.institutionName,
+        discoveryCriteria.holderFullName,
+        discoveryCriteria,
+      );
+      setDiscoveryCertificates([]);
+      setDiscoveryError("");
+      setDiscoverySearched(true);
+      setDiscoveryMaskedEmail("");
+      setDiscoveryOtpSent(false);
+      setDiscoveryOtpVerified(false);
+      setDiscoveryApprovalSubmitted(true);
+      await loadClaims();
+    } catch (requestError) {
+      setDiscoveryError(
+        requestError instanceof Error
+          ? requestError.message
+          : "The institutional approval request could not be submitted.",
+      );
+    } finally {
+      setDiscoveryVerificationBusy(false);
+    }
   };
 
   const claimInstitutionCertificate = async (
@@ -348,6 +589,7 @@ export default function ClaimCredentials() {
         certificate.certificateId,
         discoveryCriteria.institutionName,
         discoveryCriteria.holderFullName,
+        discoveryCriteria,
       );
       setDiscoveryCertificates((current) =>
         current.filter(
@@ -384,7 +626,7 @@ export default function ClaimCredentials() {
         </h1>
 
         <p className="mt-1 text-sm text-[#6B7494]">
-          Claim an invitation, verify your account email to discover and claim credentials, or search for eligible certificates without an invitation.
+          Claim an invitation or request ownership verification for an eligible certificate.
         </p>
       </header>
 
@@ -405,9 +647,7 @@ export default function ClaimCredentials() {
         <div className="border-b border-[#EDF1FA] bg-[#F8FAFF] px-5 py-4">
           <div className="flex items-center gap-3">
 
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#EAF1FF] text-[#0050F5]">
-              <Mail size={20} />
-            </div>
+            
 
             <div>
               <h2 className="font-semibold text-[#000F3E]">
@@ -415,7 +655,7 @@ export default function ClaimCredentials() {
               </h2>
 
               <p className="mt-1 text-sm text-[#6B7494]">
-                Verify your CertifyVault account email to continue.
+                Use the invitation link in your email or enter the one-time claim code below.
               </p>
             </div>
 
@@ -424,29 +664,107 @@ export default function ClaimCredentials() {
 
         <div className="space-y-5 p-5 sm:p-6">
 
-          {/* ACCOUNT EMAIL */}
+          <div className="rounded-xl border border-[#E4EAFB] bg-[#FBFCFF] p-4">
+            <label htmlFor="direct-claim-code" className={labelClass}>
+              Invitation claim code
+            </label>
+            <p className="mt-1 text-xs text-[#8993B4]">
+              Enter the unique code sent by your institution. Claim codes can only be used once.
+            </p>
+            <div className="mt-3 flex flex-col gap-3 sm:flex-row">
+              <input
+                id="direct-claim-code"
+                value={directClaimCode}
+                onChange={(event) => {
+                  setDirectClaimCode(event.target.value.toUpperCase());
+                  setVerifiedCodeClaim(null);
+                  setClaimCodeMessage("");
+                }}
+                autoComplete="one-time-code"
+                maxLength={23}
+                placeholder="XXXXX-XXXXX-XXXXX-XXXXX"
+                className={inputClass}
+                aria-label="Invitation claim code"
+              />
+              <button
+                type="button"
+                disabled={claimCodeBusy || directClaimCode.replace(/[\s-]/g, "").length !== 20}
+                onClick={() => void checkClaimCode()}
+                className={`${buttonClass} shrink-0`}
+              >
+                {claimCodeBusy ? <Loader2 size={16} className="animate-spin" /> : <ShieldCheck size={16} />}
+                Verify code
+              </button>
+            </div>
+            {verifiedCodeClaim && (
+              <div className="mt-4 rounded-lg border border-emerald-200 bg-emerald-50 p-4">
+                <p className="text-sm font-semibold text-emerald-900">{verifiedCodeClaim.title}</p>
+                <p className="mt-1 text-xs text-emerald-800">
+                  Issued by {verifiedCodeClaim.institutionName ?? "your institution"}
+                </p>
+                <button
+                  type="button"
+                  disabled={claimCodeBusy}
+                  onClick={() => void submitClaimCode()}
+                  className={`${buttonClass} mt-3`}
+                >
+                  {claimCodeBusy ? <Loader2 size={16} className="animate-spin" /> : null}
+                  Confirm and claim
+                </button>
+              </div>
+            )}
+            {claimCodeMessage && (
+              <p role="status" className="mt-3 text-sm text-[#4A5578]">
+                {claimCodeMessage}
+              </p>
+            )}
+          </div>
+
+        </div>
+      </section>
+
+      <section className="overflow-hidden rounded-2xl border border-[#EAF1FF] bg-white">
+        <div className="border-b border-[#EDF1FA] bg-[#F8FAFF] px-5 py-4">
+          <h2 className="font-semibold text-[#000F3E]">
+            2. Claim through issuer email
+          </h2>
+          <p className="mt-1 text-sm text-[#6B7494]">
+            Enter the email address on your certificate, verify it with an OTP,
+            and view all eligible unclaimed certificates.
+          </p>
+        </div>
+        <div className="space-y-5 p-5 sm:p-6">
           <div>
             <label className={labelClass}>
-              Your registered CertifyVault email
+              Email address used by the issuer
             </label>
-
-            <div className="mt-1.5 flex items-center gap-3 rounded-xl border border-[#E4EAFB] bg-[#F8FAFF] px-3.5 py-3">
-
-              <Mail size={17} className="shrink-0 text-[#0050F5]" />
-
-              <span className="text-sm font-medium text-[#000F3E]">
-                {maskedOtpEmail || "Will appear after OTP is sent"}
-              </span>
-
-              <span className="ml-auto rounded-full bg-blue-50 px-2.5 py-1 text-xs font-medium text-blue-700">
-                Account email
-              </span>
-
-            </div>
-
+            <input
+              ref={claimEmailInput}
+              type="email"
+              required
+              maxLength={320}
+              autoComplete="email"
+              value={claimEmail}
+              onChange={(event) => {
+                setClaimEmail(event.target.value);
+                setEmailOtp("");
+                setEmailOtpSent(false);
+                setEmailOtpVerified(false);
+                setEmailCertificates([]);
+                setClaimedEmailCertificateId("");
+                setOtpFeedback(null);
+              }}
+              disabled={
+                sendingEmailOtp ||
+                verifyingEmailOtp ||
+                (emailOtpSent && !emailOtpVerified)
+              }
+              className={inputClass}
+              placeholder="Enter the email address on your certificate"
+            />
             <p className="mt-2 text-xs text-[#8993B4]">
-              Your verification code will be sent to the email address
-              associated with your logged-in CertifyVault account.
+              We’ll send a one-time code to this address if it has eligible
+              unclaimed certificates. This can differ from your account email.
             </p>
           </div>
 
@@ -459,7 +777,7 @@ export default function ClaimCredentials() {
 
             <button
               type="button"
-              disabled={sendingEmailOtp}
+              disabled={sendingEmailOtp || !claimEmail.trim()}
               onClick={() => void sendEmailOtp()}
               className={buttonClass}
             >
@@ -513,7 +831,9 @@ export default function ClaimCredentials() {
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
 
             <p className="text-xs text-[#8993B4]">
-              Enter the OTP received in your registered email.
+              {maskedOtpEmail
+                ? `Enter the code sent to ${maskedOtpEmail}.`
+                : "Enter the 6-digit code sent to the issuer email."}
             </p>
 
             <button
@@ -537,16 +857,73 @@ export default function ClaimCredentials() {
 
           </div>
 
+          {loadingEmailCertificates && (
+            <div role="status" className="flex items-center gap-2 text-sm text-[#6B7494]">
+              <Loader2 size={16} className="animate-spin" />
+              Loading certificates for this email…
+            </div>
+          )}
+
+          {(emailOtpVerified || claimedEmailCertificateId) &&
+            !loadingEmailCertificates &&
+            emailCertificates.length === 0 && (
+            <p className="rounded-xl border border-[#E4EAFB] bg-[#F8FAFF] px-4 py-3 text-sm text-[#6B7494]">
+              {claimedEmailCertificateId
+                ? "There are no more eligible unclaimed certificates for this email."
+                : "No eligible unclaimed certificates were found for this email."}
+            </p>
+          )}
+
+          {emailCertificates.length > 0 && (
+            <div className="space-y-3">
+              <h3 className="text-sm font-semibold text-[#000F3E]">
+                Unclaimed certificates for {maskedOtpEmail}
+              </h3>
+              <ul className="grid gap-3 sm:grid-cols-2">
+                {emailCertificates.map((certificate) => (
+                  <li
+                    key={certificate.certificateId}
+                    className="rounded-xl border border-[#E4EAFB] bg-[#FBFCFF] p-4"
+                  >
+                    <p className="font-semibold text-[#000F3E]">{certificate.title}</p>
+                    <p className="mt-1 text-sm text-[#6B7494]">
+                      {certificate.institutionName ?? "Issuing institution"}
+                    </p>
+                    <p className="mt-2 break-all text-xs text-[#8993B4]">
+                      Certificate ID: {certificate.certificateId}
+                    </p>
+                    <button
+                      type="button"
+                      disabled={
+                        !emailOtpVerified ||
+                        claimingEmailCertificateId !== null
+                      }
+                      onClick={() => void claimEmailCertificate(certificate)}
+                      className={`${buttonClass} mt-4 w-full`}
+                    >
+                      {claimingEmailCertificateId === certificate.certificateId ? (
+                        <Loader2 size={16} className="animate-spin" />
+                      ) : (
+                        <ShieldCheck size={16} />
+                      )}
+                      Claim certificate
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
         </div>
       </section>
 
       <section className="space-y-5 rounded-2xl border border-[#EAF1FF] bg-white p-5 sm:p-6">
         <header>
           <h2 className="font-semibold text-[#000F3E]">
-            3. Find and claim without invitation
+            3. Personal / Institutional Identification
           </h2>
           <p className="mt-1 text-sm text-[#6B7494]">
-            Search issued certificates using your institution and full name.
+            Identify a certificate by institution reference or verified institutional details.
           </p>
         </header>
 
@@ -563,7 +940,9 @@ export default function ClaimCredentials() {
               className={inputClass}
             >
               <option value="" disabled>
-                Select an institution
+                {institutions.length > 0
+                  ? "Select an institution"
+                  : "No issuer institutions available"}
               </option>
               {institutions.map((institution) => (
                 <option key={institution} value={institution}>
@@ -573,43 +952,128 @@ export default function ClaimCredentials() {
             </select>
           </label>
 
-          <label className={labelClass}>
-            Holder full name
-            <input
-              required
-              type="text"
-              maxLength={255}
-              value={discoveryHolderFullName}
-              onChange={(event) =>
-                setDiscoveryHolderFullName(event.target.value)
-              }
-              className={inputClass}
-            />
-          </label>
+          <fieldset className="sm:col-span-2">
+            <legend className={labelClass}>Identification method</legend>
+            <div className="mt-2 flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => setDiscoveryUseReference(true)}
+                className={`rounded-lg px-3 py-2 text-sm font-medium ${
+                  discoveryUseReference
+                    ? "bg-[#0050F5] text-white"
+                    : "border border-[#E4EAFB] bg-white text-[#4A5578]"
+                }`}
+              >
+                Institution Reference
+              </button>
+              <button
+                type="button"
+                onClick={() => setDiscoveryUseReference(false)}
+                className={`rounded-lg px-3 py-2 text-sm font-medium ${
+                  !discoveryUseReference
+                    ? "bg-[#0050F5] text-white"
+                    : "border border-[#E4EAFB] bg-white text-[#4A5578]"
+                }`}
+              >
+                Institution details (no reference)
+              </button>
+            </div>
+          </fieldset>
 
-          <label className={labelClass}>
-            Date of birth
-            <input
-              required
-              type="date"
-              value={discoveryDateOfBirth}
-              onChange={(event) => setDiscoveryDateOfBirth(event.target.value)}
-              className={inputClass}
-            />
-          </label>
-
-          <p className="self-end text-xs text-[#8993B4]">
-            Date of birth is collected on this form only and is not used to
-            match certificates.
-          </p>
+          {discoveryUseReference ? (
+            <label className={`${labelClass} sm:col-span-2`}>
+              Institution Reference
+              <input
+                required
+                type="text"
+                maxLength={255}
+                value={discoveryInstitutionReference}
+                onChange={(event) =>
+                  setDiscoveryInstitutionReference(event.target.value)
+                }
+                className={inputClass}
+                placeholder="Enter the reference provided by your institution"
+              />
+            </label>
+          ) : (
+            <>
+              <label className={labelClass}>
+                Full name
+                <input
+                  required
+                  type="text"
+                  maxLength={255}
+                  value={discoveryHolderFullName}
+                  onChange={(event) =>
+                    setDiscoveryHolderFullName(event.target.value)
+                  }
+                  className={inputClass}
+                />
+              </label>
+              <label className={labelClass}>
+                PRN / Enrollment number
+                <input
+                  type="text"
+                  maxLength={255}
+                  value={discoveryPrn}
+                  onChange={(event) => setDiscoveryPrn(event.target.value)}
+                  className={inputClass}
+                />
+              </label>
+              <label className={labelClass}>
+                Seat / Roll number
+                <input
+                  type="text"
+                  maxLength={255}
+                  value={discoverySeatNumber}
+                  onChange={(event) =>
+                    setDiscoverySeatNumber(event.target.value)
+                  }
+                  className={inputClass}
+                />
+              </label>
+              <label className={labelClass}>
+                Date of birth
+                <input
+                  type="date"
+                  value={discoveryDateOfBirth}
+                  onChange={(event) =>
+                    setDiscoveryDateOfBirth(event.target.value)
+                  }
+                  className={inputClass}
+                />
+              </label>
+              <label className={labelClass}>
+                Mother's name
+                <input
+                  type="text"
+                  maxLength={255}
+                  value={discoveryMotherName}
+                  onChange={(event) =>
+                    setDiscoveryMotherName(event.target.value)
+                  }
+                  className={inputClass}
+                />
+              </label>
+            </>
+          )}
 
           <button
             type="submit"
             disabled={
               discoveryLoading ||
               !discoveryInstitution ||
-              !discoveryHolderFullName.trim() ||
-              !discoveryDateOfBirth
+              (discoveryUseReference
+                ? !discoveryInstitutionReference.trim()
+                : !(
+                    discoveryHolderFullName.trim() &&
+                    (
+                      discoveryPrn.trim() ||
+                      discoverySeatNumber.trim() ||
+                      discoveryDateOfBirth ||
+                      discoveryMotherName.trim()
+                    )
+                  ))
             }
             className={`${buttonClass} sm:col-span-2`}
           >
@@ -640,6 +1104,12 @@ export default function ClaimCredentials() {
           </div>
         )}
 
+        {discoveryApprovalSubmitted && (
+          <p role="status" className="rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-800">
+            Institutional approval has been requested. You can track its status below.
+          </p>
+        )}
+
         {discoveryLoading ? (
           <div
             role="status"
@@ -655,7 +1125,80 @@ export default function ClaimCredentials() {
           <p className="rounded-2xl border border-[#E4EAFB] bg-white px-5 py-12 text-center text-sm text-[#6B7494]">
             No eligible certificates were found.
           </p>
-        ) : (
+        ) : discoveryCertificates.length > 1 ? (
+          <p className="rounded-2xl border border-amber-200 bg-amber-50 px-5 py-4 text-sm text-amber-800">
+            Multiple eligible certificates matched. Add a PRN, seat number, date of birth,
+            or mother's name and search again.
+          </p>
+        ) : discoveryCertificates.length === 1 && !discoveryOtpVerified ? (
+          <div className="rounded-2xl border border-[#E4EAFB] bg-[#FBFCFF] p-5">
+            <h3 className="font-semibold text-[#000F3E]">
+              Verify ownership
+            </h3>
+            <p className="mt-1 text-sm text-[#6B7494]">
+              Identification is complete. Certificate details will only be shown after trusted verification.
+            </p>
+            {!discoveryOtpSent ? (
+              <button
+                type="button"
+                disabled={discoveryVerificationBusy}
+                onClick={() => void sendDiscoveryVerificationOtp()}
+                className={`${buttonClass} mt-4`}
+              >
+                {discoveryVerificationBusy ? (
+                  <Loader2 size={16} className="animate-spin" />
+                ) : (
+                  <Mail size={16} />
+                )}
+                Send code to original issued email
+              </button>
+            ) : (
+              <div className="mt-4 space-y-3">
+                <p className="text-xs text-[#8993B4]">
+                  Enter the 6-digit code sent to {discoveryMaskedEmail}.
+                </p>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={6}
+                  value={discoveryVerificationOtp}
+                  onChange={(event) =>
+                    setDiscoveryVerificationOtp(
+                      event.target.value.replace(/\D/g, "").slice(0, 6),
+                    )
+                  }
+                  className={inputClass}
+                  placeholder="Enter 6-digit OTP"
+                  autoComplete="one-time-code"
+                />
+                <button
+                  type="button"
+                  disabled={
+                    discoveryVerificationBusy ||
+                    discoveryVerificationOtp.length !== 6
+                  }
+                  onClick={() => void verifyDiscoveryOtp()}
+                  className={buttonClass}
+                >
+                  {discoveryVerificationBusy ? (
+                    <Loader2 size={16} className="animate-spin" />
+                  ) : (
+                    <ShieldCheck size={16} />
+                  )}
+                  Verify ownership
+                </button>
+              </div>
+            )}
+            <button
+              type="button"
+              disabled={discoveryVerificationBusy}
+              onClick={() => void requestDiscoveryApproval()}
+              className="mt-4 text-sm font-semibold text-[#0050F5] underline underline-offset-2"
+            >
+              No access to the original email? Request institutional approval
+            </button>
+          </div>
+        ) : discoveryOtpVerified ? (
           <ul className="grid gap-4 sm:grid-cols-2">
             {discoveryCertificates.map((certificate) => (
               <li
@@ -711,7 +1254,7 @@ export default function ClaimCredentials() {
               </li>
             ))}
           </ul>
-        )}
+        ) : null}
 
         {claimedCertificateId && (
           <p

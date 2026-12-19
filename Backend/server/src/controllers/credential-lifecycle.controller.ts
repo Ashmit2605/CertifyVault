@@ -2,8 +2,12 @@ import type { NextFunction, Request, Response } from "express";
 import { z } from "zod";
 import {
   CredentialLifecycleError,
+  listActiveIssuerInstitutions,
   claimHolderDiscoveredCertificate,
   claimHolderCertificateByInstitution,
+  requestInstitutionCertificateApproval,
+  sendInstitutionClaimEmailOtp,
+  verifyInstitutionClaimEmailOtp,
   attestAndInviteBulkImport,
   createClaimInvitation,
   createHolderShareLink,
@@ -25,6 +29,8 @@ import {
   listRecipientRecords,
   listIssuerRecipientCertificateGroups,
   completeInvitationClaim,
+  completeClaimCode,
+  publicVerifyInvitationToken,
   requestCredentialDiscovery,
   searchHolderCertificatesByInstitution,
   sendClaimEmailOtp,
@@ -32,6 +38,7 @@ import {
   revokeHolderShareLink,
   updateHolderSharing,
   verifyClaimEmailOtp,
+  verifyClaimCode,
   verifyInvitationToken,
   verifyRecipientContact,
   enqueueImportJob,
@@ -54,6 +61,9 @@ const claimTokenSchema = z.object({
   claimId: z.number().int().positive(),
   token: z.string().min(20).max(256),
 }).strict();
+const claimCodeSchema = z.object({
+  code: z.string().trim().min(16).max(32),
+}).strict();
 
 const optionalEmailSchema = z.string().trim().email().max(320).optional();
 
@@ -68,13 +78,35 @@ const discoverableEmailSchema = z.object({
 
 const institutionDiscoverySearchSchema = z.object({
   institutionName: z.string().trim().min(1).max(255),
-  holderFullName: z.string().trim().min(1).max(255),
+  holderFullName: z.string().trim().max(255).optional(),
+  institutionReference: z.string().trim().min(1).max(255).optional(),
+  prn: z.string().trim().min(1).max(255).optional(),
+  seatNumber: z.string().trim().min(1).max(255).optional(),
+  dateOfBirth: z.string().trim().min(1).max(32).optional(),
+  motherName: z.string().trim().min(1).max(255).optional(),
 }).strict();
 
 const institutionDiscoveryClaimSchema = z.object({
   certificateId: z.string().trim().min(1).max(100),
   institutionName: z.string().trim().min(1).max(255),
-  holderFullName: z.string().trim().min(1).max(255),
+  holderFullName: z.string().trim().max(255).optional(),
+  institutionReference: z.string().trim().max(255).optional(),
+  prn: z.string().trim().max(255).optional(),
+  seatNumber: z.string().trim().max(255).optional(),
+  dateOfBirth: z.string().trim().max(32).optional(),
+  motherName: z.string().trim().max(255).optional(),
+}).strict();
+
+const institutionVerificationSchema = z.object({
+  certificateId: z.string().trim().min(1).max(100),
+  institutionName: z.string().trim().min(1).max(255),
+  holderFullName: z.string().trim().max(255).optional(),
+  institutionReference: z.string().trim().max(255).optional(),
+  prn: z.string().trim().max(255).optional(),
+  seatNumber: z.string().trim().max(255).optional(),
+  dateOfBirth: z.string().trim().max(32).optional(),
+  motherName: z.string().trim().max(255).optional(),
+  otp: z.string().trim().regex(/^\d{6}$/).optional(),
 }).strict();
 
 const discoverySchema = z.object({
@@ -84,11 +116,15 @@ const discoverySchema = z.object({
 
 const claimEmailOtpSendSchema = z.object({
   email: optionalEmailSchema,
+  claimId: z.number().int().positive().optional(),
+  invitationToken: z.string().min(20).max(256).optional(),
 }).strict();
 
 const claimEmailOtpSchema = z.object({
   otp: z.string().regex(/^\d{6}$/),
   email: optionalEmailSchema,
+  claimId: z.number().int().positive().optional(),
+  invitationToken: z.string().min(20).max(256).optional(),
 }).strict();
 
 const sharingSchema = z.object({
@@ -324,6 +360,27 @@ export async function verifyClaim(req: Request, res: Response, next: NextFunctio
   }
 }
 
+export async function publicVerifyClaimInvitation(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  const parsed = claimTokenSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ success: false, message: "Claim invitation details are invalid." });
+    return;
+  }
+  try {
+    const result = await publicVerifyInvitationToken(
+      parsed.data.claimId,
+      parsed.data.token,
+    );
+    res.json({ success: true, data: result });
+  } catch (error) {
+    handleError(error, res, next);
+  }
+}
+
 export async function completeClaim(req: Request, res: Response, next: NextFunction) {
   const parsed = claimTokenSchema.safeParse(req.body);
   if (!parsed.success) {
@@ -337,6 +394,42 @@ export async function completeClaim(req: Request, res: Response, next: NextFunct
       parsed.data.token,
     );
     res.json({ success: true, data: { claim: result } });
+  } catch (error) {
+    handleError(error, res, next);
+  }
+}
+
+export async function verifyClaimCodeController(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  const parsed = claimCodeSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ success: false, message: "Claim code is invalid." });
+    return;
+  }
+  try {
+    const result = await verifyClaimCode(clerkUserId(res), parsed.data.code);
+    res.json({ success: true, data: result });
+  } catch (error) {
+    handleError(error, res, next);
+  }
+}
+
+export async function completeClaimCodeController(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  const parsed = claimCodeSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ success: false, message: "Claim code is invalid." });
+    return;
+  }
+  try {
+    const result = await completeClaimCode(clerkUserId(res), parsed.data.code);
+    res.json({ success: true, data: result });
   } catch (error) {
     handleError(error, res, next);
   }
@@ -370,6 +463,8 @@ export async function sendHolderClaimEmailOtp(req: Request, res: Response, next:
     const result = await sendClaimEmailOtp(
       clerkUserId(res),
       parsed.data.email,
+      parsed.data.claimId,
+      parsed.data.invitationToken,
     );
     res.json({
       success: true,
@@ -391,6 +486,8 @@ export async function verifyHolderClaimEmailOtp(req: Request, res: Response, nex
       clerkUserId(res),
       parsed.data.otp,
       parsed.data.email,
+      parsed.data.claimId,
+      parsed.data.invitationToken,
     );
     res.json({ success: true, data: result });
   } catch (error) {
@@ -453,6 +550,19 @@ export async function claimHolderDiscoveredCertificateController(
   }
 }
 
+export async function activeIssuerInstitutionsController(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  try {
+    const institutions = await listActiveIssuerInstitutions();
+    res.json({ success: true, data: { institutions } });
+  } catch (error) {
+    handleError(error, res, next);
+  }
+}
+
 export async function searchHolderCertificatesByInstitutionController(
   req: Request,
   res: Response,
@@ -462,7 +572,7 @@ export async function searchHolderCertificatesByInstitutionController(
   if (!parsed.success) {
     res.status(400).json({
       success: false,
-      message: "Institution and holder name are required.",
+      message: "Institution and valid identification details are required.",
     });
     return;
   }
@@ -470,7 +580,14 @@ export async function searchHolderCertificatesByInstitutionController(
     const certificates = await searchHolderCertificatesByInstitution(
       clerkUserId(res),
       parsed.data.institutionName,
-      parsed.data.holderFullName,
+      parsed.data.holderFullName ?? "",
+      {
+        institutionReference: parsed.data.institutionReference,
+        prn: parsed.data.prn,
+        seatNumber: parsed.data.seatNumber,
+        dateOfBirth: parsed.data.dateOfBirth,
+        motherName: parsed.data.motherName,
+      },
     );
     res.json({ success: true, data: { certificates } });
   } catch (error) {
@@ -496,9 +613,107 @@ export async function claimHolderCertificateByInstitutionController(
       clerkUserId(res),
       parsed.data.certificateId,
       parsed.data.institutionName,
-      parsed.data.holderFullName,
+      parsed.data.holderFullName ?? "",
+      {
+        institutionReference: parsed.data.institutionReference,
+        prn: parsed.data.prn,
+        seatNumber: parsed.data.seatNumber,
+        dateOfBirth: parsed.data.dateOfBirth,
+        motherName: parsed.data.motherName,
+      },
     );
     res.json({ success: true, data: result });
+  } catch (error) {
+    handleError(error, res, next);
+  }
+}
+
+export async function sendInstitutionClaimEmailOtpController(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  const parsed = institutionVerificationSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ success: false, message: "Certificate identification is invalid." });
+    return;
+  }
+  try {
+    const result = await sendInstitutionClaimEmailOtp(
+      clerkUserId(res),
+      parsed.data.certificateId,
+      parsed.data.institutionName,
+      parsed.data.holderFullName ?? "",
+      {
+        institutionReference: parsed.data.institutionReference,
+        prn: parsed.data.prn,
+        seatNumber: parsed.data.seatNumber,
+        dateOfBirth: parsed.data.dateOfBirth,
+        motherName: parsed.data.motherName,
+      },
+    );
+    res.json({ success: true, data: { message: result.message, maskedEmail: result.maskedEmail } });
+  } catch (error) {
+    handleError(error, res, next);
+  }
+}
+
+export async function verifyInstitutionClaimEmailOtpController(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  const parsed = institutionVerificationSchema.safeParse(req.body);
+  if (!parsed.success || !parsed.data.otp) {
+    res.status(400).json({ success: false, message: "OTP must be exactly six digits." });
+    return;
+  }
+  try {
+    const result = await verifyInstitutionClaimEmailOtp(
+      clerkUserId(res),
+      parsed.data.certificateId,
+      parsed.data.institutionName,
+      parsed.data.holderFullName ?? "",
+      {
+        institutionReference: parsed.data.institutionReference,
+        prn: parsed.data.prn,
+        seatNumber: parsed.data.seatNumber,
+        dateOfBirth: parsed.data.dateOfBirth,
+        motherName: parsed.data.motherName,
+      },
+      parsed.data.otp,
+    );
+    res.json({ success: true, data: result });
+  } catch (error) {
+    handleError(error, res, next);
+  }
+}
+
+export async function requestInstitutionCertificateApprovalController(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  const parsed = institutionVerificationSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ success: false, message: "Certificate identification is invalid." });
+    return;
+  }
+  try {
+    const result = await requestInstitutionCertificateApproval(
+      clerkUserId(res),
+      parsed.data.certificateId,
+      parsed.data.institutionName,
+      parsed.data.holderFullName ?? "",
+      {
+        institutionReference: parsed.data.institutionReference,
+        prn: parsed.data.prn,
+        seatNumber: parsed.data.seatNumber,
+        dateOfBirth: parsed.data.dateOfBirth,
+        motherName: parsed.data.motherName,
+      },
+    );
+    res.status(202).json({ success: true, data: result });
   } catch (error) {
     handleError(error, res, next);
   }

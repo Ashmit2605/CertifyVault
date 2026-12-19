@@ -5,6 +5,7 @@ import {
   exportHolderCredential,
   claimHolderDiscoveredCertificateController,
   claimHolderCertificateByInstitutionController,
+  activeIssuerInstitutionsController,
   holderClaimRequests,
   holderCredentialDetail,
   holderCredentials,
@@ -16,6 +17,9 @@ import {
   sendHolderClaimEmailOtp,
   updateSharingSettings,
   verifyHolderClaimEmailOtp,
+  sendInstitutionClaimEmailOtpController,
+  verifyInstitutionClaimEmailOtpController,
+  requestInstitutionCertificateApprovalController,
 } from "../controllers/credential-lifecycle.controller.js";
 import { authMiddleware } from "../middleware/auth.middleware.js";
 import { requireRole } from "../middleware/requireRole.middleware.js";
@@ -34,6 +38,7 @@ router.use(authMiddleware, requireRole("holder"));
 router.get("/credentials", holderCredentials);
 router.get("/credential-invitations", holderInvitations);
 router.get("/certificate-discovery", holderDiscoverableCertificates);
+router.get("/certificate-discovery/institutions", activeIssuerInstitutionsController);
 router.post("/certificate-discovery/claim", claimHolderDiscoveredCertificateController);
 router.post(
   "/certificate-discovery/institution-search",
@@ -42,6 +47,18 @@ router.post(
 router.post(
   "/certificate-discovery/institution-claim",
   claimHolderCertificateByInstitutionController,
+);
+router.post(
+  "/certificate-discovery/institution-email-otp/send",
+  sendInstitutionClaimEmailOtpController,
+);
+router.post(
+  "/certificate-discovery/institution-email-otp/verify",
+  verifyInstitutionClaimEmailOtpController,
+);
+router.post(
+  "/certificate-discovery/institution-request",
+  requestInstitutionCertificateApprovalController,
 );
 router.get("/claim-requests", holderClaimRequests);
 router.post("/claim-email-otp/send", sendHolderClaimEmailOtp);
