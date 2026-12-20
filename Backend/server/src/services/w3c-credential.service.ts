@@ -8,11 +8,9 @@ import { driver as createDidKeyDriver } from "@digitalbazaar/did-method-key";
 import { verifyCredential } from "@digitalbazaar/vc";
 import jsigs from "jsonld-signatures";
 import securityContext from "@digitalbazaar/security-context";
-
-interface IssuerKeyConfiguration {
-  publicKeyMultibase: string;
-  secretKeyMultibase: string;
-}
+import { createPublicKey } from "node:crypto";
+import { getIssuerSigningKey } from "./issuer-signing-key.service.js";
+import { getSigningProvider } from "./kms-signing.service.js";
 
 interface SignedCredentialResult {
   credential: Record<string, unknown>;
@@ -83,52 +81,6 @@ export class W3cCredentialConfigurationError extends Error {
   }
 }
 
-function getIssuerKeyConfiguration(issuerId: number): IssuerKeyConfiguration {
-  const configured = process.env.VC_ISSUER_KEYS_JSON?.trim();
-  if (!configured) {
-    throw new W3cCredentialConfigurationError(
-      "W3C credential signing is not configured for this issuer.",
-    );
-  }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(configured);
-  } catch {
-    throw new W3cCredentialConfigurationError(
-      "W3C credential signing-key configuration is invalid JSON.",
-    );
-  }
-  if (
-    typeof parsed !== "object" ||
-    parsed === null ||
-    Array.isArray(parsed) ||
-    !(String(issuerId) in parsed)
-  ) {
-    throw new W3cCredentialConfigurationError(
-      "W3C credential signing is not configured for this issuer.",
-    );
-  }
-  const key = (parsed as Record<string, unknown>)[String(issuerId)];
-  if (
-    typeof key !== "object" ||
-    key === null ||
-    !("publicKeyMultibase" in key) ||
-    typeof key.publicKeyMultibase !== "string" ||
-    !key.publicKeyMultibase.startsWith("z6Mk") ||
-    !("secretKeyMultibase" in key) ||
-    typeof key.secretKeyMultibase !== "string" ||
-    !key.secretKeyMultibase.startsWith("z")
-  ) {
-    throw new W3cCredentialConfigurationError(
-      "W3C credential signing-key configuration is invalid.",
-    );
-  }
-  return {
-    publicKeyMultibase: key.publicKeyMultibase,
-    secretKeyMultibase: key.secretKeyMultibase,
-  };
-}
-
 async function documentLoader(url: string) {
   const context = contextDocuments.get(url);
   if (context) {
@@ -167,23 +119,30 @@ function credentialDigest(credential: Record<string, unknown>) {
 export async function createSignedAcademicCredential(
   input: AcademicCredentialInput,
 ): Promise<SignedCredentialResult> {
-  const configuredKey = getIssuerKeyConfiguration(input.issuerId);
-  const issuerDid = `did:key:${configuredKey.publicKeyMultibase}`;
-  const proofKeyId = `${issuerDid}#${configuredKey.publicKeyMultibase}`;
-  const keyPair = await Ed25519Multikey.from({
-    "@context": multikeyContext.CONTEXT_URL,
-    type: "Multikey",
-    id: proofKeyId,
-    controller: issuerDid,
-    publicKeyMultibase: configuredKey.publicKeyMultibase,
-    secretKeyMultibase: configuredKey.secretKeyMultibase,
-  });
-  const publicKey = await keyPair.export({ publicKey: true });
-  if (publicKey.publicKeyMultibase !== configuredKey.publicKeyMultibase) {
-    throw new W3cCredentialConfigurationError(
-      "W3C credential public and private keys do not match.",
-    );
+  const signingKey = await getIssuerSigningKey(input.issuerId);
+  if (signingKey.algorithm !== "EC_SIGN_ED25519") {
+    throw new W3cCredentialConfigurationError("Issuer KMS key is not Ed25519.");
   }
+  const pem =
+    signingKey.publicKey ??
+    await getSigningProvider().getPublicKey(signingKey.keyVersionResourceName);
+  const publicKeyObject = createPublicKey(pem);
+  if (publicKeyObject.asymmetricKeyType !== "ed25519") {
+    throw new W3cCredentialConfigurationError("Issuer KMS public key is not Ed25519.");
+  }
+  const publicKeyJwk = publicKeyObject.export({ format: "jwk" });
+  const publicKeyPair = await Ed25519Multikey.fromJwk({
+    jwk: publicKeyJwk,
+    secretKey: false,
+  });
+  const exportedPublicKey = await publicKeyPair.export({ publicKey: true });
+  if (typeof exportedPublicKey.publicKeyMultibase !== "string") {
+    throw new W3cCredentialConfigurationError("Issuer KMS public key is invalid.");
+  }
+  const publicKeyMultibase =
+    signingKey.publicKeyMultibase ?? exportedPublicKey.publicKeyMultibase;
+  const issuerDid = `did:key:${publicKeyMultibase}`;
+  const proofKeyId = `${issuerDid}#${publicKeyMultibase}`;
 
   const issuedDate = new Date(`${input.issueDate}T00:00:00.000Z`);
   const credential: Record<string, unknown> = {
@@ -221,8 +180,14 @@ export async function createSignedAcademicCredential(
     credential.validUntil = new Date(`${input.expiryDate}T23:59:59.000Z`).toISOString();
   }
 
+  const kmsSigner = {
+    id: proofKeyId,
+    algorithm: "Ed25519",
+    sign: async ({ data }: { data: Uint8Array }) =>
+      getSigningProvider().sign(signingKey.keyVersionResourceName, data),
+  };
   const suite = new DataIntegrityProof({
-    signer: keyPair.signer(),
+    signer: kmsSigner,
     cryptosuite: eddsaRdfc2022,
   });
   const signed = await jsigs.sign(credential, {

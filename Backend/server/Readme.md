@@ -81,33 +81,14 @@ To migrate existing local PDFs, stop the backend, keep `CERTIFICATE_STORAGE_PATH
 
 - `PUBLIC_CREDENTIAL_URL`: public HTTPS website origin used to generate permanent `/credentials/:certificateId` links (HTTP is accepted only for localhost). It defaults to the first origin in `FRONTEND_URL`.
 - `PUBLIC_VERIFICATION_URL`: public HTTPS base for backend-stored signed verification proofs and legacy direct-verification QR links. New PDFs use `PUBLIC_CREDENTIAL_URL` for their QR page.
-- `CERTIFICATE_QR_KEY_ID`, `CERTIFICATE_QR_PRIVATE_KEY_BASE64`, and `CERTIFICATE_QR_PUBLIC_KEYS`: Ed25519 signing and verification keys. Keep the private key only on the backend; the JSON public-key map can retain older IDs during key rotation.
-- `VC_ISSUER_KEYS_JSON`: issuer-ID keyed JSON objects containing `publicKeyMultibase` and `secretKeyMultibase`. Each new credential is issued as a VC Data Model 2.0 JSON-LD credential with an `eddsa-rdfc-2022` proof and a self-resolving `did:key` issuer. Keep private multibase keys only in a secret manager; never reuse the QR signing key. Every active issuer that issues credentials must have its own entry.
+- `GOOGLE_CLOUD_PROJECT`, `GOOGLE_CLOUD_LOCATION`, and `GOOGLE_CLOUD_KEY_RING`: KMS resource configuration. The project can be discovered from ADC when omitted; location and key ring default to `asia-south1` and `certifyvault-keyring`.
+- Issuer signing keys are provisioned automatically the first time an active issuer issues a credential. The backend creates a deterministic, issuer-specific `SOFTWARE` / `EC_SIGN_ED25519` CryptoKey, retrieves its public key, derives the Multikey representation, and stores the key/version resource names and public-key metadata in `issuer_signing_keys`. Provisioning is idempotent. The same issuer key signs both W3C credentials and QR proofs; private key material remains in KMS.
+- Authenticate the backend with ADC (an attached service account or workload identity in hosted environments; `gcloud auth application-default login` locally). The runtime identity needs `cloudkms.cryptoKeys.create`, `cloudkms.cryptoKeys.get`, `cloudkms.cryptoKeyVersions.list`, `cloudkms.cryptoKeyVersions.viewPublicKey`, and `cloudkms.cryptoKeyVersions.useToSign` on the configured key ring. No downloaded service-account JSON key is needed when ADC is available.
 - `BLOCKCHAIN_NETWORK`, `BLOCKCHAIN_CHAIN_ID`, `BLOCKCHAIN_RPC_URL`, `BLOCKCHAIN_CONTRACT_ADDRESS`, `BLOCKCHAIN_PRIVATE_KEY`, and `BLOCKCHAIN_CONFIRMATIONS`: registrar integration configuration. For Polygon Amoy, use chain ID `80002`. The registrar key must have testnet gas.
 - `PASSKEY_RP_ID`: WebAuthn relying-party domain (use `localhost` for local development and the exact registrable website domain in production). `FRONTEND_URL` supplies the exact allowed origins.
 - `EMAIL_API_URL`, `EMAIL_API_KEY`, and `EMAIL_FROM`: email REST-provider settings used by the durable claim-invitation outbox. The worker remains disabled until all three are configured.
 
 New PDF QR codes open the stable public credential page using only the credential ID. The signed issuer-bound verification proof remains in backend-managed certificate metadata and is checked by the public API; no verification or claim token appears in the public URL. Existing PDFs keep their previously generated QR URLs. The public page validates the proof, lifecycle state, and chain proof when applicable; it returns only the credential title, issuer institution, issue date, and verification state. It does not expose recipient details or grant access to the private PDF.
-
-Generate a signing key pair locally and configure the resulting Base64 DER strings in the backend environment (do not commit them):
-
-```powershell
-node -e "const {generateKeyPairSync}=require('node:crypto'); const k=generateKeyPairSync('ed25519',{privateKeyEncoding:{type:'pkcs8',format:'der'},publicKeyEncoding:{type:'spki',format:'der'}}); console.log(JSON.stringify({privateKey:k.privateKey.toString('base64'),publicKey:k.publicKey.toString('base64')}))"
-```
-
-Set `CERTIFICATE_QR_PUBLIC_KEYS` to a JSON object such as `{"v1":"<public-key-base64>"}`. Use the same key ID in `CERTIFICATE_QR_KEY_ID`.
-
-Generate a new VC key pair with the installed Multikey library and assign it to the matching database issuer ID. Run this only in a trusted terminal; protect the printed secret and place it in a secret manager rather than source control:
-
-```powershell
-node --input-type=module -e "import * as E from '@digitalbazaar/ed25519-multikey'; const key=await E.generate(); console.log(JSON.stringify(await key.export({publicKey:true,secretKey:true})))"
-```
-
-`VC_ISSUER_KEYS_JSON` example shape (replace the database ID and both key values):
-
-```json
-{"42":{"publicKeyMultibase":"z6Mk...","secretKeyMultibase":"z..."}}
-```
 
 Passkey options and verification are bound to `PASSKEY_RP_ID`, allowed `FRONTEND_URL` origins, five-minute single-use challenges, user verification, and monotonic authenticator counters. Passkeys provide an additional verification ceremony for a currently signed-in holder; they do not replace Clerk sign-in or account recovery. Losing all passkeys is recovered through the account provider, after which lost authenticators can be revoked in the holder security settings.
 

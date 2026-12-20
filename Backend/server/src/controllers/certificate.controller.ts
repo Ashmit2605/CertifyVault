@@ -50,6 +50,27 @@ const issueSchema = z
     issueDate: dateOnly,
     expiryDate: dateOnly.nullable().optional(),
     recipientId: z.number().int().positive().nullable().optional(),
+    recipientDetails: z.object({
+      email: z.string().email().max(320).nullable(),
+      institutionReference: z.string().trim().max(255).nullable(),
+      contactVerified: z.boolean(),
+      contactVerificationEvidence: z.string().trim().min(10).max(1000).optional(),
+    }).strict().optional().superRefine((recipient, context) => {
+      if (recipient?.contactVerified && !recipient.email) {
+        context.addIssue({
+          code: "custom",
+          message: "A verified recipient email is required.",
+          path: ["email"],
+        });
+      }
+      if (recipient?.contactVerified && !recipient.contactVerificationEvidence) {
+        context.addIssue({
+          code: "custom",
+          message: "Contact verification evidence is required.",
+          path: ["contactVerificationEvidence"],
+        });
+      }
+    }),
   })
   .strict()
   .refine(
@@ -125,6 +146,9 @@ export async function issueCertificate(
         grade: parsed.data.grade?.trim() || null,
         expiryDate: parsed.data.expiryDate ?? null,
         recipientId: parsed.data.recipientId ?? null,
+        ...(parsed.data.recipientDetails
+          ? { recipientDetails: parsed.data.recipientDetails }
+          : {}),
       },
     );
     res.status(certificate.status === "issued" ? 201 : 202).json({

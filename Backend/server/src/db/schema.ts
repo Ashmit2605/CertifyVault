@@ -90,6 +90,12 @@ export const templateAssetType = pgEnum("template_asset_type", [
   "image",
 ]);
 
+export const issuerSigningKeyStatus = pgEnum("issuer_signing_key_status", [
+  "active",
+  "rotated",
+  "retired",
+]);
+
 export const invitationDeliveryStatus = pgEnum("invitation_delivery_status", [
   "queued",
   "sending",
@@ -115,6 +121,25 @@ export const users = pgTable("users", {
     .notNull()
     .defaultNow(),
 });
+
+export const issuerSigningKeys = pgTable("issuer_signing_keys", {
+  id: serial("id").primaryKey(),
+  issuerId: integer("issuer_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  keyResourceName: text("key_resource_name").notNull(),
+  keyVersionResourceName: text("key_version_resource_name").notNull().unique(),
+  algorithm: varchar("algorithm", { length: 64 }).notNull().default("EC_SIGN_ED25519"),
+  publicKey: text("public_key"),
+  publicKeyMultibase: text("public_key_multibase"),
+  keyStatus: issuerSigningKeyStatus("key_status").notNull().default("active"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  index("issuer_signing_keys_issuer_idx").on(table.issuerId),
+  index("issuer_signing_keys_status_idx").on(table.keyStatus),
+  uniqueIndex("issuer_signing_keys_one_active_per_issuer_unique")
+    .on(table.issuerId)
+    .where(sql`key_status = 'active'`),
+]);
 
 export const documentTemplates = pgTable("document_templates", {
   id: serial("id").primaryKey(),
