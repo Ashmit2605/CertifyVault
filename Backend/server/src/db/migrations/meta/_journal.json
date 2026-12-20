@@ -57,6 +57,13 @@
       "when": 1797350251131,
       "tag": "0007_chunky_black_knight",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1797701368671,
+      "tag": "0008_perpetual_chameleon",
+      "breakpoints": true
     }
   ]
 }

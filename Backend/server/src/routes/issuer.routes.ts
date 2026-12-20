@@ -34,6 +34,11 @@ import {
   downloadIssuerTemplateAsset,
   previewIssuerTemplate,
 } from "../controllers/template.controller.js";
+import {
+  getIssuerIssue,
+  getIssuerIssues,
+  patchIssuerIssueStatus,
+} from "../controllers/issues.controller.js";
 
 const router = Router();
 
@@ -41,6 +46,9 @@ router.use(authMiddleware, requireRole("issuer"));
 router.get("/dashboard/stats", getIssuerStats);
 router.get("/analytics", getAnalytics);
 router.get("/audit-logs", getIssuerAuditLogs);
+router.get("/issues", getIssuerIssues);
+router.get("/issues/:issueId", getIssuerIssue);
+router.patch("/issues/:issueId/status", patchIssuerIssueStatus);
 router.get("/recipients", listRecipients);
 router.get("/recipient-certificates", getRecipientCertificateGroups);
 router.post("/recipients", createRecipient);
