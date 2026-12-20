@@ -11,6 +11,7 @@ import {
   Menu,
   X,
   LayoutGrid,
+  Files,
 } from "lucide-react";
 
 interface NavItem {
@@ -25,6 +26,7 @@ const BASE = "/verifierdashboard";
 const navItems: NavItem[] = [
   { title: "Dashboard", path: BASE, icon: LayoutGrid },
   { title: "Verify", path: `/verifierdashboard/verify`, icon: ShieldCheck },
+  { title: "Bulk verify", path: `/verifierdashboard/bulk`, icon: Files },
   { title: "History", path: `/verifierdashboard/history`, icon: History },
   { title: "Saved", path: `/verifierdashboard/saved`, icon: Bookmark },
   { title: "Reports", path: `/verifierdashboard/reports`, icon: FileText },

@@ -254,14 +254,38 @@ export async function claimHolderDiscoveredCertificate(
   return { certificateId, status: "claimed" as const };
 }
 
+export async function getActiveIssuerInstitutions(token: string) {
+  const result = await data(
+    "/holder/certificate-discovery/institutions",
+    token,
+  );
+  if (!Array.isArray(result.institutions)) {
+    throw new Error("The institution service returned an invalid institution list.");
+  }
+  return result.institutions.filter(
+    (institution): institution is string => typeof institution === "string",
+  );
+}
+
 export async function searchHolderCertificatesByInstitution(
   token: string,
   institutionName: string,
   holderFullName: string,
+  identification: {
+    institutionReference?: string;
+    prn?: string;
+    seatNumber?: string;
+    dateOfBirth?: string;
+    motherName?: string;
+  } = {},
 ) {
   const result = await data("/holder/certificate-discovery/institution-search", token, {
     method: "POST",
-    body: JSON.stringify({ institutionName, holderFullName }),
+    body: JSON.stringify({
+      institutionName,
+      holderFullName,
+      ...identification,
+    }),
   });
   if (!Array.isArray(result.certificates)) {
     throw new Error("The certificate service returned an invalid discovery list.");
@@ -288,15 +312,120 @@ export async function searchHolderCertificatesByInstitution(
   });
 }
 
+export async function sendInstitutionClaimEmailOtp(
+  token: string,
+  certificateId: string,
+  institutionName: string,
+  holderFullName: string,
+  identification: {
+    institutionReference?: string;
+    prn?: string;
+    seatNumber?: string;
+    dateOfBirth?: string;
+    motherName?: string;
+  } = {},
+) {
+  const result = await data(
+    "/holder/certificate-discovery/institution-email-otp/send",
+    token,
+    {
+      method: "POST",
+      body: JSON.stringify({
+        certificateId,
+        institutionName,
+        holderFullName,
+        ...identification,
+      }),
+    },
+  );
+  return {
+    message: typeof result.message === "string" ? result.message : "Verification code sent.",
+    maskedEmail: typeof result.maskedEmail === "string" ? result.maskedEmail : "",
+  };
+}
+
+export async function verifyInstitutionClaimEmailOtp(
+  token: string,
+  certificateId: string,
+  institutionName: string,
+  holderFullName: string,
+  otp: string,
+  identification: {
+    institutionReference?: string;
+    prn?: string;
+    seatNumber?: string;
+    dateOfBirth?: string;
+    motherName?: string;
+  } = {},
+) {
+  const result = await data(
+    "/holder/certificate-discovery/institution-email-otp/verify",
+    token,
+    {
+      method: "POST",
+      body: JSON.stringify({
+        certificateId,
+        institutionName,
+        holderFullName,
+        otp,
+        ...identification,
+      }),
+    },
+  );
+  return typeof result.message === "string"
+    ? result.message
+    : "Email verified successfully.";
+}
+
+export async function requestInstitutionCertificateApproval(
+  token: string,
+  certificateId: string,
+  institutionName: string,
+  holderFullName: string,
+  identification: {
+    institutionReference?: string;
+    prn?: string;
+    seatNumber?: string;
+    dateOfBirth?: string;
+    motherName?: string;
+  } = {},
+) {
+  return data(
+    "/holder/certificate-discovery/institution-request",
+    token,
+    {
+      method: "POST",
+      body: JSON.stringify({
+        certificateId,
+        institutionName,
+        holderFullName,
+        ...identification,
+      }),
+    },
+  );
+}
+
 export async function claimHolderCertificateByInstitution(
   token: string,
   certificateId: string,
   institutionName: string,
   holderFullName: string,
+  identification: {
+    institutionReference?: string;
+    prn?: string;
+    seatNumber?: string;
+    dateOfBirth?: string;
+    motherName?: string;
+  } = {},
 ) {
   const result = await data("/holder/certificate-discovery/institution-claim", token, {
     method: "POST",
-    body: JSON.stringify({ certificateId, institutionName, holderFullName }),
+    body: JSON.stringify({
+      certificateId,
+      institutionName,
+      holderFullName,
+      ...identification,
+    }),
   });
   if (
     result.certificateId !== certificateId ||
@@ -315,10 +444,19 @@ export async function getHolderClaimRequests(token: string) {
   return result.claims as HolderClaimRequest[];
 }
 
-export async function sendClaimEmailOtp(token: string, email?: string) {
+export async function sendClaimEmailOtp(
+  token: string,
+  email?: string,
+  claimId?: number,
+  invitationToken?: string,
+) {
   const result = await data("/holder/claim-email-otp/send", token, {
     method: "POST",
-    ...(email === undefined ? {} : { body: JSON.stringify({ email }) }),
+    body: JSON.stringify({
+      ...(email === undefined ? {} : { email }),
+      ...(claimId === undefined ? {} : { claimId }),
+      ...(invitationToken === undefined ? {} : { invitationToken }),
+    }),
   });
   if (
     typeof result.message !== "string" ||
@@ -338,12 +476,16 @@ export async function verifyClaimEmailOtp(
   token: string,
   otp: string,
   email?: string,
+  claimId?: number,
+  invitationToken?: string,
 ) {
   const result = await data("/holder/claim-email-otp/verify", token, {
     method: "POST",
     body: JSON.stringify({
       otp,
       ...(email === undefined ? {} : { email }),
+      ...(claimId === undefined ? {} : { claimId }),
+      ...(invitationToken === undefined ? {} : { invitationToken }),
     }),
   });
   if (typeof result.message !== "string") {
@@ -438,6 +580,35 @@ export async function exportHolderCredential(
   )).json();
 }
 
+export async function publicVerifyClaimInvitation(
+  claimId: number,
+  invitationToken: string,
+) {
+  const response = await fetch(`${apiBaseUrl}/claims/invitation/verify`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ claimId, token: invitationToken }),
+  });
+  const body: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    const message =
+      isRecord(body) && typeof body.message === "string"
+        ? body.message
+        : "The invitation could not be verified.";
+    throw new Error(message);
+  }
+  if (!isRecord(body) || !isRecord(body.data)) {
+    throw new Error("The invitation service returned an invalid response.");
+  }
+  return body.data as {
+    claimId: number;
+    certificateId: string;
+    title: string;
+    institutionName: string | null;
+    recipientEmailMasked: string;
+  };
+}
+
 export async function verifyClaimInvitation(
   token: string,
   claimId: number,
@@ -464,6 +635,37 @@ export async function completeCredentialClaim(
     method: "POST",
     body: JSON.stringify({ claimId, token: invitationToken }),
   });
+}
+
+export async function verifyHolderClaimCode(token: string, code: string) {
+  const result = await data("/claims/code/verify", token, {
+    method: "POST",
+    body: JSON.stringify({ code }),
+  });
+  if (
+    typeof result.claimId !== "number" ||
+    typeof result.certificateId !== "string" ||
+    typeof result.title !== "string"
+  ) {
+    throw new Error("The claim service returned an invalid code response.");
+  }
+  return result as {
+    claimId: number;
+    certificateId: string;
+    title: string;
+    institutionName: string | null;
+  };
+}
+
+export async function completeHolderClaimWithCode(token: string, code: string) {
+  const result = await data("/claims/code/complete", token, {
+    method: "POST",
+    body: JSON.stringify({ code }),
+  });
+  if (result.status !== "claimed" || typeof result.certificateId !== "string") {
+    throw new Error("The claim service returned an invalid completion response.");
+  }
+  return result as { certificateId: string; status: "claimed" };
 }
 
 export async function requestCredentialDiscovery(
