@@ -35,6 +35,7 @@ yarn-error.*
 .env
 .env*.local
 /private-certificates/
+/private-issue-attachments/
 
 # typescript
 *.tsbuildinfo

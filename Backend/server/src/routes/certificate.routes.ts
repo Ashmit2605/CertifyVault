@@ -10,10 +10,12 @@ import {
 } from "../controllers/certificate.controller.js";
 import { authMiddleware } from "../middleware/auth.middleware.js";
 import { requireRole } from "../middleware/requireRole.middleware.js";
+import { getHolderIssueCertificates } from "../controllers/issues.controller.js";
 
 const router = Router();
 const issuerOnly = [authMiddleware, requireRole("issuer")];
 
+router.get("/mine", authMiddleware, requireRole("holder"), getHolderIssueCertificates);
 router.post("/issue", ...issuerOnly, issueCertificate);
 router.get("/", ...issuerOnly, listCertificates);
 router.get("/:certificateId/download", ...issuerOnly, downloadCertificate);
