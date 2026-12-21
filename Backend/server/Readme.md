@@ -49,12 +49,12 @@ server/
 
 ## Environment Variables
 
-Copy `.env.example` to `.env` in this folder and provide your local PostgreSQL connection string and Clerk **secret** key. Set the website's `VITE_CLERK_PUBLISHABLE_KEY` in `Website/.env.local`. Both Clerk keys must belong to the same Clerk application/environment. Set `FRONTEND_URL` to the exact website origin (scheme + host + port, no path); add more origins in `CLERK_AUTHORIZED_PARTIES` as a comma-separated list. Never put Clerk secret keys in the frontend.
+Copy `.env.example` to `.env` in this folder and provide your local PostgreSQL connection string and Clerk **secret** key. Set the website's `VITE_CLERK_PUBLISHABLE_KEY` in `Website/.env.local`. Both Clerk keys must belong to the same Clerk application/environment. Set `FRONTEND_URL` to the comma-separated, exact browser origins that call this API (scheme + host + port, no path), including the website and Expo Web origins. Add a LAN Expo Web origin when opening Expo Web from another device. This setting drives CORS and is also accepted for Clerk authorized-party validation; use `CLERK_AUTHORIZED_PARTIES` only for additional Clerk origins. Never put Clerk secret keys in the frontend.
 
 ```env
 PORT=5000
 CLERK_SECRET_KEY=sk_test_your_secret_key_here
-FRONTEND_URL=http://localhost:5173
+FRONTEND_URL=http://localhost:5173,http://localhost:8081
 CLERK_AUTHORIZED_PARTIES=http://localhost:5173
 POSTGRES_USER=certifyvault_local
 POSTGRES_PASSWORD=<generated-64-character-hex-value>

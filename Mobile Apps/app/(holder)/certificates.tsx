@@ -1,24 +1,157 @@
 import { useMemo, useState } from 'react'
-import { ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native'
-import { SafeAreaView } from 'react-native-safe-area-context'
+import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
 import { useRouter } from 'expo-router'
-import { Brand } from '@/constants/theme'
-import { HOLDER_CERTIFICATES } from '@/data/holderMockData'
+import { H, cardShadow } from '@/constants/dashboardTheme'
+import { useHolderStore } from '@/components/holder/HolderStore'
+import { Dialog } from '@/components/dashboard/overlays'
+import { Button, Chip, EmptyState, HolderScreen, PageTitle, StatusPill, useToast } from '@/components/dashboard/ui'
+import { formatDate, getMockCredentialDetail, type HolderCredentialDetail } from '@/data/holderMockData'
 
-const filters = ['All', 'Degree', 'Course', 'Internship', 'Training', 'Other']
+const FILTERS = ['All', 'Degree', 'Course', 'Internship', 'Training', 'Other']
+const KNOWN_TYPES = ['degree', 'course', 'internship', 'training']
 
-export default function CertificatesScreen() {
-  const router = useRouter() as any
-  const [query, setQuery] = useState('')
+const isRevoked = (status: string) => status.toLowerCase().includes('revok')
+
+export default function MyCertificates() {
+  const router = useRouter()
+  const { credentials } = useHolderStore()
   const [filter, setFilter] = useState('All')
-  const filtered = useMemo(() => HOLDER_CERTIFICATES.filter(cert => (filter === 'All' || cert.type === filter) && `${cert.title} ${cert.issuer}`.toLowerCase().includes(query.toLowerCase())), [filter, query])
-  return <SafeAreaView style={s.safe}><ScrollView contentContainerStyle={s.content} showsVerticalScrollIndicator={false}>
-    <Text style={s.title}>My Certificates</Text><Text style={s.subtitle}>Your digital credential wallet - {HOLDER_CERTIFICATES.length} credentials</Text>
-    <View style={s.search}><Ionicons name="search-outline" size={17} color="#8993B4" /><TextInput value={query} onChangeText={setQuery} placeholder="Search certificates..." placeholderTextColor="#9AA3C2" style={s.searchInput} /></View>
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.filters}>{filters.map(item => <TouchableOpacity key={item} onPress={() => setFilter(item)} style={[s.filter, filter === item && s.filterActive]}><Text style={[s.filterText, filter === item && s.filterTextActive]}>{item}</Text></TouchableOpacity>)}</ScrollView>
-    {filtered.length === 0 ? <View style={s.empty}><Text style={s.muted}>No certificates match your search.</Text></View> : filtered.map(cert => <View key={cert.id} style={s.card}><View style={s.cardTop}><View style={s.certIcon}><Text style={s.emoji}>{cert.icon}</Text></View><View style={[s.status, cert.status === 'Verified' ? s.verified : s.revoked]}><Ionicons name={cert.status === 'Verified' ? 'shield-checkmark-outline' : 'shield-outline'} size={13} color={cert.status === 'Verified' ? Brand.success : Brand.danger} /><Text style={{ color: cert.status === 'Verified' ? Brand.success : Brand.danger, fontSize: 11, fontWeight: '700' }}>{cert.status}</Text></View></View><Text style={s.cardTitle}>{cert.title}</Text><Text style={s.muted}>{cert.issuer}</Text><Text style={s.small}>Issued: {cert.issued}</Text><Text style={s.id}>{cert.id}</Text><View style={s.actions}><TouchableOpacity style={s.outline} onPress={() => router.push('/(holder)/verification')}><Ionicons name="eye-outline" size={15} color={Brand.navy} /><Text style={s.outlineText}>View</Text></TouchableOpacity><TouchableOpacity style={s.primary} onPress={() => router.push('/(holder)/share')}><Ionicons name="share-social-outline" size={15} color="white" /><Text style={s.primaryText}>Share</Text></TouchableOpacity></View></View>)}
-  </ScrollView></SafeAreaView>
+  const [query, setQuery] = useState('')
+  const [selected, setSelected] = useState<HolderCredentialDetail | null>(null)
+  const [toast, showToast] = useToast()
+
+  const filtered = useMemo(() => credentials.filter(credential => {
+    const type = credential.certificateType.toLowerCase()
+    const matchesFilter = filter === 'All' || type === filter.toLowerCase() || (filter === 'Other' && !KNOWN_TYPES.includes(type))
+    const needle = query.trim().toLowerCase()
+    return matchesFilter && (!needle
+      || credential.title.toLowerCase().includes(needle)
+      || (credential.institutionName ?? '').toLowerCase().includes(needle)
+      || credential.certificateId.toLowerCase().includes(needle))
+  }), [credentials, filter, query])
+
+  const openDetails = (certificateId: string) => {
+    const detail = getMockCredentialDetail(certificateId)
+    if (detail) { setSelected(detail); return }
+    const credential = credentials.find(item => item.certificateId === certificateId)
+    if (!credential) return
+    setSelected({
+      claimId: credential.claimId,
+      certificate: { certificateId, studentName: '', course: credential.course, certificateType: credential.certificateType, title: credential.title, grade: null, issueDate: credential.issueDate, expiryDate: null, status: credential.status, revocationStatus: 'active', blockchainTxHash: null },
+      institutionName: credential.institutionName,
+      sharing: null,
+    })
+  }
+
+  const downloadPdf = (certificateId: string) => {
+    // Frontend-only phase: the PDF is served by the backend after integration.
+    showToast(`${certificateId}.pdf will download once the wallet is connected to the server.`)
+  }
+
+  const share = (certificateId: string) => router.navigate({ pathname: '/(holder)/share', params: { certificate: certificateId } })
+
+  return (
+    <View style={{ flex: 1 }}>
+      <HolderScreen>
+        <PageTitle
+          title="My Certificates"
+          subtitle={`Your credential wallet — ${credentials.length} ${credentials.length === 1 ? 'credential' : 'credentials'}`}
+        />
+
+        <View style={s.search}>
+          <Ionicons name="search-outline" size={16} color={H.muted2} />
+          <TextInput
+            value={query}
+            onChangeText={setQuery}
+            placeholder="Search certificates..."
+            placeholderTextColor={H.muted3}
+            accessibilityLabel="Search certificates"
+            style={s.searchInput}
+            returnKeyType="search"
+          />
+          {query ? <Ionicons name="close-circle" size={17} color={H.muted3} onPress={() => setQuery('')} accessibilityLabel="Clear search" /> : null}
+        </View>
+
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.filters} style={{ marginHorizontal: -16 }}>
+          {FILTERS.map(item => <Chip key={item} label={item} active={filter === item} onPress={() => setFilter(item)} />)}
+        </ScrollView>
+
+        {filtered.length === 0 ? (
+          <EmptyState>{credentials.length ? 'No certificates match your search.' : 'No credentials have been claimed into this wallet yet.'}</EmptyState>
+        ) : (
+          <View style={{ gap: 16 }}>
+            {filtered.map(credential => {
+              const revoked = isRevoked(credential.status)
+              return (
+                <View key={credential.claimId} style={s.card}>
+                  <View style={s.cardTop}>
+                    <View style={s.certIcon}><Text style={{ fontSize: 22 }}>{credential.icon}</Text></View>
+                    {revoked
+                      ? <StatusPill label="Revoked" tone="red" icon="shield-outline" />
+                      : <StatusPill label={credential.status.charAt(0).toUpperCase() + credential.status.slice(1)} tone="green" icon="shield-checkmark-outline" />}
+                  </View>
+                  <Text style={s.title}>{credential.title}</Text>
+                  <Text style={s.issuer}>{credential.institutionName ?? 'Issuing institution'}</Text>
+                  <Text style={s.date}>Issued: {formatDate(credential.issueDate)}</Text>
+                  <Text style={s.id}>{credential.certificateId}</Text>
+                  <View style={s.actions}>
+                    <Button label="View" icon="eye-outline" variant="outline" style={{ flex: 1 }} onPress={() => openDetails(credential.certificateId)} />
+                    <Button label="Share" icon="share-social-outline" style={{ flex: 1 }} onPress={() => share(credential.certificateId)} />
+                  </View>
+                  <Button label="Download PDF" icon="download-outline" variant="ghost" disabled={revoked} style={{ marginTop: 6, minHeight: 38 }} onPress={() => downloadPdf(credential.certificateId)} />
+                </View>
+              )
+            })}
+          </View>
+        )}
+      </HolderScreen>
+
+      <Dialog visible={!!selected} onClose={() => setSelected(null)} title="Credential details" subtitle={selected?.certificate.title}>
+        {selected ? (
+          <>
+            <Detail label="Credential ID" value={selected.certificate.certificateId} />
+            <Detail label="Institution" value={selected.institutionName ?? 'Not provided'} />
+            <Detail label="Course" value={selected.certificate.course} />
+            <Detail label="Issued" value={formatDate(selected.certificate.issueDate)} />
+            <Detail label="Status" value={`${selected.certificate.status} / ${selected.certificate.revocationStatus}`} capitalize />
+            <Detail label="Blockchain" value={selected.certificate.blockchainTxHash ?? 'Not registered'} />
+            <Button
+              label="Download original PDF"
+              icon="download-outline"
+              disabled={isRevoked(selected.certificate.status)}
+              style={{ marginTop: 6, minHeight: 48 }}
+              onPress={() => downloadPdf(selected.certificate.certificateId)}
+            />
+          </>
+        ) : null}
+      </Dialog>
+      {toast}
+    </View>
+  )
 }
 
-const s = StyleSheet.create({ safe: { flex: 1, backgroundColor: Brand.bg2 }, content: { padding: 20, gap: 12, paddingBottom: 32 }, title: { fontSize: 26, fontWeight: '800', color: Brand.navy }, subtitle: { fontSize: 13, color: Brand.navy, opacity: 0.5 }, search: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 13, height: 44, borderRadius: 12, borderWidth: 1, borderColor: Brand.lightBlue2, backgroundColor: 'white', marginTop: 6 }, searchInput: { flex: 1, color: Brand.navy, fontSize: 13 }, filters: { gap: 8, paddingVertical: 4 }, filter: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 20, borderWidth: 1, borderColor: Brand.lightBlue2, backgroundColor: 'white' }, filterActive: { backgroundColor: Brand.blue, borderColor: Brand.blue }, filterText: { fontSize: 12, fontWeight: '600', color: '#4A5578' }, filterTextActive: { color: 'white' }, card: { padding: 16, borderRadius: 17, borderWidth: 1, borderColor: Brand.lightBlue2, backgroundColor: 'white', gap: 5 }, cardTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 5 }, certIcon: { width: 46, height: 46, borderRadius: 12, backgroundColor: Brand.lightBlue, alignItems: 'center', justifyContent: 'center' }, emoji: { fontSize: 22 }, status: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 9, paddingVertical: 5, borderRadius: 14 }, verified: { backgroundColor: '#E8F9EF' }, revoked: { backgroundColor: '#FDEDEE' }, cardTitle: { fontSize: 15, fontWeight: '700', color: Brand.navy, marginTop: 3 }, muted: { color: Brand.navy, opacity: 0.55, fontSize: 12.5 }, small: { color: Brand.navy, opacity: 0.4, fontSize: 11, marginTop: 5 }, id: { color: '#B3BAD4', fontSize: 10.5 }, actions: { flexDirection: 'row', gap: 8, borderTopWidth: 1, borderTopColor: '#F0F3FC', paddingTop: 12, marginTop: 8 }, outline: { flex: 1, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 5, paddingVertical: 9, borderRadius: 10, borderWidth: 1, borderColor: Brand.lightBlue2 }, outlineText: { color: Brand.navy, fontSize: 12, fontWeight: '600' }, primary: { flex: 1, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 5, paddingVertical: 9, borderRadius: 10, backgroundColor: Brand.blue }, primaryText: { color: 'white', fontSize: 12, fontWeight: '700' }, empty: { padding: 32, alignItems: 'center', backgroundColor: 'white', borderRadius: 16 } })
+function Detail({ label, value, capitalize }: { label: string; value: string; capitalize?: boolean }) {
+  return (
+    <View>
+      <Text style={s.dt}>{label}</Text>
+      <Text style={[s.dd, capitalize && { textTransform: 'capitalize' }]} selectable>{value}</Text>
+    </View>
+  )
+}
+
+const s = StyleSheet.create({
+  search: { flexDirection: 'row', alignItems: 'center', gap: 8, height: 46, paddingHorizontal: 14, borderRadius: 12, borderWidth: 1, borderColor: H.inputBorder, backgroundColor: '#FFFFFF' },
+  searchInput: { flex: 1, fontSize: 14, color: H.navy, paddingVertical: 0 },
+  filters: { gap: 8, paddingHorizontal: 16 },
+  card: { backgroundColor: '#FFFFFF', borderRadius: 16, borderWidth: 1, borderColor: H.cardBorder, padding: 20, ...cardShadow },
+  cardTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 14 },
+  certIcon: { width: 48, height: 48, borderRadius: 12, backgroundColor: H.blueBg, alignItems: 'center', justifyContent: 'center' },
+  title: { fontSize: 15.5, fontWeight: '600', color: H.navy, lineHeight: 21 },
+  issuer: { marginTop: 2, fontSize: 13.5, color: H.muted },
+  date: { marginTop: 8, fontSize: 12, color: H.muted3 },
+  id: { fontSize: 11.5, color: H.muted4 },
+  actions: { flexDirection: 'row', gap: 10, marginTop: 18, paddingTop: 16, borderTopWidth: 1, borderTopColor: H.divider },
+  dt: { fontSize: 13, color: H.muted2 },
+  dd: { marginTop: 2, fontSize: 14, fontWeight: '500', color: H.navy },
+})

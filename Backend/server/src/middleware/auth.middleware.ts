@@ -54,10 +54,22 @@ export async function authMiddleware(
       })
       .filter(Boolean);
 
-    const claims = await verifyToken(token, {
-      secretKey,
-      ...(authorizedParties.length > 0 ? { authorizedParties } : {}),
-    });
+    // Signature, expiry and issuer are always verified by Clerk.
+    const claims = await verifyToken(token, { secretKey });
+
+    // `azp` is the browser origin that requested the token. Browser sessions
+    // (the website) always carry it, and it must be one of our origins.
+    // Native sessions (the mobile app) have no origin, so Clerk issues their
+    // tokens without `azp`; those are accepted as long as the signature is valid.
+    const azp = typeof claims.azp === "string" ? claims.azp : undefined;
+    if (azp && authorizedParties.length > 0 && !authorizedParties.includes(azp)) {
+      res.status(401).json({
+        success: false,
+        message:
+          "Clerk could not verify this session. Check that CLERK_AUTHORIZED_PARTIES contains the frontend origin.",
+      });
+      return;
+    }
 
     if (!claims.sub) {
       res.status(401).json({

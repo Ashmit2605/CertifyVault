@@ -41,3 +41,6 @@ app-example
 # generated native folders
 /ios
 /android
+
+# local env (Expo reads .env; keep it out of git)
+.env

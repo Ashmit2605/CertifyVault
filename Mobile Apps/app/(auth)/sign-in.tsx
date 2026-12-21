@@ -1,724 +1,396 @@
-import React, { useState } from 'react'
+/**
+ * Native sign-in — mirrors Website/src/Pages/Login.tsx.
+ *
+ * Email + password through Clerk (same instance and users as the website),
+ * plus "Continue with Google". The role is NOT chosen here: after sign-in the
+ * backend profile decides which dashboard opens (see auth-callback).
+ */
+import { useRef, useState, type ComponentRef } from 'react'
 import {
-  View,
+  KeyboardAvoidingView,
+  Platform,
+  ScrollView,
+  StyleSheet,
   Text,
   TextInput,
   TouchableOpacity,
-  StyleSheet,
-  ScrollView,
-  ActivityIndicator,
+  View,
 } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { Ionicons } from '@expo/vector-icons'
-import { useRouter } from 'expo-router'
+import { Redirect, useLocalSearchParams, useRouter } from 'expo-router'
+import { useAuth, useSignIn, useSSO } from '@clerk/expo'
 import { Brand } from '@/constants/theme'
+import { AuthField, ErrorBanner, PrimaryButton, SecondaryButton } from '@/components/auth/AuthUI'
+import { authErrorMessage, EMAIL_PATTERN } from '@/lib/auth/errors'
 
-type Role = 'verifier' | 'issuer' | 'holder'
+type SecondFactor = 'email_code' | 'phone_code' | 'totp' | 'backup_code'
+
+const secondFactorCopy: Record<SecondFactor, string> = {
+  email_code: 'Enter the verification code sent to your email.',
+  phone_code: 'Enter the verification code sent to your phone.',
+  totp: 'Enter the 6-digit code from your authenticator app.',
+  backup_code: 'Enter one of your backup codes.',
+}
 
 export default function SignInScreen() {
-  const router = useRouter() as any
+  const router = useRouter()
+  const params = useLocalSearchParams<{ authError?: string }>()
+  const { isLoaded: isAuthLoaded, isSignedIn } = useAuth()
+  const { signIn } = useSignIn()
+  const { startSSOFlow } = useSSO()
 
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
-  const [showPw, setShowPw] = useState(false)
+  const [code, setCode] = useState('')
+  const [secondFactor, setSecondFactor] = useState<SecondFactor | null>(null)
+  const [error, setError] = useState(typeof params.authError === 'string' ? params.authError : '')
+  const [submitting, setSubmitting] = useState(false)
+  const [ssoLoading, setSsoLoading] = useState(false)
 
-  const [role, setRole] = useState<Role>('verifier')
-  const [loading, setLoading] = useState(false)
+  const passwordRef = useRef<ComponentRef<typeof TextInput>>(null)
+  // Set synchronously so a second tap (or Enter + tap) that lands before the
+  // re-render that disables the button cannot start a second request.
+  const inFlight = useRef(false)
 
-  const [focusedField, setFocusedField] = useState<
-    'email' | 'password' | null
-  >(null)
+  // Only this screen's own requests lock the form. Clerk's fetchStatus also
+  // turns 'fetching' for background refreshes, which used to disable the
+  // buttons at random and swallow taps.
+  const busy = submitting || ssoLoading
 
-  const [error, setError] = useState('')
+  // The single place that leaves this screen once a session exists: a restored
+  // session on open, and every successful sign-in (password, second factor,
+  // Google) once its request has finished. Navigating imperatively as well
+  // replaced the route twice and loaded the profile twice.
+  if (isAuthLoaded && isSignedIn && !submitting && !ssoLoading) {
+    return <Redirect href="/(auth)/auth-callback" />
+  }
 
-  const handleSubmit = () => {
-    const normalizedEmail = email.trim()
+  /** Runs one auth request at a time; errors become the banner, the form stays as typed. */
+  const runExclusive = async (
+    task: () => Promise<unknown>,
+    setLoading: (v: boolean) => void,
+    fallback: string,
+  ) => {
+    if (inFlight.current) return
+    inFlight.current = true
+    setLoading(true)
+    try {
+      await task()
+    } catch (err) {
+      setError(authErrorMessage(err, fallback))
+    } finally {
+      inFlight.current = false
+      setLoading(false)
+    }
+  }
 
-    // Validation
-    if (!normalizedEmail || !password) {
+  const finishSignIn = async () => {
+    const { error: finalizeError } = await signIn.finalize()
+    if (finalizeError) {
+      setError(authErrorMessage(finalizeError, 'Unable to start your session. Please try again.'))
+    }
+    // On success isSignedIn turns true and the <Redirect> above takes over.
+  }
+
+  const startSecondFactor = async () => {
+    const supported = signIn.supportedSecondFactors?.map(f => f.strategy) ?? []
+    const pick = (['email_code', 'phone_code', 'totp', 'backup_code'] as const).find(s =>
+      supported.includes(s),
+    )
+    if (!pick) {
+      setError('This account requires a verification method that the app does not support. Please sign in on the website.')
+      return
+    }
+    if (pick === 'email_code') {
+      const { error: sendError } = await signIn.mfa.sendEmailCode()
+      if (sendError) return setError(authErrorMessage(sendError, 'Unable to send a verification code.'))
+    } else if (pick === 'phone_code') {
+      const { error: sendError } = await signIn.mfa.sendPhoneCode()
+      if (sendError) return setError(authErrorMessage(sendError, 'Unable to send a verification code.'))
+    }
+    setCode('')
+    setSecondFactor(pick)
+  }
+
+  const handleSubmit = async () => {
+    if (inFlight.current) return
+    setError('')
+    const identifier = email.trim()
+    if (!identifier || !password) {
       setError('Enter your email address and password to continue.')
       return
     }
-
-    if (!/^\S+@\S+\.\S+$/.test(normalizedEmail)) {
+    if (!EMAIL_PATTERN.test(identifier)) {
       setError('Enter a valid email address.')
       return
     }
+    if (!isAuthLoaded) {
+      setError('Authentication is still loading. Please try again.')
+      return
+    }
 
-    setError('')
-    setLoading(true)
-
-    setTimeout(() => {
-      setLoading(false)
-      // Role-based navigation
-      if (role === 'verifier') {
-        router.replace('/(verifier)')
-      } else if (role === 'issuer') {
-        router.replace('/(issuer)/dashboard')
-      } else {
-        router.replace('/(holder)')
-      }
-    }, 1200)
+    await runExclusive(
+      async () => {
+        const { error: signInError } = await signIn.password({ identifier, password })
+        if (signInError) {
+          setError(authErrorMessage(signInError, 'Unable to sign in. Please try again.'))
+          return
+        }
+        if (signIn.status === 'complete') {
+          await finishSignIn()
+        } else if (signIn.status === 'needs_second_factor' || signIn.status === 'needs_client_trust') {
+          await startSecondFactor()
+        } else {
+          setError('This account requires additional verification. Please sign in on the website to finish setting it up.')
+        }
+      },
+      setSubmitting,
+      'Unable to sign in. Please try again.',
+    )
   }
 
-  const inputStyle = (field: 'email' | 'password') => [
-    s.input,
-    focusedField === field && s.inputFocused,
-  ]
+  const handleVerifySecondFactor = async () => {
+    if (!secondFactor || inFlight.current) return
+    setError('')
+    if (!code.trim()) {
+      setError('Enter the verification code.')
+      return
+    }
+    await runExclusive(
+      async () => {
+        const value = { code: code.trim() }
+        const { error: verifyError } =
+          secondFactor === 'email_code'
+            ? await signIn.mfa.verifyEmailCode(value)
+            : secondFactor === 'phone_code'
+              ? await signIn.mfa.verifyPhoneCode(value)
+              : secondFactor === 'totp'
+                ? await signIn.mfa.verifyTOTP(value)
+                : await signIn.mfa.verifyBackupCode(value)
+        if (verifyError) {
+          setError(authErrorMessage(verifyError, 'The code could not be verified. Try again.'))
+          return
+        }
+        if (signIn.status === 'complete') await finishSignIn()
+        else setError('Verification is not complete. Check the code and try again.')
+      },
+      setSubmitting,
+      'The code could not be verified. Try again.',
+    )
+  }
 
-  const roles: {
-    key: Role
-    label: string
-    icon: keyof typeof Ionicons.glyphMap
-  }[] = [
-    {
-      key: 'verifier',
-      label: 'Verifier',
-      icon: 'scan-outline',
-    },
-    {
-      key: 'issuer',
-      label: 'Issuer',
-      icon: 'business-outline',
-    },
-    {
-      key: 'holder',
-      label: 'Holder',
-      icon: 'school-outline',
-    },
-  ]
+  const cancelSecondFactor = async () => {
+    await signIn.reset()
+    setSecondFactor(null)
+    setCode('')
+    setError('')
+  }
+
+  const handleGoogle = async () => {
+    if (inFlight.current) return
+    setError('')
+    await runExclusive(
+      async () => {
+        const { createdSessionId, setActive } = await startSSOFlow({ strategy: 'oauth_google' })
+        // With a session, the <Redirect> above navigates once this finishes.
+        // No session and no error: the user closed the browser. Stay here quietly.
+        if (createdSessionId && setActive) await setActive({ session: createdSessionId })
+      },
+      setSsoLoading,
+      'Google sign-in failed. Please try again.',
+    )
+  }
 
   return (
     <SafeAreaView style={s.safe}>
-      <ScrollView
-        contentContainerStyle={s.scroll}
-        keyboardShouldPersistTaps="handled"
-        showsVerticalScrollIndicator={false}
-      >
-        <View style={s.formWrap}>
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
+        <ScrollView
+          contentContainerStyle={s.scroll}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+        >
+          <View style={s.formWrap}>
+            <TouchableOpacity
+              style={s.backButton}
+              onPress={() => (secondFactor ? void cancelSecondFactor() : router.replace('/(tabs)/home'))}
+              activeOpacity={0.75}
+              accessibilityRole="button"
+            >
+              <Ionicons name="arrow-back" size={17} color={Brand.blue} />
+              <Text style={s.backButtonText}>{secondFactor ? 'Back' : 'Back to Home'}</Text>
+            </TouchableOpacity>
 
-          <TouchableOpacity
-            style={s.backButton}
-            onPress={() => router.replace('/(tabs)/home')}
-            activeOpacity={0.75}
-          >
-            <Ionicons name="arrow-back" size={17} color={Brand.blue} />
-            <Text style={s.backButtonText}>Back to Home</Text>
-          </TouchableOpacity>
+            <View style={s.brandRow}>
+              <View style={s.brandIcon}>
+                <Ionicons name="shield-checkmark" size={14} color="white" />
+              </View>
+              <Text style={s.brandText}>CertifyVault</Text>
+            </View>
 
-          {/* Header */}
-          <Text style={s.heading}>Welcome back</Text>
+            <Text style={s.heading}>{secondFactor ? 'Verify it’s you' : 'Welcome back'}</Text>
+            <Text style={s.subheading}>
+              {secondFactor ? secondFactorCopy[secondFactor] : 'Sign in to your CertifyVault account'}
+            </Text>
 
-          <Text style={s.subheading}>
-            Sign in to your CertifyVault account
-          </Text>
+            {error ? (
+              <View style={{ marginBottom: 16 }}>
+                <ErrorBanner message={error} />
+              </View>
+            ) : null}
 
-          {/* Role Selector */}
-          <View style={s.roleSwitcher}>
-            {roles.map((accountRole) => {
-              const isActive = role === accountRole.key
-
-              return (
-                <TouchableOpacity
-                  key={accountRole.key}
-                  onPress={() => {
-                    setRole(accountRole.key)
-                    setError('')
-                  }}
-                  style={[
-                    s.roleButton,
-                    isActive && s.roleButtonActive,
-                  ]}
-                  activeOpacity={0.85}
-                >
-                  <Ionicons
-                    name={accountRole.icon}
-                    size={15}
-                    color={isActive ? 'white' : Brand.navy}
+            {secondFactor ? (
+              <View style={{ gap: 16 }}>
+                <View style={{ flexDirection: 'row' }}>
+                  <AuthField
+                    label="Verification code"
+                    icon="keypad-outline"
+                    value={code}
+                    onChangeText={setCode}
+                    placeholder="Enter the code"
+                    keyboardType={secondFactor === 'backup_code' ? 'default' : 'number-pad'}
+                    autoComplete="one-time-code"
+                    textContentType="oneTimeCode"
+                    autoCapitalize="none"
+                    returnKeyType="done"
+                    onSubmitEditing={() => void handleVerifySecondFactor()}
                   />
-
-                  <Text
-                    style={[
-                      s.roleButtonText,
-                      isActive && s.roleButtonTextActive,
-                    ]}
-                  >
-                    {accountRole.label}
-                  </Text>
-                </TouchableOpacity>
-              )
-            })}
-          </View>
-
-          {/* Selected Role Description */}
-          <View style={s.roleDescription}>
-            <Ionicons
-              name={
-                role === 'issuer'
-                  ? 'business-outline'
-                  : role === 'holder'
-                  ? 'school-outline'
-                  : 'scan-outline'
-              }
-              size={16}
-              color={Brand.blue}
-            />
-
-            <Text style={s.roleDescriptionText}>
-              {role === 'issuer'
-                ? 'Access your institution and certificate issuance dashboard'
-                : role === 'holder'
-                ? 'Access and manage your verified certificates'
-                : 'Verify certificates using QR codes and blockchain records'}
-            </Text>
-          </View>
-
-          {/* Error */}
-          {error ? (
-            <View style={s.errorBox}>
-              <Ionicons
-                name="alert-circle-outline"
-                size={15}
-                color="#C0392B"
-              />
-
-              <Text style={s.errorText}>
-                {error}
-              </Text>
-            </View>
-          ) : null}
-
-          {/* Email */}
-          <View style={s.fieldGroup}>
-            <Text style={s.label}>
-              Email address
-            </Text>
-
-            <TextInput
-              style={inputStyle('email')}
-              value={email}
-              onChangeText={(text) => {
-                setEmail(text)
-                if (error) setError('')
-              }}
-              placeholder="you@institution.edu"
-              placeholderTextColor={Brand.bg5}
-              keyboardType="email-address"
-              autoCapitalize="none"
-              autoCorrect={false}
-              onFocus={() => setFocusedField('email')}
-              onBlur={() => setFocusedField(null)}
-            />
-          </View>
-
-          {/* Password */}
-          <View style={s.fieldGroup}>
-            <View style={s.labelRow}>
-              <Text style={s.label}>
-                Password
-              </Text>
-
-              <TouchableOpacity onPress={() => router.push('/(auth)/forgot-password')}>
-                <Text style={s.forgotLink}>
-                  Forgot password?
-                </Text>
-              </TouchableOpacity>
-            </View>
-
-            <View style={s.passwordWrap}>
-              <TextInput
-                style={[
-                  inputStyle('password'),
-                  {
-                    paddingRight: 48,
-                  },
-                ]}
-                value={password}
-                onChangeText={(text) => {
-                  setPassword(text)
-                  if (error) setError('')
-                }}
-                placeholder="••••••••"
-                placeholderTextColor={Brand.bg5}
-                secureTextEntry={!showPw}
-                autoCapitalize="none"
-                onFocus={() => setFocusedField('password')}
-                onBlur={() => setFocusedField(null)}
-              />
-
-              <TouchableOpacity
-                style={s.eyeBtn}
-                onPress={() => setShowPw((value) => !value)}
-                activeOpacity={0.7}
-              >
-                <Ionicons
-                  name={
-                    showPw
-                      ? 'eye-off-outline'
-                      : 'eye-outline'
-                  }
-                  size={17}
-                  color={Brand.navy}
-                  style={{ opacity: 0.4 }}
+                </View>
+                <PrimaryButton
+                  label="Verify and sign in"
+                  loadingLabel="Verifying..."
+                  icon="shield-checkmark-outline"
+                  loading={submitting}
+                  disabled={busy}
+                  onPress={() => void handleVerifySecondFactor()}
                 />
-              </TouchableOpacity>
-            </View>
-          </View>
-
-          {/* Sign In */}
-          <TouchableOpacity
-            style={[
-              s.submitBtn,
-              loading && s.submitBtnLoading,
-            ]}
-            onPress={handleSubmit}
-            disabled={loading}
-            activeOpacity={0.85}
-          >
-            {loading ? (
-              <ActivityIndicator
-                color="white"
-                size="small"
-              />
+                {secondFactor === 'email_code' || secondFactor === 'phone_code' ? (
+                  <TouchableOpacity
+                    onPress={() => {
+                      if (inFlight.current) return
+                      setError('')
+                      void runExclusive(startSecondFactor, setSubmitting, 'Unable to send a verification code.')
+                    }}
+                    disabled={busy}
+                  >
+                    <Text style={s.resend}>Resend code</Text>
+                  </TouchableOpacity>
+                ) : null}
+              </View>
             ) : (
               <>
-                <Ionicons
-                  name="lock-closed-outline"
-                  size={15}
-                  color="white"
+                <View style={s.fieldGroup}>
+                  <AuthField
+                    label="Email address"
+                    value={email}
+                    onChangeText={text => {
+                      setEmail(text)
+                      if (error) setError('')
+                    }}
+                    placeholder="you@institution.edu"
+                    keyboardType="email-address"
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    autoComplete="email"
+                    textContentType="emailAddress"
+                    returnKeyType="next"
+                    // Move to the password field without closing the keyboard.
+                    submitBehavior="submit"
+                    onSubmitEditing={() => passwordRef.current?.focus()}
+                  />
+                </View>
+
+                <View style={s.fieldGroup}>
+                  <AuthField
+                    ref={passwordRef}
+                    label="Password"
+                    secure
+                    value={password}
+                    onChangeText={text => {
+                      setPassword(text)
+                      if (error) setError('')
+                    }}
+                    placeholder="••••••••"
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    autoComplete="current-password"
+                    textContentType="password"
+                    returnKeyType="go"
+                    onSubmitEditing={() => void handleSubmit()}
+                    right={
+                      <TouchableOpacity
+                        onPress={() => router.push('/(auth)/forgot-password')}
+                        // bottom stays under the label's 6px margin so it never covers the input
+                        hitSlop={{ top: 8, bottom: 4, left: 8, right: 8 }}
+                        disabled={busy}
+                      >
+                        <Text style={s.forgotLink}>Forgot password?</Text>
+                      </TouchableOpacity>
+                    }
+                  />
+                </View>
+
+                <PrimaryButton
+                  label="Sign In Securely"
+                  loadingLabel="Signing in..."
+                  icon="lock-closed-outline"
+                  loading={submitting}
+                  disabled={busy}
+                  onPress={() => void handleSubmit()}
                 />
 
-                <Text style={s.submitText}>
-                  Sign In Securely
+                <View style={s.divider}>
+                  <View style={s.dividerLine} />
+                  <Text style={s.dividerText}>or</Text>
+                  <View style={s.dividerLine} />
+                </View>
+
+                <SecondaryButton
+                  label={ssoLoading ? 'Opening Google...' : 'Continue with Google'}
+                  onPress={() => void handleGoogle()}
+                  disabled={busy}
+                >
+                  <Ionicons name="logo-google" size={16} color="#4285F4" />
+                </SecondaryButton>
+
+                <Text style={s.signupText}>
+                  Don&apos;t have an account?{' '}
+                  <Text style={s.signupLink} onPress={() => router.push('/(auth)/create_one_free')}>
+                    Create one free
+                  </Text>
                 </Text>
               </>
             )}
-          </TouchableOpacity>
-
-          {/* Divider */}
-          <View style={s.divider}>
-            <View style={s.dividerLine} />
-
-            <Text style={s.dividerText}>
-              or
-            </Text>
-
-            <View style={s.dividerLine} />
           </View>
-
-          {/* Google */}
-          <TouchableOpacity
-            style={s.googleBtn}
-            activeOpacity={0.8}
-          >
-            <Text style={s.googleIcon}>
-              G
-            </Text>
-
-            <Text style={s.googleText}>
-              Continue with Google
-            </Text>
-          </TouchableOpacity>
-
-          {/* Signup */}
-          <Text style={s.signupText}>
-            Don't have an account?{' '}
-
-            <Text style={s.signupLink} onPress={() => router.push('/(auth)/create_one_free')}>
-              Create one free
-            </Text>
-          </Text>
-
-        </View>
-      </ScrollView>
+        </ScrollView>
+      </KeyboardAvoidingView>
     </SafeAreaView>
   )
 }
 
 const s = StyleSheet.create({
+  safe: { flex: 1, backgroundColor: Brand.bg },
+  scroll: { flexGrow: 1 },
+  formWrap: { padding: 28 },
 
-  // --------------------------------------------------
-  // Screen
-  // --------------------------------------------------
+  backButton: { flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', gap: 6, marginBottom: 24 },
+  backButtonText: { fontSize: 13, fontWeight: '700', color: Brand.blue },
 
-  safe: {
-    flex: 1,
-    backgroundColor: Brand.bg,
-  },
+  brandRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 24 },
+  brandIcon: { width: 26, height: 26, borderRadius: 8, backgroundColor: Brand.blue, alignItems: 'center', justifyContent: 'center' },
+  brandText: { fontSize: 17, fontWeight: '800', color: Brand.navy, letterSpacing: -0.2 },
 
-  scroll: {
-    flexGrow: 1,
-  },
+  heading: { fontSize: 28, fontWeight: '800', color: Brand.navy, letterSpacing: -0.5, marginBottom: 6 },
+  subheading: { fontSize: 13, color: Brand.navy, opacity: 0.5, marginBottom: 24, lineHeight: 19 },
 
-  // --------------------------------------------------
-  // Main Form
-  // --------------------------------------------------
+  fieldGroup: { flexDirection: 'row', marginBottom: 16 },
+  forgotLink: { fontSize: 12, fontWeight: '600', color: Brand.blue },
+  resend: { textAlign: 'center', fontSize: 13, fontWeight: '700', color: Brand.blue },
 
-  formWrap: {
-    padding: 28,
-    gap: 0,
-  },
+  divider: { flexDirection: 'row', alignItems: 'center', gap: 12, marginVertical: 20 },
+  dividerLine: { flex: 1, height: 1, backgroundColor: Brand.bg5 },
+  dividerText: { fontSize: 11, fontWeight: '500', color: Brand.navy, opacity: 0.35 },
 
-  backButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    alignSelf: 'flex-start',
-    gap: 6,
-    marginBottom: 28,
-  },
-
-  backButtonText: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: Brand.blue,
-  },
-
-  heading: {
-    fontSize: 28,
-    fontWeight: '800',
-    color: Brand.navy,
-    letterSpacing: -0.5,
-    marginBottom: 6,
-  },
-
-  subheading: {
-    fontSize: 13,
-    color: Brand.navy,
-    opacity: 0.5,
-    marginBottom: 24,
-  },
-
-  // --------------------------------------------------
-  // Role Switcher
-  // --------------------------------------------------
-
-  roleSwitcher: {
-    flexDirection: 'row',
-    gap: 7,
-    marginBottom: 14,
-  },
-
-  roleButton: {
-    flex: 1,
-    flexDirection: 'column',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 5,
-
-    paddingVertical: 11,
-
-    borderRadius: 13,
-    borderWidth: 1,
-    borderColor: Brand.bg5,
-
-    backgroundColor: 'white',
-  },
-
-  roleButtonActive: {
-    backgroundColor: Brand.blue,
-    borderColor: Brand.blue,
-
-    shadowColor: Brand.blue,
-    shadowOffset: {
-      width: 0,
-      height: 3,
-    },
-    shadowOpacity: 0.18,
-    shadowRadius: 7,
-
-    elevation: 3,
-  },
-
-  roleButtonText: {
-    fontSize: 10,
-    fontWeight: '600',
-    color: Brand.navy,
-    opacity: 0.65,
-  },
-
-  roleButtonTextActive: {
-    color: 'white',
-    opacity: 1,
-  },
-
-  // --------------------------------------------------
-  // Role Description
-  // --------------------------------------------------
-
-  roleDescription: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 9,
-
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-
-    borderRadius: 12,
-
-    backgroundColor: '#F5F8FF',
-
-    borderWidth: 1,
-    borderColor: '#E4ECFF',
-
-    marginBottom: 18,
-  },
-
-  roleDescriptionText: {
-    flex: 1,
-
-    fontSize: 11,
-    lineHeight: 16,
-
-    color: Brand.navy,
-    opacity: 0.65,
-  },
-
-  // --------------------------------------------------
-  // Error
-  // --------------------------------------------------
-
-  errorBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 7,
-
-    backgroundColor: '#FFF4F2',
-
-    borderWidth: 1,
-    borderColor: '#F6D4CF',
-
-    borderRadius: 12,
-
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-
-    marginBottom: 14,
-  },
-
-  errorText: {
-    flex: 1,
-
-    fontSize: 11,
-    fontWeight: '600',
-
-    color: '#C0392B',
-  },
-
-  // --------------------------------------------------
-  // Fields
-  // --------------------------------------------------
-
-  fieldGroup: {
-    marginBottom: 16,
-  },
-
-  label: {
-    fontSize: 11,
-    fontWeight: '600',
-
-    color: Brand.navy,
-
-    opacity: 0.6,
-
-    marginBottom: 6,
-  },
-
-  labelRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-
-    marginBottom: 6,
-  },
-
-  forgotLink: {
-    fontSize: 11,
-    fontWeight: '600',
-
-    color: Brand.blue,
-  },
-
-  input: {
-    width: '100%',
-
-    paddingHorizontal: 16,
-    paddingVertical: 14,
-
-    borderRadius: 16,
-
-    borderWidth: 1.5,
-    borderColor: Brand.bg5,
-
-    fontSize: 14,
-
-    color: Brand.navy,
-
-    backgroundColor: 'white',
-  },
-
-  inputFocused: {
-    borderColor: Brand.blue,
-
-    shadowColor: Brand.blue,
-
-    shadowOffset: {
-      width: 0,
-      height: 0,
-    },
-
-    shadowOpacity: 0.12,
-    shadowRadius: 6,
-
-    elevation: 2,
-  },
-
-  passwordWrap: {
-    position: 'relative',
-  },
-
-  eyeBtn: {
-    position: 'absolute',
-
-    right: 14,
-    top: 0,
-    bottom: 0,
-
-    justifyContent: 'center',
-  },
-
-  // --------------------------------------------------
-  // Submit Button
-  // --------------------------------------------------
-
-  submitBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-
-    gap: 8,
-
-    paddingVertical: 15,
-
-    borderRadius: 16,
-
-    backgroundColor: Brand.blue,
-
-    marginTop: 4,
-
-    shadowColor: Brand.blue,
-
-    shadowOffset: {
-      width: 0,
-      height: 4,
-    },
-
-    shadowOpacity: 0.28,
-    shadowRadius: 12,
-
-    elevation: 4,
-  },
-
-  submitBtnLoading: {
-    backgroundColor: Brand.blue4,
-
-    shadowOpacity: 0,
-
-    elevation: 0,
-  },
-
-  submitText: {
-    fontSize: 15,
-    fontWeight: '700',
-
-    color: 'white',
-  },
-
-  // --------------------------------------------------
-  // Divider
-  // --------------------------------------------------
-
-  divider: {
-    flexDirection: 'row',
-    alignItems: 'center',
-
-    gap: 12,
-
-    marginVertical: 20,
-  },
-
-  dividerLine: {
-    flex: 1,
-
-    height: 1,
-
-    backgroundColor: Brand.bg5,
-  },
-
-  dividerText: {
-    fontSize: 11,
-    fontWeight: '500',
-
-    color: Brand.navy,
-
-    opacity: 0.35,
-  },
-
-  // --------------------------------------------------
-  // Google
-  // --------------------------------------------------
-
-  googleBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-
-    gap: 10,
-
-    paddingVertical: 14,
-
-    borderRadius: 16,
-
-    borderWidth: 1.5,
-    borderColor: Brand.bg5,
-
-    backgroundColor: 'white',
-  },
-
-  googleIcon: {
-    fontSize: 15,
-    fontWeight: '800',
-
-    color: '#4285F4',
-  },
-
-  googleText: {
-    fontSize: 14,
-    fontWeight: '600',
-
-    color: Brand.navy,
-  },
-
-  // --------------------------------------------------
-  // Signup
-  // --------------------------------------------------
-
-  signupText: {
-    textAlign: 'center',
-
-    fontSize: 13,
-
-    color: Brand.navy,
-
-    opacity: 0.5,
-
-    marginTop: 20,
-  },
-
-  signupLink: {
-    fontWeight: '700',
-
-    color: Brand.blue,
-
-    opacity: 1,
-  },
+  signupText: { textAlign: 'center', fontSize: 13, color: Brand.navy, opacity: 0.6, marginTop: 20 },
+  signupLink: { fontWeight: '700', color: Brand.blue },
 })

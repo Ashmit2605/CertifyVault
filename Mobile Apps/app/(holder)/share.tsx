@@ -1,16 +1,230 @@
-import { useState } from 'react'
-import { ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native'
-import { SafeAreaView } from 'react-native-safe-area-context'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { Pressable, Share as NativeShare, StyleSheet, Text, View } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
-import { Brand } from '@/constants/theme'
-import { ACTIVE_SHARES } from '@/data/holderMockData'
+import { useLocalSearchParams } from 'expo-router'
+import { H } from '@/constants/dashboardTheme'
+import { useHolderStore } from '@/components/holder/HolderStore'
+import { ConfirmModal, QrCode, SelectField } from '@/components/dashboard/overlays'
+import { Button, Card, Checkbox, EmptyState, HolderScreen, PageTitle, SectionLabel, StatusPill } from '@/components/dashboard/ui'
+import { DEFAULT_SHARING, formatDateTime, type CredentialSharingSettings, type HolderShareLink } from '@/data/holderMockData'
 
-const fields = ['Degree', 'Institution', 'Issue date', 'Verification status', 'Personal address', 'Phone number']
+const VISIBILITY_OPTIONS = [
+  { value: 'private' as const, label: 'Private — share links only' },
+  { value: 'unlisted' as const, label: 'Unlisted — anyone with the credential URL' },
+  { value: 'public' as const, label: 'Public — publicly accessible' },
+]
+const PDF_OPTIONS = [
+  { value: 'private' as const, label: 'Private — wallet only' },
+  { value: 'link' as const, label: 'Allow only share links marked for PDF access' },
+  { value: 'public' as const, label: 'Allow public downloads' },
+]
+const EXPIRY_OPTIONS = [1, 7, 14, 30].map(days => ({ value: days, label: `${days} days` }))
 
-export default function ShareScreen() {
-  const [mode, setMode] = useState<'anyone' | 'specific'>('specific'); const [expiry, setExpiry] = useState('7'); const [generated, setGenerated] = useState(false); const [copied, setCopied] = useState(false); const [selected, setSelected] = useState(fields.slice(0, 4))
-  const toggle = (field: string) => setSelected(value => value.includes(field) ? value.filter(item => item !== field) : [...value, field])
-  return <SafeAreaView style={s.safe}><ScrollView contentContainerStyle={s.content}><Text style={s.title}>Share Certificate</Text><Text style={s.subtitle}>Generate a secure, verifiable link instead of sending a plain PDF.</Text><View style={s.card}><Text style={s.label}>WHO ARE YOU SHARING WITH?</Text><View style={s.modeRow}>{[['anyone', 'Anyone with the link'], ['specific', 'Specific employer']].map(([id, label]) => <TouchableOpacity key={id} onPress={() => setMode(id as 'anyone' | 'specific')} style={[s.mode, mode === id && s.modeActive]}><Text style={s.modeTitle}>{label}</Text><Text style={s.muted}>{id === 'anyone' ? 'No recipient required' : 'Track purpose and access'}</Text></TouchableOpacity>)}</View>{mode === 'specific' && <View style={s.formRow}><View style={{ flex: 1 }}><Text style={s.inputLabel}>Employer</Text><TextInput defaultValue="ABC Technologies" style={s.input} /></View><View style={{ flex: 1 }}><Text style={s.inputLabel}>Purpose</Text><TextInput defaultValue="Job Application" style={s.input} /></View></View>}<Text style={s.inputLabel}>Link expiry</Text><View style={s.expiry}>{['1', '7', '14', '30'].map(day => <TouchableOpacity key={day} onPress={() => setExpiry(day)} style={[s.expiryBtn, expiry === day && s.expiryActive]}><Text style={[s.expiryText, expiry === day && s.expiryTextActive]}>{day} days</Text></TouchableOpacity>)}</View></View><View style={s.card}><Text style={s.label}>WHAT DO YOU WANT TO SHARE?</Text><Text style={s.muted}>Selective disclosure - choose exactly what the verifier can see.</Text>{fields.map(field => <TouchableOpacity key={field} onPress={() => toggle(field)} style={s.checkRow}><View style={[s.checkbox, selected.includes(field) && s.checked]}>{selected.includes(field) && <Ionicons name="checkmark" size={13} color="white" />}</View><Text style={s.field}>{field}</Text></TouchableOpacity>)}</View>{!generated ? <TouchableOpacity style={s.generate} onPress={() => setGenerated(true)}><Ionicons name="link-outline" size={17} color="white" /><Text style={s.generateText}>Generate Secure Link</Text></TouchableOpacity> : <View style={s.card}><Text style={s.label}>SECURE VERIFICATION LINK</Text><View style={s.linkBox}><Text numberOfLines={1} style={s.link}>certifyvault.com/share/8fK92xLq71QmP4</Text><TouchableOpacity onPress={() => { setCopied(true); setTimeout(() => setCopied(false), 1800) }}><Text style={s.copy}>{copied ? 'Copied' : 'Copy'}</Text></TouchableOpacity></View><Text style={s.muted}>Expires in {expiry} days · CV-VERIFY-8A72K9</Text></View>}<Text style={s.label}>ACTIVE SHARES</Text>{ACTIVE_SHARES.map(item => <View key={item.employer} style={s.shareRow}><View style={{ flex: 1 }}><Text style={s.name}>{item.employer}</Text><Text style={s.muted}>{item.purpose} · Created {item.created}</Text></View><Text style={[s.shareStatus, { color: item.status === 'Active' ? Brand.success : '#9AA3C2' }]}>{item.status === 'Active' ? `Expires ${item.expires}` : 'Expired'}</Text></View>)}</ScrollView></SafeAreaView>
+const isActive = (link: HolderShareLink) => !link.revokedAt && new Date(link.expiresAt).getTime() > Date.now()
+
+function randomToken(length = 14) {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789'
+  return Array.from({ length }, () => chars[Math.floor(Math.random() * chars.length)]).join('')
 }
 
-const s = StyleSheet.create({ safe: { flex: 1, backgroundColor: Brand.bg2 }, content: { padding: 20, gap: 12, paddingBottom: 32 }, title: { fontSize: 24, fontWeight: '800', color: Brand.navy }, subtitle: { fontSize: 13, color: Brand.navy, opacity: 0.55, marginBottom: 5 }, card: { padding: 17, borderRadius: 17, backgroundColor: 'white', borderWidth: 1, borderColor: Brand.lightBlue2, gap: 12 }, label: { fontSize: 10.5, fontWeight: '700', letterSpacing: 1.2, color: '#8993B4' }, modeRow: { gap: 9 }, mode: { padding: 13, borderRadius: 12, borderWidth: 1, borderColor: Brand.lightBlue2 }, modeActive: { borderColor: Brand.blue, backgroundColor: Brand.lightBlue }, modeTitle: { fontSize: 13, fontWeight: '700', color: Brand.navy }, muted: { fontSize: 11.5, color: Brand.navy, opacity: 0.5 }, formRow: { flexDirection: 'row', gap: 9 }, inputLabel: { fontSize: 11.5, fontWeight: '600', color: Brand.navy, opacity: 0.65, marginTop: 3 }, input: { marginTop: 5, paddingHorizontal: 10, height: 40, borderRadius: 10, borderWidth: 1, borderColor: Brand.lightBlue2, color: Brand.navy, fontSize: 12 }, expiry: { flexDirection: 'row', gap: 8 }, expiryBtn: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: 9, borderWidth: 1, borderColor: Brand.lightBlue2 }, expiryActive: { backgroundColor: Brand.blue, borderColor: Brand.blue }, expiryText: { fontSize: 11.5, color: '#4A5578', fontWeight: '600' }, expiryTextActive: { color: 'white' }, checkRow: { flexDirection: 'row', alignItems: 'center', gap: 9, paddingVertical: 7 }, checkbox: { width: 19, height: 19, borderRadius: 5, borderWidth: 1.5, borderColor: Brand.bg5, alignItems: 'center', justifyContent: 'center' }, checked: { backgroundColor: Brand.blue, borderColor: Brand.blue }, field: { fontSize: 13, color: Brand.navy }, generate: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 7, paddingVertical: 14, borderRadius: 12, backgroundColor: Brand.blue }, generateText: { color: 'white', fontSize: 14, fontWeight: '700' }, linkBox: { flexDirection: 'row', alignItems: 'center', gap: 8, padding: 12, borderRadius: 10, backgroundColor: Brand.bg2 }, link: { flex: 1, color: Brand.navy, fontSize: 12, fontWeight: '600' }, copy: { color: Brand.blue, fontSize: 12, fontWeight: '700' }, shareRow: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 14, borderRadius: 14, backgroundColor: 'white', borderWidth: 1, borderColor: Brand.lightBlue2 }, name: { fontSize: 13, fontWeight: '700', color: Brand.navy }, shareStatus: { fontSize: 11, fontWeight: '700' } })
+export default function ShareCredential() {
+  const params = useLocalSearchParams<{ certificate?: string }>()
+  const { credentials, shareLinks, setShareLinks } = useHolderStore()
+  const [certificateId, setCertificateId] = useState(params.certificate ?? credentials[0]?.certificateId ?? '')
+  const [settingsById, setSettingsById] = useState<Record<string, CredentialSharingSettings>>({})
+  const [settingsSaving, setSettingsSaving] = useState(false)
+  const [settingsNotice, setSettingsNotice] = useState('')
+  const [expiry, setExpiry] = useState(7)
+  const [allowPdf, setAllowPdf] = useState(false)
+  const [generatedUrl, setGeneratedUrl] = useState('')
+  const [showQr, setShowQr] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [revokeTarget, setRevokeTarget] = useState<HolderShareLink | null>(null)
+  const timers = useRef<ReturnType<typeof setTimeout>[]>([])
+
+  useEffect(() => () => timers.current.forEach(clearTimeout), [])
+  const later = (fn: () => void, ms = 600) => { timers.current.push(setTimeout(fn, ms)) }
+
+  const resetForCertificate = () => {
+    setGeneratedUrl('')
+    setShowQr(false)
+    setSettingsNotice('')
+  }
+
+  // Opening Share from a certificate card preselects that credential
+  // (state adjusted during render when the route param changes).
+  const [seenParam, setSeenParam] = useState(params.certificate)
+  if (params.certificate !== seenParam) {
+    setSeenParam(params.certificate)
+    if (params.certificate && credentials.some(item => item.certificateId === params.certificate)) {
+      setCertificateId(params.certificate)
+      setGeneratedUrl('')
+      setShowQr(false)
+      setSettingsNotice('')
+    }
+  }
+
+  const selected = useMemo(() => credentials.find(item => item.certificateId === certificateId), [credentials, certificateId])
+  const settings = settingsById[certificateId] ?? DEFAULT_SHARING
+  const links = shareLinks[certificateId] ?? []
+
+  const updateSetting = <K extends keyof CredentialSharingSettings>(key: K, value: CredentialSharingSettings[K]) => {
+    if (settingsSaving || !certificateId) return
+    const id = certificateId
+    setSettingsById(current => ({ ...current, [id]: { ...settings, [key]: value } }))
+    setSettingsSaving(true)
+    setSettingsNotice('')
+    later(() => {
+      // As on the website, changing privacy settings revokes existing share links.
+      const hadActive = (shareLinks[id] ?? []).some(isActive)
+      setShareLinks(id, current => current.map(link => ({ ...link, revokedAt: link.revokedAt ?? new Date().toISOString() })))
+      setGeneratedUrl('')
+      setShowQr(false)
+      setSettingsSaving(false)
+      setSettingsNotice(hadActive ? 'Settings saved. Existing share links were revoked.' : 'Settings saved.')
+    })
+  }
+
+  const generateLink = () => {
+    if (!certificateId) return
+    const id = certificateId
+    setBusy(true)
+    later(() => {
+      const now = new Date()
+      const link: HolderShareLink = {
+        id: Date.now(),
+        url: `https://certifyvault.com/share/${randomToken()}`,
+        allowPdfDownload: allowPdf,
+        createdAt: now.toISOString(),
+        expiresAt: new Date(now.getTime() + expiry * 86_400_000).toISOString(),
+        revokedAt: null,
+      }
+      setShareLinks(id, current => [link, ...current])
+      setGeneratedUrl(link.url)
+      setShowQr(false)
+      setBusy(false)
+    })
+  }
+
+  const confirmRevoke = () => {
+    const target = revokeTarget
+    setRevokeTarget(null)
+    if (!target) return
+    setBusy(true)
+    later(() => {
+      setShareLinks(certificateId, current => current.map(link => link.id === target.id ? { ...link, revokedAt: new Date().toISOString() } : link))
+      if (generatedUrl === target.url) { setGeneratedUrl(''); setShowQr(false) }
+      setBusy(false)
+    }, 400)
+  }
+
+  const shareGenerated = () => {
+    if (!generatedUrl) return
+    void NativeShare.share({ message: generatedUrl, url: generatedUrl, title: selected?.title ?? 'CertifyVault credential' })
+  }
+
+  const settingsDisabled = settingsSaving || !selected
+
+  return (
+    <View style={{ flex: 1 }}>
+      <HolderScreen>
+        <PageTitle title="Share Credential" subtitle="Manage public visibility, private download access, and revocable share links." />
+
+        {!credentials.length ? (
+          <EmptyState>Claim a credential before configuring sharing.</EmptyState>
+        ) : (
+          <>
+            <SelectField
+              label="Credential"
+              value={certificateId}
+              disabled={settingsSaving}
+              onChange={value => { setCertificateId(value); resetForCertificate() }}
+              options={credentials.map(item => ({ value: item.certificateId, label: item.title, description: item.certificateId }))}
+            />
+
+            <Card style={{ padding: 20, gap: 16 }}>
+              <SectionLabel>Credential privacy</SectionLabel>
+              <SelectField label="Public page visibility" value={settings.visibility} disabled={settingsDisabled} onChange={value => updateSetting('visibility', value)} options={VISIBILITY_OPTIONS} />
+              <SelectField label="PDF download policy" value={settings.pdfDownloadPolicy} disabled={settingsDisabled} onChange={value => updateSetting('pdfDownloadPolicy', value)} options={PDF_OPTIONS} />
+              <View style={{ gap: 6 }}>
+                <Checkbox label="Show my name on public verification" checked={settings.showRecipientName} disabled={settingsDisabled} onChange={value => updateSetting('showRecipientName', value)} />
+                <Checkbox label="Allow structured credential export" checked={settings.allowStructuredExport} disabled={settingsDisabled} onChange={value => updateSetting('allowStructuredExport', value)} />
+              </View>
+              {settingsSaving ? <Text style={s.notice}>Saving…</Text> : settingsNotice ? <Text style={s.notice} accessibilityLiveRegion="polite">{settingsNotice}</Text> : null}
+            </Card>
+
+            <Card style={{ padding: 20, gap: 14 }}>
+              <SectionLabel>Create temporary share link</SectionLabel>
+              <Text style={s.muted}>{selected?.title}</Text>
+              <SelectField label="Expires after" value={expiry} disabled={busy} onChange={setExpiry} options={EXPIRY_OPTIONS} />
+              <Checkbox label="Allow PDF download on this link" checked={allowPdf} disabled={busy} onChange={setAllowPdf} />
+              <Button label="Generate secure link" icon="link-outline" loading={busy && !revokeTarget} disabled={busy || !certificateId} onPress={generateLink} style={{ minHeight: 50 }} />
+
+              {generatedUrl ? (
+                <View style={s.linkBox}>
+                  <View style={s.linkRow}>
+                    <Text style={s.linkText} selectable numberOfLines={2} accessibilityLabel="Generated credential share link">{generatedUrl}</Text>
+                    <Pressable onPress={shareGenerated} accessibilityRole="button" accessibilityLabel="Share link" hitSlop={6} style={s.linkAction}>
+                      <Ionicons name="share-social-outline" size={16} color={H.brand} />
+                      <Text style={s.linkActionText}>Share</Text>
+                    </Pressable>
+                    <Pressable onPress={() => setShowQr(value => !value)} accessibilityRole="button" accessibilityLabel="Toggle QR code" accessibilityState={{ expanded: showQr }} hitSlop={6} style={s.qrToggle}>
+                      <Ionicons name="qr-code-outline" size={17} color={H.brand} />
+                    </Pressable>
+                  </View>
+                  <Text style={s.tip}>Long-press the link to copy it.</Text>
+                  {showQr ? <View style={{ marginTop: 14 }}><QrCode value={generatedUrl} size={180} /></View> : null}
+                </View>
+              ) : null}
+            </Card>
+
+            <View style={{ gap: 14 }}>
+              <SectionLabel>Share links</SectionLabel>
+              {links.length === 0 ? (
+                <View style={s.emptyLinks}><Text style={s.muted}>No share links have been created.</Text></View>
+              ) : links.map(link => {
+                const active = isActive(link)
+                return (
+                  <View key={link.id} style={s.linkCard}>
+                    <Text style={s.linkCreated}>Created {formatDateTime(link.createdAt)}</Text>
+                    <Text style={s.linkMeta}>Expires {formatDateTime(link.expiresAt)} · PDF {link.allowPdfDownload ? 'allowed' : 'not allowed'}</Text>
+                    <View style={s.linkFoot}>
+                      <StatusPill label={active ? 'Active' : link.revokedAt ? 'Revoked' : 'Expired'} tone={active ? 'green' : 'gray'} />
+                      {active ? <Button label="Revoke" icon="ban-outline" variant="dangerOutline" small disabled={busy} onPress={() => setRevokeTarget(link)} /> : null}
+                    </View>
+                  </View>
+                )
+              })}
+            </View>
+          </>
+        )}
+      </HolderScreen>
+
+      <ConfirmModal
+        visible={!!revokeTarget}
+        title="Revoke this share link?"
+        message="Anyone using this link will lose access to the credential immediately. This cannot be undone."
+        confirmLabel="Revoke"
+        onCancel={() => setRevokeTarget(null)}
+        onConfirm={confirmRevoke}
+      />
+    </View>
+  )
+}
+
+const s = StyleSheet.create({
+  muted: { fontSize: 14, color: H.muted },
+  notice: { fontSize: 12.5, color: H.muted2 },
+  linkBox: { borderRadius: 12, backgroundColor: '#F7F9FF', padding: 14 },
+  linkRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  linkText: { flex: 1, fontSize: 13.5, color: H.navy },
+  linkAction: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  linkActionText: { fontSize: 13.5, fontWeight: '500', color: H.brand },
+  qrToggle: { padding: 6, borderRadius: 8 },
+  tip: { marginTop: 6, fontSize: 11.5, color: H.muted3 },
+  emptyLinks: { borderRadius: 12, backgroundColor: '#FFFFFF', paddingHorizontal: 16, paddingVertical: 18 },
+  linkCard: { borderRadius: 16, borderWidth: 1, borderColor: H.cardBorder, backgroundColor: '#FFFFFF', padding: 18 },
+  linkCreated: { fontSize: 14, fontWeight: '600', color: H.navy },
+  linkMeta: { marginTop: 4, fontSize: 12, color: H.muted, lineHeight: 17 },
+  linkFoot: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 12 },
+})

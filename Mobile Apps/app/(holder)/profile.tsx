@@ -1,212 +1,334 @@
-import { useState } from 'react'
-import { ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native'
-import { SafeAreaView } from 'react-native-safe-area-context'
+/**
+ * Holder Settings (website: /holderdashboard/settings, which also absorbs
+ * /profile and /security). The file keeps the `profile` route name used by
+ * the existing navigation.
+ */
+import { useEffect, useRef, useState } from 'react'
+import { ActivityIndicator, Image, Pressable, StyleSheet, Text, View } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
-import { useRouter } from 'expo-router'
-import { Brand } from '@/constants/theme'
+import * as ImagePicker from 'expo-image-picker'
+import { H } from '@/constants/dashboardTheme'
+import { useCurrentProfile, useSignOutAndExit } from '@/components/auth/RequireAuth'
+import { ConfirmModal, Dialog } from '@/components/dashboard/overlays'
+import { Banner, Button, HolderScreen, TextField, type IconName } from '@/components/dashboard/ui'
+import { INITIAL_PASSKEYS, MOCK_HOLDER_PROFILE, formatDateTime, type PasskeyRecord } from '@/data/holderMockData'
 
-type IconName = React.ComponentProps<typeof Ionicons>['name']
+const SLATE = { 900: '#0F172A', 600: '#475569', 500: '#64748B', 400: '#94A3B8', 200: '#E2E8F0', 100: '#F1F5F9' }
+const SKY = { 50: '#F0F9FF', 200: '#BAE6FD', 600: '#0284C7', 700: '#0369A1' }
+const FIELD_BG = '#F7F8FB'
+const FIELD_BORDER = '#E6E9F0'
+const SUBTLE = '#5B647A'
 
-const PROFILE_DEFAULTS = {
-  name: 'Atharv Sharma',
-  email: 'atharv@example.com',
-  phone: '+91 98765 43210',
-  location: 'Pune, India',
-  bio: 'Computer Science Student',
+function useMockTimers() {
+  const timers = useRef<ReturnType<typeof setTimeout>[]>([])
+  useEffect(() => () => timers.current.forEach(clearTimeout), [])
+  return (fn: () => void, ms = 700) => { timers.current.push(setTimeout(fn, ms)) }
 }
 
-function initials(name: string) {
-  return name.trim().split(/\s+/).map(part => part[0]).join('').slice(0, 2).toUpperCase() || '?'
-}
-
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
+export default function HolderSettings() {
+  const [accountInfo, setAccountInfo] = useState(false)
   return (
-    <View style={s.fieldWrap}>
-      <Text style={s.fieldLabel}>{label}</Text>
-      {children}
+    <HolderScreen>
+      <View style={s.headerCard}>
+        <Text style={s.eyebrow}>SETTINGS</Text>
+        <Text style={s.headerTitle}>Account settings</Text>
+        <Text style={s.headerSub}>Manage your profile and account security.</Text>
+      </View>
+
+      <View style={s.panel}>
+        <Text style={s.panelTitle}>Your profile</Text>
+        <Text style={s.panelSub}>Manage your CertifyVault account profile.</Text>
+        <ProfileSection onManageAccount={() => setAccountInfo(true)} />
+      </View>
+
+      <View style={s.panel}>
+        <Text style={s.panelTitle}>Security</Text>
+        <Text style={s.panelSub}>Manage sign-in security and registered passkeys.</Text>
+        <SecuritySection onManageAccount={() => setAccountInfo(true)} />
+      </View>
+
+      <Dialog visible={accountInfo} onClose={() => setAccountInfo(false)} title="Manage account" subtitle="Email, password and two-factor settings">
+        <Text style={s.body}>
+          On the website this opens your Clerk account page, where you can change your email, password and two-factor authentication.
+        </Text>
+        <Text style={s.body}>
+          In the mobile app this page will open here once account management is connected. Until then, use the CertifyVault website to make these changes.
+        </Text>
+        <Button label="Got it" onPress={() => setAccountInfo(false)} />
+      </Dialog>
+    </HolderScreen>
+  )
+}
+
+// ── Profile ───────────────────────────────────────────────────────────────
+
+function ProfileSection({ onManageAccount }: { onManageAccount: () => void }) {
+  const profile = useCurrentProfile()
+  const later = useMockTimers()
+  const initialName = `${profile.firstName ?? ''} ${profile.lastName ?? ''}`.trim() || MOCK_HOLDER_PROFILE.fullName
+  const [fullName, setFullName] = useState(initialName)
+  const [photo, setPhoto] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
+  const [saved, setSaved] = useState(false)
+  const [error, setError] = useState('')
+  const email = profile.email || MOCK_HOLDER_PROFILE.email
+
+  const initials = fullName.split(/\s+/).filter(Boolean).map(part => part[0]).slice(0, 2).join('').toUpperCase() || '?'
+
+  const uploadPhoto = async () => {
+    setError('')
+    const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsEditing: true, aspect: [1, 1], quality: 0.8 })
+    if (result.canceled) return
+    const asset = result.assets[0]
+    if (asset.mimeType && !['image/png', 'image/jpeg', 'image/webp'].includes(asset.mimeType)) {
+      setError('Choose a JPG, PNG or WEBP image.')
+      return
+    }
+    setPhoto(asset.uri)
+    setSaved(false)
+  }
+
+  const save = () => {
+    if (!fullName.trim()) { setError('Enter your full name.'); return }
+    setError('')
+    setSaving(true)
+    later(() => { setSaving(false); setSaved(true) })
+  }
+
+  return (
+    <View style={{ marginTop: 16 }}>
+      {error ? <View style={{ marginBottom: 14 }}><Banner tone="error">{error}</Banner></View> : null}
+
+      <View style={s.avatarRow}>
+        <View style={s.avatar}>
+          {photo ? <Image source={{ uri: photo }} style={s.avatarImg} accessibilityLabel="Profile" /> : <Text style={s.avatarText}>{initials}</Text>}
+        </View>
+        <View style={{ gap: 4, flex: 1 }}>
+          <View style={{ flexDirection: 'row', gap: 10, flexWrap: 'wrap' }}>
+            <Pressable disabled={saving} onPress={() => void uploadPhoto()} accessibilityRole="button" style={({ pressed }) => [s.uploadBtn, pressed && { backgroundColor: '#E0F2FE' }, saving && { opacity: 0.5 }]}>
+              <Ionicons name="cloud-upload-outline" size={14} color={SKY[700]} />
+              <Text style={s.uploadText}>Upload photo</Text>
+            </Pressable>
+            <Pressable disabled={saving || !photo} onPress={() => { setPhoto(null); setSaved(false) }} accessibilityRole="button" style={[s.removeBtn, (saving || !photo) && { opacity: 0.5 }]}>
+              <Ionicons name="trash-outline" size={14} color={SLATE[500]} />
+              <Text style={s.removeText}>Remove</Text>
+            </Pressable>
+          </View>
+          <Text style={s.tiny}>JPG, PNG or WEBP.</Text>
+        </View>
+      </View>
+
+      <View style={{ gap: 14 }}>
+        <TextField label="Full name" value={fullName} editable={!saving} onChangeText={value => { setFullName(value); setSaved(false) }} autoComplete="name" maxLength={255} />
+        <View style={{ gap: 6 }}>
+          <TextField label="Email" value={email} editable={false} />
+          <Text style={s.tiny}>
+            Email changes require verification.{' '}
+            <Text style={s.inlineLink} onPress={onManageAccount} accessibilityRole="link">Manage email and account</Text>
+          </Text>
+        </View>
+      </View>
+
+      <View style={s.saveRow}>
+        <Button label="Save changes" icon="save-outline" loading={saving} onPress={save} />
+        {saved ? (
+          <View style={s.savedTag} accessibilityLiveRegion="polite">
+            <Ionicons name="checkmark-circle-outline" size={16} color="#059669" />
+            <Text style={s.savedText}>Saved.</Text>
+          </View>
+        ) : null}
+      </View>
     </View>
   )
 }
 
-export default function HolderProfile() {
-  const router = useRouter()
-  const [profile, setProfile] = useState(PROFILE_DEFAULTS)
-  const [editing, setEditing] = useState(false)
-  const [focusedField, setFocusedField] = useState<string | null>(null)
-  const [toast, setToast] = useState<string | null>(null)
+// ── Security ──────────────────────────────────────────────────────────────
 
-  const showToast = (message: string) => {
-    setToast(message)
-    setTimeout(() => setToast(null), 3000)
-  }
-
-  const inputStyle = (key: string) => [
-    s.input,
-    focusedField === key && s.inputFocused,
-  ]
-
-  const updateField = (key: keyof typeof PROFILE_DEFAULTS, value: string) => {
-    setProfile(current => ({ ...current, [key]: value }))
-  }
-
+function SecurityRow({ icon, title, subtitle, right }: { icon: IconName; title: string; subtitle: string; right?: React.ReactNode }) {
   return (
-    <SafeAreaView style={s.safe}>
-      <ScrollView contentContainerStyle={s.scroll} showsVerticalScrollIndicator={false}>
-        <View style={s.header}>
-          <Text style={s.eyebrow}>ACCOUNT</Text>
-          <Text style={s.title}>Profile & Settings</Text>
-          <Text style={s.subtitle}>Manage your profile information and certificate identity.</Text>
-        </View>
-
-        {toast && (
-          <View style={s.toast}>
-            <Ionicons name="checkmark-circle" size={15} color={Brand.success} />
-            <Text style={s.toastText}>{toast}</Text>
-          </View>
-        )}
-
-        <View style={s.card}>
-          <View style={s.cardHeader}>
-            <View>
-              <Text style={s.cardTitle}>Your profile</Text>
-              <Text style={s.cardSub}>This is how you appear on your digital certificates.</Text>
-            </View>
-            {!editing && (
-              <TouchableOpacity style={s.editButton} onPress={() => setEditing(true)} activeOpacity={0.8}>
-                <Ionicons name="create-outline" size={14} color={Brand.blue} />
-                <Text style={s.editButtonText}>Edit</Text>
-              </TouchableOpacity>
-            )}
-          </View>
-
-          <View style={s.avatarRow}>
-            <View style={s.avatar}>
-              <Text style={s.avatarText}>{initials(profile.name)}</Text>
-            </View>
-            <View>
-              <Text style={s.avatarName}>{profile.name}</Text>
-              <View style={s.rolePill}>
-                <Ionicons name="school-outline" size={12} color={Brand.blue} />
-                <Text style={s.rolePillText}>Certificate holder</Text>
-              </View>
-            </View>
-          </View>
-
-          <View style={s.divider} />
-
-          {editing ? (
-            <View>
-              <Field label="Full name">
-                <TextInput value={profile.name} onChangeText={value => updateField('name', value)} style={inputStyle('name')} onFocus={() => setFocusedField('name')} onBlur={() => setFocusedField(null)} />
-              </Field>
-              <Field label="Email">
-                <TextInput value={profile.email} onChangeText={value => updateField('email', value)} style={inputStyle('email')} keyboardType="email-address" autoCapitalize="none" onFocus={() => setFocusedField('email')} onBlur={() => setFocusedField(null)} />
-              </Field>
-              <Field label="Phone">
-                <TextInput value={profile.phone} onChangeText={value => updateField('phone', value)} style={inputStyle('phone')} keyboardType="phone-pad" onFocus={() => setFocusedField('phone')} onBlur={() => setFocusedField(null)} />
-              </Field>
-              <Field label="Location">
-                <TextInput value={profile.location} onChangeText={value => updateField('location', value)} style={inputStyle('location')} onFocus={() => setFocusedField('location')} onBlur={() => setFocusedField(null)} />
-              </Field>
-              <Field label="Bio">
-                <TextInput value={profile.bio} onChangeText={value => updateField('bio', value)} style={[inputStyle('bio'), s.bioInput]} multiline onFocus={() => setFocusedField('bio')} onBlur={() => setFocusedField(null)} />
-              </Field>
-
-              <View style={s.divider} />
-              <View style={s.actionRow}>
-                <TouchableOpacity style={s.btnPrimary} onPress={() => { setEditing(false); showToast('Profile saved.') }} activeOpacity={0.85}>
-                  <Ionicons name="checkmark" size={14} color="white" />
-                  <Text style={s.btnPrimaryText}>Save changes</Text>
-                </TouchableOpacity>
-                <TouchableOpacity style={s.btnGhost} onPress={() => setEditing(false)} activeOpacity={0.8}>
-                  <Ionicons name="close" size={14} color={Brand.navy} />
-                  <Text style={s.btnGhostText}>Cancel</Text>
-                </TouchableOpacity>
-              </View>
-            </View>
-          ) : (
-            <View>
-              <Detail icon="person-outline" label="Full name" value={profile.name} />
-              <Detail icon="mail-outline" label="Email" value={profile.email} />
-              <Detail icon="call-outline" label="Phone" value={profile.phone} />
-              <Detail icon="location-outline" label="Location" value={profile.location} />
-              <Detail icon="document-text-outline" label="Bio" value={profile.bio} last />
-            </View>
-          )}
-        </View>
-
-        <View style={s.dangerCard}>
-          <View style={s.dangerIconBox}>
-            <Ionicons name="log-out-outline" size={16} color={Brand.danger} />
-          </View>
-          <View style={s.dangerContent}>
-            <Text style={s.dangerTitle}>Log out</Text>
-            <Text style={s.dangerSub}>Return to the CertifyVault landing page.</Text>
-          </View>
-          <TouchableOpacity
-            style={s.dangerButton}
-            onPress={() => router.replace('/(auth)/sign-in')}
-            activeOpacity={0.8}
-          >
-            <Text style={s.dangerButtonText}>Log out</Text>
-          </TouchableOpacity>
-        </View>
-      </ScrollView>
-    </SafeAreaView>
+    <View style={s.securityRow}>
+      <View style={s.rowIcon}><Ionicons name={icon} size={16} color={SUBTLE} /></View>
+      <View style={{ flex: 1 }}>
+        <Text style={s.rowTitle}>{title}</Text>
+        <Text style={s.rowSub}>{subtitle}</Text>
+      </View>
+      {right}
+    </View>
   )
 }
 
-function Detail({ icon, label, value, last = false }: { icon: IconName; label: string; value: string; last?: boolean }) {
+function SecuritySection({ onManageAccount }: { onManageAccount: () => void }) {
+  const signOutAndExit = useSignOutAndExit()
+  const later = useMockTimers()
+  const [passkeys, setPasskeys] = useState<PasskeyRecord[]>(INITIAL_PASSKEYS)
+  const [deviceName, setDeviceName] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [notice, setNotice] = useState('')
+  const [revokeTarget, setRevokeTarget] = useState<PasskeyRecord | null>(null)
+  const [confirmAll, setConfirmAll] = useState(false)
+  const hasActive = passkeys.some(passkey => passkey.revokedAt === null)
+
+  const register = () => {
+    setBusy(true)
+    setNotice('')
+    later(() => {
+      const now = new Date().toISOString()
+      setPasskeys(current => [{ id: Date.now(), deviceName: deviceName.trim() || null, createdAt: now, lastUsedAt: null, revokedAt: null }, ...current])
+      setDeviceName('')
+      setNotice('Passkey registered. You can now use it for an additional account verification step.')
+      setBusy(false)
+    }, 900)
+  }
+
+  const verify = () => {
+    setBusy(true)
+    setNotice('')
+    later(() => {
+      const now = new Date().toISOString()
+      setPasskeys(current => {
+        const index = current.findIndex(passkey => passkey.revokedAt === null)
+        return current.map((passkey, i) => i === index ? { ...passkey, lastUsedAt: now } : passkey)
+      })
+      setNotice('Passkey verification succeeded.')
+      setBusy(false)
+    }, 900)
+  }
+
+  const revoke = () => {
+    const target = revokeTarget
+    setRevokeTarget(null)
+    if (!target) return
+    setBusy(true)
+    setNotice('')
+    later(() => {
+      setPasskeys(current => current.map(passkey => passkey.id === target.id ? { ...passkey, revokedAt: new Date().toISOString() } : passkey))
+      setNotice('Passkey revoked.')
+      setBusy(false)
+    }, 500)
+  }
+
   return (
-    <View style={[s.detail, last && s.detailLast]}>
-      <View style={s.detailIcon}><Ionicons name={icon} size={15} color={Brand.navy} style={{ opacity: 0.45 }} /></View>
-      <View style={s.detailContent}><Text style={s.fieldLabel}>{label}</Text><Text style={s.detailText}>{value}</Text></View>
+    <View style={{ marginTop: 16 }}>
+      {notice ? <View style={{ marginBottom: 14 }}><Banner tone="success">{notice}</Banner></View> : null}
+
+      <SecurityRow
+        icon="shield-checkmark-outline"
+        title="Password and two-factor authentication"
+        subtitle="Manage secure sign-in settings through Clerk."
+        right={<Pressable onPress={onManageAccount} accessibilityRole="button" hitSlop={8}><Text style={s.manage}>Manage</Text></Pressable>}
+      />
+
+      <View style={s.box}>
+        <View style={{ flexDirection: 'row', gap: 12, alignItems: 'center' }}>
+          <View style={s.rowIcon}><Ionicons name="key-outline" size={16} color={SUBTLE} /></View>
+          <View style={{ flex: 1 }}>
+            <Text style={s.rowTitle}>Add a passkey</Text>
+            <Text style={s.rowSub}>Use a device screen lock, biometric check, or security key to register.</Text>
+          </View>
+        </View>
+        <View style={{ marginTop: 14 }}>
+          <TextField label="Device label (optional)" value={deviceName} onChangeText={setDeviceName} maxLength={100} placeholder="e.g. Personal laptop" />
+        </View>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 14 }}>
+          <Button label="Register passkey" loading={busy} onPress={register} />
+          <Button label="Verify with passkey" icon="shield-checkmark-outline" variant="outline" disabled={busy || !hasActive} onPress={verify} />
+        </View>
+      </View>
+
+      <View style={s.listBox}>
+        <View style={s.listHead}><Text style={s.rowTitle}>Registered passkeys</Text></View>
+        {busy && passkeys.length === 0 ? (
+          <View style={{ padding: 28, alignItems: 'center' }}><ActivityIndicator color={H.brand} /></View>
+        ) : passkeys.length === 0 ? (
+          <Text style={s.emptyText}>No passkeys registered.</Text>
+        ) : passkeys.map((passkey, index) => (
+          <View key={passkey.id} style={[s.passkey, index > 0 && { borderTopWidth: 1, borderTopColor: FIELD_BORDER }]}>
+            <Text style={s.passkeyName}>{passkey.deviceName || 'Unnamed passkey'}</Text>
+            <Text style={s.rowSub}>
+              Added {formatDateTime(passkey.createdAt)}
+              {passkey.lastUsedAt ? ` · Last used ${formatDateTime(passkey.lastUsedAt)}` : ''}
+            </Text>
+            <View style={{ marginTop: 10, alignSelf: 'flex-start' }}>
+              {passkey.revokedAt ? (
+                <View style={s.revokedTag}><Text style={s.revokedText}>Revoked</Text></View>
+              ) : (
+                <Button label="Revoke" icon="trash-outline" variant="dangerOutline" small disabled={busy} onPress={() => setRevokeTarget(passkey)} />
+              )}
+            </View>
+          </View>
+        ))}
+      </View>
+
+      <Text style={s.recovery}>
+        If you lose all registered passkeys, recover access through your account provider and revoke lost authenticators here. Passkeys do not replace account recovery.
+      </Text>
+
+      <View style={s.dangerBox}>
+        <View style={{ flexDirection: 'row', gap: 12, alignItems: 'center', flex: 1 }}>
+          <View style={[s.rowIcon, { borderColor: '#FECDD3' }]}><Ionicons name="log-out-outline" size={16} color="#E11D48" /></View>
+          <View style={{ flex: 1 }}>
+            <Text style={[s.rowTitle, { color: H.roseDark }]}>Log out of all devices</Text>
+            <Text style={[s.rowSub, { color: '#E11D48' }]}>End every active Clerk session.</Text>
+          </View>
+        </View>
+        <Button label="Log out all" variant="danger" small disabled={busy} onPress={() => setConfirmAll(true)} />
+      </View>
+
+      <ConfirmModal
+        visible={!!revokeTarget}
+        title="Revoke this passkey?"
+        message={`${revokeTarget?.deviceName || 'This passkey'} will no longer be accepted for account verification.`}
+        confirmLabel="Revoke"
+        onCancel={() => setRevokeTarget(null)}
+        onConfirm={revoke}
+      />
+      <ConfirmModal
+        visible={confirmAll}
+        title="Log out of all devices?"
+        message="Every active session will end, including this one. You'll need to sign in again on each device."
+        confirmLabel="Log out all"
+        onCancel={() => setConfirmAll(false)}
+        onConfirm={() => { setConfirmAll(false); void signOutAndExit() }}
+      />
     </View>
   )
 }
 
 const s = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: Brand.bg2 },
-  scroll: { padding: 20, gap: 16, paddingBottom: 40 },
-  header: { gap: 4 },
-  eyebrow: { fontSize: 11, fontWeight: '700', letterSpacing: 1.5, color: Brand.blue },
-  title: { fontSize: 26, fontWeight: '800', color: Brand.navy, letterSpacing: -0.5 },
-  subtitle: { fontSize: 13, color: Brand.navy, opacity: 0.5, lineHeight: 20 },
-  toast: { flexDirection: 'row', alignItems: 'center', gap: 8, padding: 12, borderRadius: 14, backgroundColor: 'rgba(22,163,74,0.08)', borderWidth: 1, borderColor: 'rgba(22,163,74,0.2)' },
-  toastText: { fontSize: 13, fontWeight: '600', color: Brand.success },
-  card: { backgroundColor: 'white', borderRadius: 20, borderWidth: 1, borderColor: Brand.bg4, padding: 20 },
-  cardHeader: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12 },
-  cardTitle: { fontSize: 15, fontWeight: '700', color: Brand.navy, marginBottom: 2 },
-  cardSub: { fontSize: 12, color: Brand.navy, opacity: 0.45 },
-  editButton: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 11, paddingVertical: 7, borderRadius: 10, borderWidth: 1, borderColor: Brand.lightBlue2, backgroundColor: Brand.lightBlue },
-  editButtonText: { fontSize: 12, fontWeight: '600', color: Brand.blue },
-  avatarRow: { flexDirection: 'row', alignItems: 'center', gap: 14, marginTop: 18, marginBottom: 4 },
-  avatar: { width: 68, height: 68, borderRadius: 34, backgroundColor: Brand.navy, alignItems: 'center', justifyContent: 'center' },
-  avatarText: { fontSize: 24, fontWeight: '800', color: 'white' },
-  avatarName: { fontSize: 16, fontWeight: '700', color: Brand.navy, marginBottom: 7 },
-  rolePill: { alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 20, backgroundColor: Brand.lightBlue },
-  rolePillText: { fontSize: 11, fontWeight: '700', color: Brand.blue },
-  divider: { height: 1, backgroundColor: Brand.bg4, marginVertical: 16 },
-  fieldWrap: { marginBottom: 14 },
-  fieldLabel: { fontSize: 12, fontWeight: '600', color: Brand.navy, opacity: 0.55, marginBottom: 6 },
-  input: { paddingHorizontal: 14, paddingVertical: 12, borderRadius: 12, borderWidth: 1.5, borderColor: Brand.bg5, fontSize: 14, color: Brand.navy, backgroundColor: 'white' },
-  inputFocused: { borderColor: Brand.blue, shadowColor: Brand.blue, shadowOffset: { width: 0, height: 0 }, shadowOpacity: 0.1, shadowRadius: 4, elevation: 1 },
-  bioInput: { minHeight: 76, textAlignVertical: 'top' },
-  actionRow: { flexDirection: 'row', gap: 10 },
-  btnPrimary: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 11, paddingHorizontal: 18, borderRadius: 12, backgroundColor: Brand.blue },
-  btnPrimaryText: { fontSize: 13, fontWeight: '700', color: 'white' },
-  btnGhost: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 11, paddingHorizontal: 18, borderRadius: 12, borderWidth: 1.5, borderColor: Brand.bg5, backgroundColor: 'white' },
-  btnGhostText: { fontSize: 13, fontWeight: '600', color: Brand.navy },
-  detail: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: Brand.bg4 },
-  detailLast: { borderBottomWidth: 0 },
-  detailIcon: { width: 32, height: 32, borderRadius: 8, backgroundColor: Brand.bg2, borderWidth: 1, borderColor: Brand.bg4, alignItems: 'center', justifyContent: 'center' },
-  detailContent: { flex: 1 },
-  detailText: { fontSize: 14, color: Brand.navy },
-  dangerCard: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 16, borderRadius: 16, backgroundColor: 'rgba(220,38,38,0.05)', borderWidth: 1, borderColor: 'rgba(220,38,38,0.15)' },
-  dangerIconBox: { width: 34, height: 34, borderRadius: 9, backgroundColor: 'white', borderWidth: 1, borderColor: 'rgba(220,38,38,0.2)', alignItems: 'center', justifyContent: 'center' },
-  dangerContent: { flex: 1 },
-  dangerTitle: { fontSize: 13, fontWeight: '600', color: Brand.danger },
-  dangerSub: { fontSize: 11, color: Brand.danger, opacity: 0.65, marginTop: 1 },
-  dangerButton: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 9, borderWidth: 1, borderColor: 'rgba(220,38,38,0.2)', backgroundColor: 'white' },
-  dangerButtonText: { fontSize: 12, fontWeight: '600', color: Brand.danger },
+  headerCard: { borderRadius: 24, borderWidth: 1, borderColor: SLATE[200], backgroundColor: '#FFFFFF', paddingHorizontal: 20, paddingVertical: 16 },
+  eyebrow: { fontSize: 11.5, fontWeight: '600', letterSpacing: 2.4, color: SKY[600] },
+  headerTitle: { marginTop: 4, fontSize: 23, fontWeight: '700', color: SLATE[900], letterSpacing: -0.3 },
+  headerSub: { marginTop: 4, fontSize: 14, color: SLATE[600] },
+  panel: { borderRadius: 24, borderWidth: 1, borderColor: SLATE[200], backgroundColor: '#FFFFFF', padding: 18 },
+  panelTitle: { fontSize: 16, fontWeight: '600', color: SLATE[900] },
+  panelSub: { marginTop: 2, fontSize: 14, color: SLATE[500] },
+  body: { fontSize: 14, color: H.text2, lineHeight: 20 },
+  avatarRow: { flexDirection: 'row', alignItems: 'center', gap: 16, marginBottom: 20 },
+  avatar: { width: 64, height: 64, borderRadius: 32, backgroundColor: H.brand, alignItems: 'center', justifyContent: 'center', overflow: 'hidden', elevation: 3, shadowColor: H.brand, shadowOpacity: 0.35, shadowRadius: 8, shadowOffset: { width: 0, height: 4 } },
+  avatarImg: { width: '100%', height: '100%' },
+  avatarText: { fontSize: 20, fontWeight: '700', color: '#FFFFFF' },
+  uploadBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, borderRadius: 8, borderWidth: 1, borderColor: SKY[200], backgroundColor: SKY[50], paddingHorizontal: 12, paddingVertical: 8 },
+  uploadText: { fontSize: 13, fontWeight: '600', color: SKY[700] },
+  removeBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 6, paddingVertical: 8 },
+  removeText: { fontSize: 13, fontWeight: '600', color: SLATE[500] },
+  tiny: { fontSize: 12, color: SLATE[400], lineHeight: 17 },
+  inlineLink: { fontWeight: '600', color: SKY[700] },
+  saveRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 12, marginTop: 20, paddingTop: 16, borderTopWidth: 1, borderTopColor: SLATE[200] },
+  savedTag: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  savedText: { fontSize: 14, fontWeight: '500', color: '#059669' },
+  securityRow: { flexDirection: 'row', alignItems: 'center', gap: 12, borderRadius: 11, borderWidth: 1, borderColor: FIELD_BORDER, backgroundColor: FIELD_BG, padding: 14, marginBottom: 12 },
+  rowIcon: { width: 34, height: 34, borderRadius: 8, borderWidth: 1, borderColor: FIELD_BORDER, backgroundColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center' },
+  rowTitle: { fontSize: 13.5, fontWeight: '600', color: SLATE[900] },
+  rowSub: { marginTop: 2, fontSize: 12, color: SUBTLE, lineHeight: 17 },
+  manage: { fontSize: 13, fontWeight: '600', color: SKY[700] },
+  box: { borderRadius: 11, borderWidth: 1, borderColor: FIELD_BORDER, backgroundColor: FIELD_BG, padding: 14, marginBottom: 12 },
+  listBox: { borderRadius: 11, borderWidth: 1, borderColor: FIELD_BORDER, overflow: 'hidden', marginBottom: 12 },
+  listHead: { backgroundColor: FIELD_BG, borderBottomWidth: 1, borderBottomColor: FIELD_BORDER, paddingHorizontal: 14, paddingVertical: 12 },
+  emptyText: { padding: 24, textAlign: 'center', fontSize: 14, color: H.muted2 },
+  passkey: { padding: 14 },
+  passkeyName: { fontSize: 13.5, fontWeight: '600', color: SLATE[900] },
+  revokedTag: { borderRadius: 999, backgroundColor: SLATE[100], paddingHorizontal: 12, paddingVertical: 4 },
+  revokedText: { fontSize: 12, color: SLATE[500] },
+  recovery: { fontSize: 12, lineHeight: 20, color: H.muted2, marginBottom: 16 },
+  dangerBox: { flexDirection: 'row', alignItems: 'center', gap: 12, borderRadius: 12, borderWidth: 1, borderColor: '#FECDD3', backgroundColor: H.roseBg, padding: 14, flexWrap: 'wrap' },
 })
