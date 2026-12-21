@@ -1,22 +1,28 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as Ed25519Multikey from "@digitalbazaar/ed25519-multikey";
+import { generateKeyPairSync, sign } from "node:crypto";
 import {
   createSignedAcademicCredential,
   verifySignedW3cCredential,
 } from "./w3c-credential.service.js";
+import { setSigningProviderForTests } from "./kms-signing.service.js";
+
+process.env.NODE_ENV = "test";
 
 test("W3C academic credentials use a verifiable EdDSA RDFc Data Integrity proof", async () => {
-  const originalConfig = process.env.VC_ISSUER_KEYS_JSON;
-  const keyPair = await Ed25519Multikey.generate();
-  const exported = await keyPair.export({ publicKey: true, secretKey: true });
+  const { privateKey, publicKey } = generateKeyPairSync("ed25519");
+  const pem = publicKey.export({ type: "spki", format: "pem" }).toString();
+  const jwk = publicKey.export({ format: "jwk" });
+  const multikey = await Ed25519Multikey.fromJwk({ jwk, secretKey: false });
+  const exported = await multikey.export({ publicKey: true });
   assert.ok(exported.publicKeyMultibase);
-  assert.ok(exported.secretKeyMultibase);
-  process.env.VC_ISSUER_KEYS_JSON = JSON.stringify({
-    "42": {
-      publicKeyMultibase: exported.publicKeyMultibase,
-      secretKeyMultibase: exported.secretKeyMultibase,
-    },
+  process.env.KMS_TEST_ISSUER_ID = "42";
+  process.env.KMS_TEST_KEY_VERSION_RESOURCE_NAME =
+    "projects/test/locations/asia-south1/keyRings/test/cryptoKeys/test/cryptoKeyVersions/1";
+  setSigningProviderForTests({
+    sign: async (_name, data) => sign(null, Buffer.from(data), privateKey),
+    getPublicKey: async () => pem,
   });
 
   try {
@@ -49,10 +55,8 @@ test("W3C academic credentials use a verifiable EdDSA RDFc Data Integrity proof"
     (subject as Record<string, unknown>).title = "Modified title";
     assert.equal(await verifySignedW3cCredential(modified), false);
   } finally {
-    if (originalConfig === undefined) {
-      delete process.env.VC_ISSUER_KEYS_JSON;
-    } else {
-      process.env.VC_ISSUER_KEYS_JSON = originalConfig;
-    }
+    setSigningProviderForTests(null);
+    delete process.env.KMS_TEST_ISSUER_ID;
+    delete process.env.KMS_TEST_KEY_VERSION_RESOURCE_NAME;
   }
 });

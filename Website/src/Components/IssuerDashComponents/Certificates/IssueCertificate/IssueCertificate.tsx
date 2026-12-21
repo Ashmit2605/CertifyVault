@@ -17,12 +17,10 @@ import {
   downloadCertificate,
   issueCertificate,
   createBulkImportJob,
-  createIssuerRecipient,
   getBulkImportJob,
   listActiveBulkImportJobs,
   queueIssuerClaimInvitation,
   retryRegistration,
-  verifyIssuerRecipientContact,
   type BulkImportJob,
   type CertificateIssueInput,
   type CertificateRecord,
@@ -384,24 +382,22 @@ export default function IssueCertificate() {
       const token = await getToken();
       if (!token) throw new Error("Your secure session is unavailable.");
       const email = recipientEmail.trim() || null;
-      const recipient = await createIssuerRecipient(token, {
-        recipientName: form.studentName,
-        email,
-        institutionReference: recipientReference.trim() || null,
-      });
-      if (email && confirmRecipientEmail) {
-        await verifyIssuerRecipientContact(
-          token,
-          recipient.id,
-          "Issuer confirmed this recipient email against institution-held records before issuing the credential.",
-        );
-      }
       const certificate = await issueCertificate(token, {
         ...form,
         certificateType: "degree",
         title: selectedTemplate?.templateName ?? form.title,
         course: selectedTemplate?.templateName ?? form.course,
-        recipientId: recipient.id,
+        recipientDetails: {
+          email,
+          institutionReference: recipientReference.trim() || null,
+          contactVerified: Boolean(email && confirmRecipientEmail),
+          ...(email && confirmRecipientEmail
+            ? {
+                contactVerificationEvidence:
+                  "Issuer confirmed this recipient email against institution-held records before issuing the credential.",
+              }
+            : {}),
+        },
       });
       setIssued(certificate);
     } catch (issueError) {

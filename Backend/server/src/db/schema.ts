@@ -1,12 +1,14 @@
 
 import {
   boolean,
+  check,
   date,
   integer,
   index,
   jsonb,
   pgEnum,
   pgTable,
+  pgSequence,
   serial,
   text,
   timestamp,
@@ -90,6 +92,12 @@ export const templateAssetType = pgEnum("template_asset_type", [
   "image",
 ]);
 
+export const issuerSigningKeyStatus = pgEnum("issuer_signing_key_status", [
+  "active",
+  "rotated",
+  "retired",
+]);
+
 export const invitationDeliveryStatus = pgEnum("invitation_delivery_status", [
   "queued",
   "sending",
@@ -97,6 +105,27 @@ export const invitationDeliveryStatus = pgEnum("invitation_delivery_status", [
   "retry",
   "failed",
 ]);
+
+export const issueType = pgEnum("issue_type", [
+  "INCORRECT_INFORMATION",
+  "NAME_CHANGE",
+  "MISSING_CREDENTIAL_DETAIL",
+  "CERTIFICATE_NOT_ACCESSIBLE",
+  "OTHER",
+]);
+
+export const issueStatus = pgEnum("issue_status", [
+  "NEW",
+  "UNDER_REVIEW",
+  "RESOLVED",
+  "DECLINED",
+]);
+
+export const issuePriority = pgEnum("issue_priority", ["HIGH", "NORMAL"]);
+
+export const issueReferenceSequence = pgSequence("issue_reference_seq", {
+  startWith: 2048,
+});
 
 export const users = pgTable("users", {
   id: serial("id").primaryKey(),
@@ -115,6 +144,25 @@ export const users = pgTable("users", {
     .notNull()
     .defaultNow(),
 });
+
+export const issuerSigningKeys = pgTable("issuer_signing_keys", {
+  id: serial("id").primaryKey(),
+  issuerId: integer("issuer_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  keyResourceName: text("key_resource_name").notNull(),
+  keyVersionResourceName: text("key_version_resource_name").notNull().unique(),
+  algorithm: varchar("algorithm", { length: 64 }).notNull().default("EC_SIGN_ED25519"),
+  publicKey: text("public_key"),
+  publicKeyMultibase: text("public_key_multibase"),
+  keyStatus: issuerSigningKeyStatus("key_status").notNull().default("active"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  index("issuer_signing_keys_issuer_idx").on(table.issuerId),
+  index("issuer_signing_keys_status_idx").on(table.keyStatus),
+  uniqueIndex("issuer_signing_keys_one_active_per_issuer_unique")
+    .on(table.issuerId)
+    .where(sql`key_status = 'active'`),
+]);
 
 export const documentTemplates = pgTable("document_templates", {
   id: serial("id").primaryKey(),
@@ -210,6 +258,77 @@ export const certificates = pgTable("certificates", {
   index("certificates_issuer_id_idx").on(table.issuerId),
   index("certificates_issuer_status_idx").on(table.issuerId, table.status),
   uniqueIndex("certificates_bulk_import_document_unique").on(table.bulkImportDocumentId),
+]);
+
+export const issues = pgTable("issues", {
+  id: serial("id").primaryKey(),
+  referenceNo: varchar("reference_no", { length: 24 })
+    .notNull()
+    .unique()
+    .default(sql`'ISS-' || lpad(nextval('issue_reference_seq')::text, 4, '0')`),
+  certificateRowId: integer("certificate_row_id")
+    .notNull()
+    .references(() => certificates.id),
+  holderId: integer("holder_id").notNull().references(() => users.id),
+  issuerId: integer("issuer_id").notNull().references(() => users.id),
+  issueType: issueType("issue_type").notNull(),
+  description: varchar("description", { length: 500 }).notNull(),
+  status: issueStatus("status").notNull().default("NEW"),
+  priority: issuePriority("priority").notNull().default("NORMAL"),
+  createdAt: timestamp("created_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+}, (table) => [
+  index("issues_holder_created_idx").on(table.holderId, table.createdAt),
+  index("issues_issuer_created_idx").on(table.issuerId, table.createdAt),
+  index("issues_issuer_status_created_idx").on(
+    table.issuerId,
+    table.status,
+    table.createdAt,
+  ),
+  index("issues_certificate_type_status_idx").on(
+    table.certificateRowId,
+    table.issueType,
+    table.status,
+  ),
+]);
+
+export const issueAttachments = pgTable("issue_attachments", {
+  id: serial("id").primaryKey(),
+  issueId: integer("issue_id")
+    .notNull()
+    .references(() => issues.id, { onDelete: "cascade" }),
+  storageKey: text("storage_key").notNull().unique(),
+  fileName: varchar("file_name", { length: 255 }).notNull(),
+  mimeType: varchar("mime_type", { length: 100 }).notNull(),
+  size: integer("size").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+}, (table) => [
+  index("issue_attachments_issue_idx").on(table.issueId),
+  check(
+    "issue_attachments_size_check",
+    sql`${table.size} > 0 AND ${table.size} <= 10485760`,
+  ),
+]);
+
+export const issueActivities = pgTable("issue_activities", {
+  id: serial("id").primaryKey(),
+  issueId: integer("issue_id")
+    .notNull()
+    .references(() => issues.id, { onDelete: "cascade" }),
+  label: varchar("label", { length: 120 }).notNull(),
+  note: varchar("note", { length: 500 }),
+  actorId: integer("actor_id").notNull().references(() => users.id),
+  createdAt: timestamp("created_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+}, (table) => [
+  index("issue_activities_issue_created_idx").on(table.issueId, table.createdAt),
 ]);
 
 export const recipientRecords = pgTable("recipient_records", {

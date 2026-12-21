@@ -40,6 +40,12 @@ export interface CertificateIssueInput {
   issueDate: string;
   expiryDate: string | null;
   recipientId?: number | null;
+  recipientDetails?: {
+    email: string | null;
+    institutionReference: string | null;
+    contactVerified: boolean;
+    contactVerificationEvidence?: string;
+  };
   templateId?: number | null;
   templateVersionId?: number | null;
   templateValues?: Record<string, string>;
