@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   CircleAlert,
   Eye,
+  History,
   Loader2,
   Mail,
   Plus,
@@ -12,6 +13,7 @@ import {
   ShieldCheck,
   Users,
   X,
+  RotateCcw,
 } from "lucide-react";
 import {
   downloadCertificate,
@@ -19,6 +21,7 @@ import {
 import {
   createIssuerRecipientRecord,
   attestAndInviteBulkImport,
+  getIssuerClaimInvitationStatus,
   listIssuerRecipientCertificateGroups,
   listIssuerRecipients,
   queueIssuerClaimInvitation,
@@ -26,6 +29,8 @@ import {
   type IssuerBulkCertificate,
   type IssuerCertificateRecipient,
   type IssuerRecipient,
+  type ClaimInvitationDetails,
+  type InvitationLifecycleStatus,
 } from "../../../utils/issuerLifecycleApi";
 
 type RecipientFilter = "all" | "attested" | "pending" | "no-email";
@@ -39,6 +44,40 @@ type BulkImportGroup = {
 
 const inputClassName =
   "mt-1.5 w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-3 text-sm text-navy outline-none transition focus:border-brand focus:bg-white focus:ring-4 focus:ring-brand/10";
+
+const invitationStatusLabels: Record<InvitationLifecycleStatus, string> = {
+  not_invited: "Not invited",
+  pending: "Pending",
+  invitation_sent: "Invitation sent",
+  claimed: "Claimed",
+  expired: "Expired",
+  failed: "Failed",
+  revoked: "Revoked",
+};
+
+function getInvitationCounts(certificates: IssuerCertificateRecipient[]) {
+  const eligible = certificates.filter((certificate) => certificate.email && certificate.recipientId);
+  const counts = eligible.reduce(
+    (counts, certificate) => {
+      counts[certificate.invitation.status] += 1;
+      return counts;
+    },
+    {
+      not_invited: 0,
+      pending: 0,
+      invitation_sent: 0,
+      claimed: 0,
+      expired: 0,
+      failed: 0,
+      revoked: 0,
+    } satisfies Record<InvitationLifecycleStatus, number>,
+  );
+  return {
+    ...counts,
+    eligible: eligible.length,
+    notEligibleWithoutEmail: certificates.length - eligible.length,
+  };
+}
 
 export default function IssuerRecipients() {
   const { getToken } = useAuth();
@@ -60,6 +99,10 @@ export default function IssuerRecipients() {
   const [showAddModal, setShowAddModal] = useState(false);
   const [attestingRecipient, setAttestingRecipient] = useState<IssuerRecipient | null>(null);
   const [viewingCertificate, setViewingCertificate] = useState<IssuerCertificateRecipient | null>(null);
+  const [invitationDetails, setInvitationDetails] = useState<ClaimInvitationDetails | null>(null);
+  const [invitationHistoryLoading, setInvitationHistoryLoading] = useState(false);
+  const [invitationHistoryError, setInvitationHistoryError] = useState("");
+  const [resendConfirmation, setResendConfirmation] = useState<IssuerCertificateRecipient | null>(null);
   const [certificatePreviewUrl, setCertificatePreviewUrl] = useState<string | null>(null);
   const [previewBusy, setPreviewBusy] = useState(false);
   const [previewError, setPreviewError] = useState("");
@@ -272,7 +315,10 @@ export default function IssuerRecipients() {
       setAttestingBulkJob(null);
       setNotice(
         `Attested ${result.attestedRecipients} recipient email(s); queued ${result.queuedInvitations} invitation(s). ` +
-        `${result.invitationAlreadyHandled} invitation(s) already queued or sent, ${result.alreadyClaimed} already claimed, ` +
+        `${result.invitationCounts.invited} delivered and valid, ${result.invitationCounts.pending} pending ` +
+        `(${result.pendingByDeliveryStatus.queued} queued, ${result.pendingByDeliveryStatus.sending} sending, ${result.pendingByDeliveryStatus.retry} retrying), ` +
+        `${result.invitationCounts.claimed} claimed, ${result.invitationCounts.expired} expired, ` +
+        `${result.invitationCounts.failed} failed, ${result.invitationCounts.notInvited} not invited. ` +
         `${result.skippedWithoutEmail} missing email, ${result.skippedNotIssued} not yet issued.`,
       );
       await loadRecipients();
@@ -283,15 +329,56 @@ export default function IssuerRecipients() {
     }
   };
 
-  const sendIndividualInvitation = async (certificate: IssuerCertificateRecipient) => {
+  const loadInvitationDetails = async (certificateId: string) => {
+    setInvitationHistoryLoading(true);
+    setInvitationHistoryError("");
+    try {
+      const token = await getToken();
+      if (!token) throw new Error("Your secure session is unavailable.");
+      const details = await getIssuerClaimInvitationStatus(token, certificateId);
+      setInvitationDetails(details);
+    } catch (historyError) {
+      setInvitationHistoryError(
+        historyError instanceof Error
+          ? historyError.message
+          : "Invitation history could not be loaded.",
+      );
+    } finally {
+      setInvitationHistoryLoading(false);
+    }
+  };
+
+  const openCertificateDetails = (certificate: IssuerCertificateRecipient) => {
+    setViewingCertificate(certificate);
+    setInvitationDetails(null);
+    void loadInvitationDetails(certificate.certificateId);
+  };
+
+  const sendIndividualInvitation = async (
+    certificate: IssuerCertificateRecipient,
+    intent: "send" | "resend",
+  ) => {
     setInvitingCertificate(certificate.certificateId);
     setError("");
     setNotice("");
     try {
       const token = await getToken();
       if (!token) throw new Error("Your secure session is unavailable.");
-      await queueIssuerClaimInvitation(token, certificate.certificateId);
-      setNotice(`Claim invitation queued for ${certificate.email}.`);
+      const result = await queueIssuerClaimInvitation(
+        token,
+        certificate.certificateId,
+        intent,
+      );
+      setNotice(
+        result.outcome === "already_pending"
+          ? `An invitation for ${certificate.email} is already pending.`
+          : `${intent === "resend" ? "New claim invitation" : "Claim invitation"} queued for ${certificate.email}.`,
+      );
+      setResendConfirmation(null);
+      await loadRecipients();
+      if (viewingCertificate?.certificateId === certificate.certificateId) {
+        await loadInvitationDetails(certificate.certificateId);
+      }
     } catch (inviteError) {
       setError(inviteError instanceof Error ? inviteError.message : "The claim invitation could not be queued.");
     } finally {
@@ -317,6 +404,8 @@ export default function IssuerRecipients() {
 
   const closeCertificatePreview = () => {
     setViewingCertificate(null);
+    setInvitationDetails(null);
+    setInvitationHistoryError("");
     setCertificatePreviewUrl(null);
     setPreviewError("");
   };
@@ -432,13 +521,22 @@ export default function IssuerRecipients() {
                     </p>
                     <p className="mt-1 text-xs text-slate-500">
                       {certificate.certificateId} · {certificate.status.replaceAll("_", " ")}
-                      {certificate.emailVerifiedAt ? " · Email attested" : ""}
+                      {certificate.emailVerifiedAt ? " · Email attested" : certificate.email ? " · Email not attested" : ""}
                     </p>
+                    <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
+                      <span className="text-slate-500">Invitation:</span>
+                      <InvitationStatusBadge status={certificate.invitation.status} />
+                      {certificate.invitation.resendCount > 0 && (
+                        <span className="text-slate-500">
+                          {certificate.invitation.resendCount} resend{certificate.invitation.resendCount === 1 ? "" : "s"}
+                        </span>
+                      )}
+                    </div>
                   </div>
                   <div className="flex shrink-0 flex-wrap gap-2">
                     <button
                       type="button"
-                      onClick={() => setViewingCertificate(certificate)}
+                      onClick={() => openCertificateDetails(certificate)}
                       className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
                     >
                       <Eye size={14} /> View certificate
@@ -460,15 +558,39 @@ export default function IssuerRecipients() {
                         <ShieldCheck size={14} /> Attest email
                       </button>
                     )}
-                    {certificate.email && certificate.emailVerifiedAt && (
+                    {certificate.email && certificate.recipientId && certificate.emailVerifiedAt &&
+                      certificate.invitation.status === "not_invited" && (
                       <button
                         type="button"
                         disabled={certificate.status !== "issued" || invitingCertificate === certificate.certificateId}
-                        onClick={() => void sendIndividualInvitation(certificate)}
+                        onClick={() => void sendIndividualInvitation(certificate, "send")}
                         className="inline-flex items-center gap-1.5 rounded-lg bg-brand px-3 py-2 text-xs font-semibold text-white hover:bg-brand/90 disabled:opacity-50"
                       >
                         <Send size={14} />
-                        {invitingCertificate === certificate.certificateId ? "Queueing…" : "Send claim invitation"}
+                        {invitingCertificate === certificate.certificateId ? "Queueing…" : "Send invitation"}
+                      </button>
+                    )}
+                    {certificate.email && certificate.recipientId && certificate.emailVerifiedAt &&
+                      certificate.invitation.status === "invitation_sent" && (
+                      <button
+                        type="button"
+                        disabled={invitingCertificate === certificate.certificateId}
+                        onClick={() => setResendConfirmation(certificate)}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-brand/20 bg-brand/5 px-3 py-2 text-xs font-semibold text-brand hover:bg-brand/10 disabled:opacity-50"
+                      >
+                        <RotateCcw size={14} /> Resend invitation
+                      </button>
+                    )}
+                    {certificate.email && certificate.recipientId && certificate.emailVerifiedAt &&
+                      ["expired", "failed", "revoked"].includes(certificate.invitation.status) && (
+                      <button
+                        type="button"
+                        disabled={invitingCertificate === certificate.certificateId}
+                        onClick={() => void sendIndividualInvitation(certificate, "resend")}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-brand/20 bg-brand/5 px-3 py-2 text-xs font-semibold text-brand hover:bg-brand/10 disabled:opacity-50"
+                      >
+                        <Send size={14} />
+                        {invitingCertificate === certificate.certificateId ? "Queueing…" : "Send new invitation"}
                       </button>
                     )}
                   </div>
@@ -508,13 +630,18 @@ export default function IssuerRecipients() {
             <p className="p-6 text-sm text-slate-500">No bulk imports match your search.</p>
           ) : (
             <div className="divide-y divide-slate-100">
-              {filteredBulkImportGroups.map((group) => (
+              {filteredBulkImportGroups.map((group) => {
+                const counts = getInvitationCounts(group.certificates);
+                return (
                 <article key={group.jobId} className="p-5">
                   <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                     <div>
                       <h4 className="font-semibold text-navy">Import #{group.jobId}</h4>
                       <p className="mt-1 text-sm text-slate-500">
                         {new Date(group.jobCreatedAt).toLocaleString()} · {group.certificates.length} successful certificate{group.certificates.length === 1 ? "" : "s"} · {group.jobStatus.replaceAll("_", " ")}
+                      </p>
+                      <p className="mt-2 text-xs text-slate-600">
+                        Invitation statistics ({counts.eligible} eligible): {counts.invitation_sent} delivered and valid · {counts.pending} pending · {counts.claimed} claimed · {counts.expired} expired · {counts.failed} failed · {counts.not_invited} not invited · {counts.revoked} revoked · {counts.notEligibleWithoutEmail} missing email
                       </p>
                     </div>
                     <button
@@ -556,7 +683,8 @@ export default function IssuerRecipients() {
                     )}
                   </div>
                 </article>
-              ))}
+                );
+              })}
             </div>
           )}
         </section>
@@ -823,13 +951,15 @@ export default function IssuerRecipients() {
               {filteredViewingBulkCertificates.length === 0 ? (
                 <p className="py-8 text-center text-sm text-slate-500">No certificates in this import match your search.</p>
               ) : (
-                <table className="w-full min-w-[760px] text-left text-sm">
+                <table className="w-full min-w-[1080px] text-left text-sm">
                   <thead className="sticky top-0 bg-slate-50 text-xs font-semibold uppercase tracking-wide text-slate-500">
                     <tr>
                       <th className="px-4 py-3">Recipient</th>
                       <th className="px-4 py-3">Email / attestation</th>
                       <th className="px-4 py-3">Certificate</th>
-                      <th className="px-4 py-3">Status</th>
+                      <th className="px-4 py-3">Issue status</th>
+                      <th className="px-4 py-3">Invitation</th>
+                      <th className="px-4 py-3">Action</th>
                       <th className="px-4 py-3 text-right">View</th>
                     </tr>
                   </thead>
@@ -847,10 +977,53 @@ export default function IssuerRecipients() {
                         </td>
                         <td className="px-4 py-3 text-slate-600">{certificate.title} · {certificate.certificateId}</td>
                         <td className="px-4 py-3 capitalize text-slate-600">{certificate.status.replaceAll("_", " ")}</td>
+                        <td className="px-4 py-3">
+                          <InvitationStatusBadge status={certificate.invitation.status} />
+                          {certificate.invitation.resendCount > 0 && (
+                            <span className="ml-2 whitespace-nowrap text-xs text-slate-500">
+                              {certificate.invitation.resendCount} resend{certificate.invitation.resendCount === 1 ? "" : "s"}
+                            </span>
+                          )}
+                        </td>
+                        <td className="px-4 py-3">
+                          {certificate.email && certificate.recipientId && certificate.emailVerifiedAt &&
+                            certificate.invitation.status === "not_invited" && (
+                            <button
+                              type="button"
+                              disabled={invitingCertificate === certificate.certificateId}
+                              onClick={() => void sendIndividualInvitation(certificate, "send")}
+                              className="whitespace-nowrap rounded-lg bg-brand px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-brand/90 disabled:opacity-50"
+                            >
+                              {invitingCertificate === certificate.certificateId ? "Queueing…" : "Send invitation"}
+                            </button>
+                          )}
+                          {certificate.email && certificate.recipientId && certificate.emailVerifiedAt &&
+                            certificate.invitation.status === "invitation_sent" && (
+                            <button
+                              type="button"
+                              disabled={invitingCertificate === certificate.certificateId}
+                              onClick={() => setResendConfirmation(certificate)}
+                              className="whitespace-nowrap rounded-lg border border-brand/20 bg-brand/5 px-2.5 py-1.5 text-xs font-semibold text-brand hover:bg-brand/10 disabled:opacity-50"
+                            >
+                              Resend invitation
+                            </button>
+                          )}
+                          {certificate.email && certificate.recipientId && certificate.emailVerifiedAt &&
+                            ["expired", "failed", "revoked"].includes(certificate.invitation.status) && (
+                            <button
+                              type="button"
+                              disabled={invitingCertificate === certificate.certificateId}
+                              onClick={() => void sendIndividualInvitation(certificate, "resend")}
+                              className="whitespace-nowrap rounded-lg border border-brand/20 bg-brand/5 px-2.5 py-1.5 text-xs font-semibold text-brand hover:bg-brand/10 disabled:opacity-50"
+                            >
+                              {invitingCertificate === certificate.certificateId ? "Queueing…" : "Send new invitation"}
+                            </button>
+                          )}
+                        </td>
                         <td className="px-4 py-3 text-right">
                           <button
                             type="button"
-                            onClick={() => setViewingCertificate(certificate)}
+                            onClick={() => openCertificateDetails(certificate)}
                             className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
                           >
                             <Eye size={13} /> View
@@ -871,7 +1044,7 @@ export default function IssuerRecipients() {
           className="fixed inset-0 z-[70] flex items-center justify-center bg-navy/45 p-4 backdrop-blur-sm"
           onMouseDown={(event) => { if (event.target === event.currentTarget) closeCertificatePreview(); }}
         >
-          <section role="dialog" aria-modal="true" aria-labelledby="issuer-certificate-title" className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-2xl">
+          <section role="dialog" aria-modal="true" aria-labelledby="issuer-certificate-title" className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl">
             <div className="flex items-start justify-between gap-4">
               <div>
                 <h2 id="issuer-certificate-title" className="text-xl font-bold text-navy">{viewingCertificate.title}</h2>
@@ -888,7 +1061,43 @@ export default function IssuerRecipients() {
               <div><dt className="text-slate-500">Email attestation</dt><dd className="mt-1 font-medium text-navy">{viewingCertificate.emailVerifiedAt ? "Attested" : viewingCertificate.email ? "Awaiting attestation" : "Email not provided"}</dd></div>
               <div><dt className="text-slate-500">Institution reference</dt><dd className="mt-1 font-medium text-navy">{viewingCertificate.institutionReference ?? "Not provided"}</dd></div>
               <div><dt className="text-slate-500">Issued</dt><dd className="mt-1 font-medium text-navy">{viewingCertificate.issuedAt ? new Date(viewingCertificate.issuedAt).toLocaleString() : "Not issued yet"}</dd></div>
+              <div><dt className="text-slate-500">Invitation status</dt><dd className="mt-1"><InvitationStatusBadge status={invitationDetails?.status ?? viewingCertificate.invitation.status} /></dd></div>
+              <div><dt className="text-slate-500">First invitation</dt><dd className="mt-1 font-medium text-navy">{formatDate(invitationDetails?.firstInvitationAt ?? viewingCertificate.invitation.firstInvitationAt)}</dd></div>
+              <div><dt className="text-slate-500">Resend count</dt><dd className="mt-1 font-medium text-navy">{invitationDetails?.resendCount ?? viewingCertificate.invitation.resendCount}</dd></div>
+              <div><dt className="text-slate-500">Latest successful delivery</dt><dd className="mt-1 font-medium text-navy">{formatDate(invitationDetails?.lastSentAt ?? viewingCertificate.invitation.lastSentAt)}</dd></div>
+              <div><dt className="text-slate-500">Invitation expires</dt><dd className="mt-1 font-medium text-navy">{formatDate(invitationDetails?.expiresAt ?? viewingCertificate.invitation.expiresAt)}</dd></div>
+              <div>
+                <dt className="text-slate-500">Latest delivery attempt</dt>
+                <dd className="mt-1 font-medium text-navy">
+                  {invitationDetails?.latestDelivery
+                    ? `${invitationDetails.latestDelivery.status} · ${invitationDetails.latestDelivery.attempts} attempt(s) · ${new Date(invitationDetails.latestDelivery.latestAttemptAt).toLocaleString()}`
+                    : "No delivery attempts"}
+                </dd>
+              </div>
             </dl>
+            <section aria-label="Invitation history" className="mt-6 border-t border-slate-100 pt-4">
+              <h3 className="flex items-center gap-2 text-sm font-semibold text-navy"><History size={15} /> Invitation history</h3>
+              {invitationHistoryLoading ? (
+                <p className="mt-3 flex items-center gap-2 text-sm text-slate-500"><Loader2 size={14} className="animate-spin" /> Loading history…</p>
+              ) : invitationHistoryError ? (
+                <p role="alert" className="mt-3 text-sm text-rose-700">{invitationHistoryError}</p>
+              ) : invitationDetails?.history.length ? (
+                <ol className="mt-3 space-y-2">
+                  {invitationDetails.history.map((event) => (
+                    <li key={`${event.id}-${event.action}`} className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+                      <span className="font-medium text-navy">
+                        {invitationHistoryLabel(event.action)}
+                        {event.deliveryStatus ? ` · ${event.deliveryStatus}` : ""}
+                        {event.attempts !== null ? ` · ${event.attempts} delivery attempt(s)` : ""}
+                      </span>
+                      <time dateTime={event.at}>{new Date(event.at).toLocaleString()}</time>
+                    </li>
+                  ))}
+                </ol>
+              ) : (
+                <p className="mt-3 text-sm text-slate-500">No invitation history yet.</p>
+              )}
+            </section>
             {viewingCertificate.status === "issued" && (
               <button type="button" disabled={previewBusy} onClick={() => void previewCertificate()} className="mt-5 inline-flex items-center gap-2 rounded-lg bg-brand px-3.5 py-2 text-sm font-semibold text-white hover:bg-brand/90 disabled:opacity-50">
                 {previewBusy ? <Loader2 size={15} className="animate-spin" /> : <Eye size={15} />}
@@ -903,6 +1112,46 @@ export default function IssuerRecipients() {
                 className="mt-4 h-[60vh] w-full rounded-lg border border-slate-200"
               />
             )}
+          </section>
+        </div>
+      )}
+
+      {resendConfirmation && (
+        <div className="fixed inset-0 z-[80] flex items-center justify-center bg-navy/45 p-4 backdrop-blur-sm">
+          <section
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="resend-invitation-title"
+            aria-describedby="resend-invitation-description"
+            className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl"
+          >
+            <h2 id="resend-invitation-title" className="text-lg font-bold text-navy">
+              Resend claim invitation?
+            </h2>
+            <p id="resend-invitation-description" className="mt-2 text-sm leading-6 text-slate-600">
+              A new one-time invitation will be sent to {resendConfirmation.email}. Any unused link from the previous invitation will be revoked.
+            </p>
+            <div className="mt-6 flex justify-end gap-3">
+              <button
+                type="button"
+                disabled={invitingCertificate === resendConfirmation.certificateId}
+                onClick={() => setResendConfirmation(null)}
+                className="rounded-lg border border-slate-200 px-3.5 py-2 text-sm font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={invitingCertificate === resendConfirmation.certificateId}
+                onClick={() => void sendIndividualInvitation(resendConfirmation, "resend")}
+                className="inline-flex items-center gap-2 rounded-lg bg-brand px-3.5 py-2 text-sm font-semibold text-white hover:bg-brand/90 disabled:opacity-50"
+              >
+                {invitingCertificate === resendConfirmation.certificateId
+                  ? <Loader2 size={15} className="animate-spin" />
+                  : <RotateCcw size={15} />}
+                {invitingCertificate === resendConfirmation.certificateId ? "Queueing…" : "Resend invitation"}
+              </button>
+            </div>
           </section>
         </div>
       )}
@@ -947,4 +1196,42 @@ function RecipientStatus({ recipient }: { recipient: IssuerRecipient }) {
   ) : (
     <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-700"><CircleAlert size={14} />Pending</span>
   );
+}
+
+function InvitationStatusBadge({ status }: { status: InvitationLifecycleStatus }) {
+  const styles: Record<InvitationLifecycleStatus, string> = {
+    not_invited: "bg-slate-100 text-slate-600",
+    pending: "bg-amber-50 text-amber-700",
+    invitation_sent: "bg-blue-50 text-blue-700",
+    claimed: "bg-emerald-50 text-emerald-700",
+    expired: "bg-orange-50 text-orange-700",
+    failed: "bg-rose-50 text-rose-700",
+    revoked: "bg-slate-100 text-slate-600",
+  };
+  return (
+    <span className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-semibold ${styles[status]}`}>
+      {invitationStatusLabels[status]}
+    </span>
+  );
+}
+
+function formatDate(value: string | null) {
+  return value ? new Date(value).toLocaleString() : "—";
+}
+
+function invitationHistoryLabel(action: string) {
+  switch (action) {
+    case "queued":
+      return "Invitation queued";
+    case "resent":
+      return "Invitation resent";
+    case "sent":
+      return "Invitation delivered";
+    case "revoked":
+      return "Invitation revoked";
+    case "claimed":
+      return "Certificate claimed";
+    default:
+      return "Invitation event";
+  }
 }

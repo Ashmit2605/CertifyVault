@@ -147,6 +147,9 @@ const bulkAttestationSchema = z.object({
   confirmation: z.literal(true),
   evidence: z.string().trim().min(10).max(1000),
 }).strict();
+const invitationIntentSchema = z.object({
+  intent: z.enum(["send", "resend"]).optional(),
+}).strict();
 
 function clerkUserId(res: Response) {
   const id = res.locals.clerkUserId;
@@ -264,10 +267,19 @@ export async function markRecipientContactVerified(req: Request, res: Response, 
 }
 
 export async function queueClaimInvitation(req: Request, res: Response, next: NextFunction) {
+  const parsed = invitationIntentSchema.safeParse(req.body ?? {});
+  if (!parsed.success) {
+    res.status(400).json({
+      success: false,
+      message: "Invitation intent must be send or resend.",
+    });
+    return;
+  }
   try {
     const result = await createClaimInvitation(
       clerkUserId(res),
       String(req.params.certificateId ?? ""),
+      parsed.data.intent,
     );
     res.status(202).json({ success: true, data: result });
   } catch (error) {
