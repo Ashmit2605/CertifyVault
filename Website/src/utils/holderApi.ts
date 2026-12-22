@@ -566,10 +566,20 @@ export async function downloadHolderCredentialPdf(
   token: string,
   certificateId: string,
 ) {
-  return (await request(
+  const blob = await (await request(
     `/holder/credentials/${encodeURIComponent(certificateId)}/pdf`,
     token,
   )).blob();
+  if (blob.size === 0) {
+    throw new Error("The original certificate PDF is empty.");
+  }
+  const header = new TextDecoder().decode(
+    await blob.slice(0, 1024).arrayBuffer(),
+  );
+  if (!header.includes("%PDF-")) {
+    throw new Error("The certificate service did not return a valid PDF.");
+  }
+  return blob;
 }
 
 export async function exportHolderCredential(

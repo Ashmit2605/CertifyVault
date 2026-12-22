@@ -528,10 +528,10 @@ function StepDetails({ role, onNext, onBack }: { role: Role; onNext: (isActive: 
             <input
               type={showPassword ? 'text' : 'password'}
               required
-              minLength={8}
+              minLength={14}
               value={password}
               onChange={e => setPassword(e.target.value)}
-              placeholder="Min. 8 characters"
+              placeholder="Min. 14 characters"
               className="w-full pl-9 pr-12 py-3 rounded-2xl border text-sm outline-none transition-all"
               style={{ borderColor: 'var(--bg-5)', color: 'var(--navy)' }}
               onFocus={e => { e.currentTarget.style.borderColor = 'var(--blue)'; e.currentTarget.style.boxShadow = '0 0 0 3px rgba(0,80,245,0.08)' }}
