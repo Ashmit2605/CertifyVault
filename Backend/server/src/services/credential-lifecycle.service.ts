@@ -50,6 +50,371 @@ export class CredentialLifecycleError extends Error {
   }
 }
 
+export type ClaimInvitationStatus =
+  | "not_invited"
+  | "pending"
+  | "invitation_sent"
+  | "claimed"
+  | "expired"
+  | "failed"
+  | "revoked";
+
+type InvitationDeliveryRecord = {
+  id: number;
+  status: "queued" | "sending" | "sent" | "retry" | "failed";
+  attempts: number;
+  createdAt: Date;
+  updatedAt: Date;
+  nextAttemptAt: Date;
+};
+
+type InvitationTokenRecord = {
+  id: number;
+  expiresAt: Date;
+  revokedAt: Date | null;
+  usedAt: Date | null;
+  createdAt: Date;
+};
+
+type InvitationAuditRecord = {
+  id: number;
+  action: string;
+  metadata: Record<string, string | number | null> | null;
+  createdAt: Date;
+};
+
+export interface ClaimInvitationSummary {
+  status: ClaimInvitationStatus;
+  resendCount: number;
+  firstInvitationAt: Date | null;
+  lastSentAt: Date | null;
+  expiresAt: Date | null;
+  latestDelivery: {
+    id: number;
+    status: InvitationDeliveryRecord["status"];
+    attempts: number;
+    queuedAt: Date;
+    latestAttemptAt: Date;
+    nextAttemptAt: Date;
+  } | null;
+  history: Array<{
+    id: number;
+    outboxId: number | null;
+    action: "queued" | "resent" | "sent" | "revoked" | "claimed";
+    at: Date;
+    deliveryStatus: InvitationDeliveryRecord["status"] | null;
+    attempts: number | null;
+  }>;
+}
+
+export function decideClaimInvitationQueue(input: {
+  intent?: "send" | "resend";
+  hasPreviousInvitation: boolean;
+  hasPendingDelivery: boolean;
+}) {
+  if (input.hasPendingDelivery) return { action: "already_pending" as const };
+  if (input.intent === "send" && input.hasPreviousInvitation) {
+    return {
+      action: "conflict" as const,
+      message: "An invitation already exists. Use resend to send a new invitation.",
+    };
+  }
+  if (input.intent === "resend" && !input.hasPreviousInvitation) {
+    return {
+      action: "conflict" as const,
+      message: "There is no previous invitation to resend.",
+    };
+  }
+  return {
+    action: "queue" as const,
+    isResend: input.hasPreviousInvitation,
+  };
+}
+
+export function countBulkInvitationStates(
+  states: ClaimInvitationStatus[],
+  notEligibleWithoutEmail: number,
+  notIssued: number,
+) {
+  return {
+    eligible: states.length,
+    notInvited: states.filter((status) => status === "not_invited").length,
+    invited: states.filter((status) => status === "invitation_sent").length,
+    pending: states.filter((status) => status === "pending").length,
+    claimed: states.filter((status) => status === "claimed").length,
+    expired: states.filter((status) => status === "expired").length,
+    failed: states.filter((status) => status === "failed").length,
+    revoked: states.filter((status) => status === "revoked").length,
+    notEligibleWithoutEmail,
+    notIssued,
+  };
+}
+
+export function resolveClaimInvitationState(input: {
+  claimStatus: string | null;
+  deliveries: InvitationDeliveryRecord[];
+  tokens: InvitationTokenRecord[];
+  auditEvents: InvitationAuditRecord[];
+  now?: Date;
+}): ClaimInvitationSummary {
+  const now = input.now ?? new Date();
+  const deliveries = [...input.deliveries].sort(
+    (left, right) =>
+      right.createdAt.getTime() - left.createdAt.getTime() ||
+      right.id - left.id,
+  );
+  const tokens = [...input.tokens].sort(
+    (left, right) =>
+      right.createdAt.getTime() - left.createdAt.getTime() ||
+      right.id - left.id,
+  );
+  const auditEvents = [...input.auditEvents].sort(
+    (left, right) =>
+      left.createdAt.getTime() - right.createdAt.getTime() ||
+      left.id - right.id,
+  );
+  const latestDelivery = deliveries[0] ?? null;
+  const latestToken = tokens[0] ?? null;
+  const deliveryById = new Map(deliveries.map((delivery) => [delivery.id, delivery]));
+  const relevantAuditEvents = auditEvents.filter((event) =>
+    [
+      "claim.invitation_queued",
+      "claim.invitation_resent",
+      "claim.invitation_sent",
+      "claim.invitations_revoked",
+      "claim.completed",
+    ].includes(event.action),
+  );
+  const latestSentEvent = [...relevantAuditEvents]
+    .reverse()
+    .find((event) => event.action === "claim.invitation_sent");
+  const latestInvitationEvent = [...relevantAuditEvents]
+    .reverse()
+    .find((event) =>
+      event.action === "claim.invitation_queued" ||
+      event.action === "claim.invitation_resent" ||
+      event.action === "claim.invitation_sent" ||
+      event.action === "claim.invitations_revoked",
+    );
+  const hasInvitationHistory =
+    deliveries.length > 0 ||
+    relevantAuditEvents.some((event) =>
+      event.action === "claim.invitation_queued" ||
+      event.action === "claim.invitation_resent" ||
+      event.action === "claim.invitation_sent",
+    );
+  const resendEvents = relevantAuditEvents.filter(
+    (event) => event.action === "claim.invitation_resent",
+  ).length;
+  const resendCount = Math.max(deliveries.length - 1, resendEvents);
+
+  let status: ClaimInvitationStatus = "not_invited";
+  if (input.claimStatus === "claimed") {
+    status = "claimed";
+  } else if (latestDelivery?.status === "queued" ||
+    latestDelivery?.status === "sending" ||
+    latestDelivery?.status === "retry") {
+    status = "pending";
+  } else if (latestDelivery?.status === "failed") {
+    status = "failed";
+  } else if (latestDelivery?.status === "sent" || latestSentEvent) {
+    if (latestToken?.usedAt) {
+      status = "failed";
+    } else if (latestToken?.revokedAt) {
+      status = "revoked";
+    } else if (latestToken && latestToken.expiresAt > now) {
+      status = "invitation_sent";
+    } else if (latestToken && latestToken.expiresAt <= now) {
+      status = "expired";
+    } else {
+      status = "failed";
+    }
+  } else if (
+    latestInvitationEvent?.action === "claim.invitation_queued" ||
+    latestInvitationEvent?.action === "claim.invitation_resent"
+  ) {
+    status = "pending";
+  } else if (
+    hasInvitationHistory &&
+    latestInvitationEvent?.action === "claim.invitations_revoked"
+  ) {
+    status = "revoked";
+  }
+
+  const history = relevantAuditEvents.map((event) => {
+    const rawOutboxId = event.metadata?.outboxId;
+    const outboxId = typeof rawOutboxId === "number" ? rawOutboxId : null;
+    const delivery = outboxId === null ? undefined : deliveryById.get(outboxId);
+    const action: ClaimInvitationSummary["history"][number]["action"] =
+      event.action === "claim.invitation_queued"
+        ? "queued"
+        : event.action === "claim.invitation_resent"
+          ? "resent"
+          : event.action === "claim.invitation_sent"
+            ? "sent"
+            : event.action === "claim.invitations_revoked"
+              ? "revoked"
+              : "claimed";
+    return {
+      id: event.id,
+      outboxId,
+      action,
+      at: event.createdAt,
+      deliveryStatus: delivery?.status ?? null,
+      attempts: delivery?.attempts ?? null,
+    };
+  });
+
+  for (const delivery of deliveries) {
+    const hasQueueEvent = relevantAuditEvents.some((event) => {
+      const outboxId = event.metadata?.outboxId;
+      return outboxId === delivery.id &&
+        (event.action === "claim.invitation_queued" ||
+          event.action === "claim.invitation_resent");
+    });
+    if (!hasQueueEvent) {
+      history.push({
+        id: -delivery.id,
+        outboxId: delivery.id,
+        action: "queued",
+        at: delivery.createdAt,
+        deliveryStatus: delivery.status,
+        attempts: delivery.attempts,
+      });
+    }
+  }
+  history.sort(
+    (left, right) =>
+      left.at.getTime() - right.at.getTime() || left.id - right.id,
+  );
+
+  return {
+    status,
+    resendCount,
+    firstInvitationAt: deliveries[deliveries.length - 1]?.createdAt ??
+      relevantAuditEvents.find((event) =>
+        event.action === "claim.invitation_queued" ||
+        event.action === "claim.invitation_resent",
+      )?.createdAt ??
+      null,
+    lastSentAt: latestSentEvent?.createdAt ??
+      (latestDelivery?.status === "sent" ? latestDelivery.updatedAt : null),
+    expiresAt: latestToken?.expiresAt ?? null,
+    latestDelivery: latestDelivery
+      ? {
+          id: latestDelivery.id,
+          status: latestDelivery.status,
+          attempts: latestDelivery.attempts,
+          queuedAt: latestDelivery.createdAt,
+          latestAttemptAt: latestDelivery.updatedAt,
+          nextAttemptAt: latestDelivery.nextAttemptAt,
+        }
+      : null,
+    history,
+  };
+}
+
+async function loadInvitationSummaries(certificateRowIds: number[]) {
+  const ids = [...new Set(certificateRowIds)];
+  const summaries = new Map<number, ClaimInvitationSummary>();
+  if (ids.length === 0) return summaries;
+
+  const claims = await db
+    .select({
+      id: credentialClaims.id,
+      certificateRowId: credentialClaims.certificateRowId,
+      status: credentialClaims.status,
+    })
+    .from(credentialClaims)
+    .where(inArray(credentialClaims.certificateRowId, ids));
+  const claimIds = claims.map((claim) => claim.id);
+  const [deliveries, tokens, auditEvents] = await Promise.all([
+    claimIds.length === 0
+      ? Promise.resolve([])
+      : db
+          .select({
+            id: invitationOutbox.id,
+            claimId: invitationOutbox.claimId,
+            status: invitationOutbox.status,
+            attempts: invitationOutbox.attempts,
+            createdAt: invitationOutbox.createdAt,
+            updatedAt: invitationOutbox.updatedAt,
+            nextAttemptAt: invitationOutbox.nextAttemptAt,
+          })
+          .from(invitationOutbox)
+          .where(inArray(invitationOutbox.claimId, claimIds)),
+    claimIds.length === 0
+      ? Promise.resolve([])
+      : db
+          .select({
+            id: credentialClaimTokens.id,
+            claimId: credentialClaimTokens.claimId,
+            expiresAt: credentialClaimTokens.expiresAt,
+            revokedAt: credentialClaimTokens.revokedAt,
+            usedAt: credentialClaimTokens.usedAt,
+            createdAt: credentialClaimTokens.createdAt,
+          })
+          .from(credentialClaimTokens)
+          .where(inArray(credentialClaimTokens.claimId, claimIds)),
+    db
+      .select({
+        id: certificateAuditLogs.id,
+        certificateRowId: certificateAuditLogs.certificateRowId,
+        action: certificateAuditLogs.action,
+        metadata: certificateAuditLogs.metadata,
+        createdAt: certificateAuditLogs.createdAt,
+      })
+      .from(certificateAuditLogs)
+      .where(
+        and(
+          inArray(certificateAuditLogs.certificateRowId, ids),
+          inArray(certificateAuditLogs.action, [
+            "claim.invitation_queued",
+            "claim.invitation_resent",
+            "claim.invitation_sent",
+            "claim.invitations_revoked",
+            "claim.completed",
+          ]),
+        ),
+      ),
+  ]);
+  const claimsByCertificate = new Map(claims.map((claim) => [claim.certificateRowId, claim]));
+  const deliveriesByClaim = new Map<number, InvitationDeliveryRecord[]>();
+  const tokensByClaim = new Map<number, InvitationTokenRecord[]>();
+  const auditsByCertificate = new Map<number, InvitationAuditRecord[]>();
+
+  for (const delivery of deliveries) {
+    const values = deliveriesByClaim.get(delivery.claimId) ?? [];
+    values.push(delivery);
+    deliveriesByClaim.set(delivery.claimId, values);
+  }
+  for (const token of tokens) {
+    const values = tokensByClaim.get(token.claimId) ?? [];
+    values.push(token);
+    tokensByClaim.set(token.claimId, values);
+  }
+  for (const event of auditEvents) {
+    if (event.certificateRowId === null) continue;
+    const values = auditsByCertificate.get(event.certificateRowId) ?? [];
+    values.push(event);
+    auditsByCertificate.set(event.certificateRowId, values);
+  }
+
+  for (const certificateRowId of ids) {
+    const claim = claimsByCertificate.get(certificateRowId);
+    summaries.set(
+      certificateRowId,
+      resolveClaimInvitationState({
+        claimStatus: claim?.status ?? null,
+        deliveries: claim ? deliveriesByClaim.get(claim.id) ?? [] : [],
+        tokens: claim ? tokensByClaim.get(claim.id) ?? [] : [],
+        auditEvents: auditsByCertificate.get(certificateRowId) ?? [],
+      }),
+    );
+  }
+  return summaries;
+}
+
 export async function listActiveIssuerInstitutions() {
   const records = await db
     .selectDistinct({ institutionName: users.institutionName })
@@ -318,7 +683,22 @@ export async function listIssuerRecipientCertificateGroups(
     .where(eq(certificates.issuerId, issuer.id))
     .orderBy(desc(bulkImportJobs.createdAt), bulkImportDocuments.rowNumber);
 
-  return { individualCertificates, bulkCertificates };
+  const summaries = await loadInvitationSummaries([
+    ...individualCertificates.map((certificate) => certificate.id),
+    ...bulkCertificates.map((certificate) => certificate.id),
+  ]);
+  const includeSummary = <T extends { id: number }>(certificate: T) => {
+    const summary = summaries.get(certificate.id);
+    if (!summary) {
+      throw new CredentialLifecycleError("Invitation summary could not be loaded.", 500);
+    }
+    const { history: _history, ...invitation } = summary;
+    return { ...certificate, invitation };
+  };
+  return {
+    individualCertificates: individualCertificates.map(includeSummary),
+    bulkCertificates: bulkCertificates.map(includeSummary),
+  };
 }
 
 export async function attestAndInviteBulkImport(
@@ -366,14 +746,7 @@ export async function attestAndInviteBulkImport(
       row.recipientId !== null &&
       row.email !== null,
   );
-  if (eligible.length === 0) {
-    throw new CredentialLifecycleError(
-      "This import has no issued certificates with recipient email addresses to process.",
-      409,
-    );
-  }
-
-  return db.transaction(async (transaction) => {
+  const operation = await db.transaction(async (transaction) => {
     const recipientIds = [...new Set(
       eligible.flatMap((row) =>
         row.recipientId !== null && row.emailVerifiedAt === null
@@ -408,6 +781,9 @@ export async function attestAndInviteBulkImport(
     let queuedInvitations = 0;
     let alreadyClaimed = 0;
     let invitationAlreadyHandled = 0;
+    let alreadyPending = 0;
+    let alreadyInvited = 0;
+    let alreadyRevoked = 0;
     for (const row of eligible) {
       if (row.recipientId === null || row.email === null) continue;
       let [claim] = await transaction
@@ -459,22 +835,65 @@ export async function attestAndInviteBulkImport(
           })
           .where(eq(credentialClaims.id, claim.id));
       }
-      const [existingDelivery] = await transaction
-        .select({ id: invitationOutbox.id })
+      const existingDeliveries = await transaction
+        .select({
+          id: invitationOutbox.id,
+          status: invitationOutbox.status,
+          attempts: invitationOutbox.attempts,
+          createdAt: invitationOutbox.createdAt,
+          updatedAt: invitationOutbox.updatedAt,
+          nextAttemptAt: invitationOutbox.nextAttemptAt,
+        })
         .from(invitationOutbox)
+        .where(eq(invitationOutbox.claimId, claim.id));
+      const existingTokens = await transaction
+        .select({
+          id: credentialClaimTokens.id,
+          expiresAt: credentialClaimTokens.expiresAt,
+          revokedAt: credentialClaimTokens.revokedAt,
+          usedAt: credentialClaimTokens.usedAt,
+          createdAt: credentialClaimTokens.createdAt,
+        })
+        .from(credentialClaimTokens)
+        .where(eq(credentialClaimTokens.claimId, claim.id));
+      const previousInvitationEvents = await transaction
+        .select({
+          id: certificateAuditLogs.id,
+          action: certificateAuditLogs.action,
+          metadata: certificateAuditLogs.metadata,
+          createdAt: certificateAuditLogs.createdAt,
+        })
+        .from(certificateAuditLogs)
         .where(
           and(
-            eq(invitationOutbox.claimId, claim.id),
-            or(
-              eq(invitationOutbox.status, "queued"),
-              eq(invitationOutbox.status, "sending"),
-              eq(invitationOutbox.status, "retry"),
-              eq(invitationOutbox.status, "sent"),
-            ),
+            eq(certificateAuditLogs.certificateRowId, row.certificateRowId),
+            inArray(certificateAuditLogs.action, [
+              "claim.invitation_queued",
+              "claim.invitation_resent",
+              "claim.invitation_sent",
+              "claim.invitations_revoked",
+            ]),
           ),
-        )
-        .limit(1);
-      if (existingDelivery) {
+        );
+      const invitationState = resolveClaimInvitationState({
+        claimStatus: claim.status === "rejected" ? "requested" : claim.status,
+        deliveries: existingDeliveries,
+        tokens: existingTokens,
+        auditEvents: previousInvitationEvents,
+        now,
+      });
+      if (invitationState.status === "pending") {
+        alreadyPending += 1;
+        invitationAlreadyHandled += 1;
+        continue;
+      }
+      if (invitationState.status === "invitation_sent") {
+        alreadyInvited += 1;
+        invitationAlreadyHandled += 1;
+        continue;
+      }
+      if (invitationState.status === "revoked") {
+        alreadyRevoked += 1;
         invitationAlreadyHandled += 1;
         continue;
       }
@@ -503,11 +922,22 @@ export async function attestAndInviteBulkImport(
           500,
         );
       }
+      const isResend =
+        existingDeliveries.length > 0 ||
+        previousInvitationEvents.some((event) =>
+          event.action === "claim.invitation_queued" ||
+          event.action === "claim.invitation_resent" ||
+          event.action === "claim.invitation_sent",
+        );
       await transaction.insert(certificateAuditLogs).values({
         actorId: issuer.id,
         certificateRowId: row.certificateRowId,
-        action: "claim.invitation_queued",
-        metadata: { outboxId: delivery.id, bulkImportJobId: jobId },
+        action: isResend ? "claim.invitation_resent" : "claim.invitation_queued",
+        metadata: {
+          outboxId: delivery.id,
+          bulkImportJobId: jobId,
+          intent: isResend ? "resend" : "send",
+        },
       });
       queuedInvitations += 1;
     }
@@ -517,10 +947,47 @@ export async function attestAndInviteBulkImport(
       queuedInvitations,
       alreadyClaimed,
       invitationAlreadyHandled,
-      skippedWithoutEmail: rows.filter((row) => !row.email).length,
+      alreadyPending,
+      alreadyInvited,
+      alreadyRevoked,
+      skippedWithoutEmail: rows.filter(
+        (row) => row.certificateStatus === "issued" && (!row.recipientId || !row.email),
+      ).length,
       skippedNotIssued: rows.filter((row) => row.certificateStatus !== "issued").length,
     };
   });
+
+  const invitationSummaries = await loadInvitationSummaries(
+    rows.map((row) => row.certificateRowId),
+  );
+  const eligibleStates = rows
+    .filter(
+      (row) =>
+        row.certificateStatus === "issued" &&
+        row.recipientId !== null &&
+        row.email !== null,
+    )
+    .map((row) => invitationSummaries.get(row.certificateRowId)?.status ?? "not_invited");
+  const invitationCounts = countBulkInvitationStates(
+    eligibleStates,
+    rows.filter(
+      (row) => row.certificateStatus === "issued" && (!row.recipientId || !row.email),
+    ).length,
+    rows.filter((row) => row.certificateStatus !== "issued").length,
+  );
+  const pendingByDeliveryStatus = {
+    queued: 0,
+    sending: 0,
+    retry: 0,
+  };
+  for (const row of eligible) {
+    const summary = invitationSummaries.get(row.certificateRowId);
+    const deliveryStatus = summary?.latestDelivery?.status;
+    if (deliveryStatus === "queued" || deliveryStatus === "sending" || deliveryStatus === "retry") {
+      pendingByDeliveryStatus[deliveryStatus] += 1;
+    }
+  }
+  return { ...operation, invitationCounts, pendingByDeliveryStatus };
 }
 
 export async function verifyRecipientContact(
@@ -567,6 +1034,7 @@ export async function verifyRecipientContact(
 export async function createClaimInvitation(
   clerkUserId: string,
   certificateId: string,
+  intent?: "send" | "resend",
 ) {
   const issuer = await getAccount(clerkUserId, "issuer");
   const [certificate] = await db
@@ -662,22 +1130,79 @@ export async function createClaimInvitation(
         })
         .where(eq(credentialClaims.id, claim.id));
     }
-    const [activeDelivery] = await transaction
+    const existingDeliveries = await transaction
       .select({ id: invitationOutbox.id })
       .from(invitationOutbox)
+      .where(eq(invitationOutbox.claimId, claim.id));
+    const [latestToken] = await transaction
+      .select({
+        expiresAt: credentialClaimTokens.expiresAt,
+        revokedAt: credentialClaimTokens.revokedAt,
+        usedAt: credentialClaimTokens.usedAt,
+        createdAt: credentialClaimTokens.createdAt,
+      })
+      .from(credentialClaimTokens)
+      .where(eq(credentialClaimTokens.claimId, claim.id))
+      .orderBy(desc(credentialClaimTokens.createdAt))
+      .limit(1);
+    const previousAuditEvents = await transaction
+      .select({ action: certificateAuditLogs.action })
+      .from(certificateAuditLogs)
       .where(
         and(
-          eq(invitationOutbox.claimId, claim.id),
-          or(
-            eq(invitationOutbox.status, "queued"),
-            eq(invitationOutbox.status, "sending"),
-            eq(invitationOutbox.status, "retry"),
-          ),
+          eq(certificateAuditLogs.certificateRowId, certificate.id),
+          inArray(certificateAuditLogs.action, [
+            "claim.invitation_queued",
+            "claim.invitation_resent",
+            "claim.invitation_sent",
+          ]),
         ),
-      )
-      .limit(1);
-    if (activeDelivery) {
-      return { claimId: claim.id, deliveryStatus: "queued" as const };
+      );
+    const pendingDelivery = existingDeliveries.length > 0
+      ? await transaction
+          .select({
+            id: invitationOutbox.id,
+            status: invitationOutbox.status,
+            attempts: invitationOutbox.attempts,
+            createdAt: invitationOutbox.createdAt,
+            updatedAt: invitationOutbox.updatedAt,
+            nextAttemptAt: invitationOutbox.nextAttemptAt,
+          })
+          .from(invitationOutbox)
+          .where(
+            and(
+              eq(invitationOutbox.claimId, claim.id),
+              or(
+                eq(invitationOutbox.status, "queued"),
+                eq(invitationOutbox.status, "sending"),
+                eq(invitationOutbox.status, "retry"),
+              ),
+            ),
+          )
+          .orderBy(desc(invitationOutbox.createdAt), desc(invitationOutbox.id))
+          .limit(1)
+      : [];
+    const hasPreviousInvitation =
+      existingDeliveries.length > 0 ||
+      previousAuditEvents.length > 0 ||
+      latestToken !== undefined;
+    const currentPendingDelivery = pendingDelivery[0];
+    if (currentPendingDelivery) {
+      return {
+        claimId: claim.id,
+        outcome: "already_pending" as const,
+        deliveryStatus: currentPendingDelivery.status,
+        invitationStatus: "pending" as const,
+        resendCount: Math.max(existingDeliveries.length - 1, 0),
+      };
+    }
+    const queueDecision = decideClaimInvitationQueue({
+      ...(intent ? { intent } : {}),
+      hasPreviousInvitation,
+      hasPendingDelivery: false,
+    });
+    if (queueDecision.action === "conflict") {
+      throw new CredentialLifecycleError(queueDecision.message, 409);
     }
     await transaction
       .update(credentialClaimTokens)
@@ -702,13 +1227,20 @@ export async function createClaimInvitation(
     if (!queued) {
       throw new CredentialLifecycleError("Invitation could not be queued.", 500);
     }
+    const isResend = queueDecision.isResend;
     await transaction.insert(certificateAuditLogs).values({
       actorId: issuer.id,
       certificateRowId: certificate.id,
-      action: "claim.invitation_queued",
-      metadata: { outboxId: queued.id },
+      action: isResend ? "claim.invitation_resent" : "claim.invitation_queued",
+      metadata: { outboxId: queued.id, intent: isResend ? "resend" : "send" },
     });
-    return { claimId: claim.id, deliveryStatus: "queued" as const };
+    return {
+      claimId: claim.id,
+      outcome: "queued" as const,
+      deliveryStatus: "queued" as const,
+      invitationStatus: "pending" as const,
+      resendCount: Math.max(existingDeliveries.length, isResend ? 1 : 0),
+    };
   });
   return result;
 }
@@ -1884,24 +2416,38 @@ export async function getClaimStatusForIssuer(
   const issuer = await getAccount(clerkUserId, "issuer");
   const [row] = await db
     .select({
+      certificateRowId: certificates.id,
       status: credentialClaims.status,
       claimMethod: credentialClaims.claimMethod,
       claimedAt: credentialClaims.claimedAt,
-      deliveryStatus: invitationOutbox.status,
     })
     .from(certificates)
     .leftJoin(credentialClaims, eq(credentialClaims.certificateRowId, certificates.id))
-    .leftJoin(invitationOutbox, eq(invitationOutbox.claimId, credentialClaims.id))
     .where(
       and(
         eq(certificates.certificateId, certificateId),
         eq(certificates.issuerId, issuer.id),
       ),
     )
-    .orderBy(desc(invitationOutbox.createdAt))
     .limit(1);
   if (!row) throw new CredentialLifecycleError("Credential not found.", 404);
-  return row;
+  const invitation = (await loadInvitationSummaries([row.certificateRowId]))
+    .get(row.certificateRowId);
+  if (!invitation) {
+    throw new CredentialLifecycleError("Invitation status could not be loaded.", 500);
+  }
+  const { history, latestDelivery, ...summary } = invitation;
+  return {
+    ...summary,
+    status: row.status,
+    claimStatus: row.status,
+    claimMethod: row.claimMethod,
+    claimedAt: row.claimedAt,
+    invitationStatus: invitation.status,
+    deliveryStatus: latestDelivery?.status ?? null,
+    latestDelivery,
+    history,
+  };
 }
 
 export async function listHolderClaimRequests(clerkUserId: string) {

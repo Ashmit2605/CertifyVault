@@ -6,7 +6,7 @@ import {
   History,
   Bookmark,
   FileText,
-  UserCircle,
+  Settings,
   LogOut,
   Menu,
   X,
@@ -30,7 +30,7 @@ const navItems: NavItem[] = [
   { title: "History", path: `/verifierdashboard/history`, icon: History },
   { title: "Saved", path: `/verifierdashboard/saved`, icon: Bookmark },
   { title: "Reports", path: `/verifierdashboard/reports`, icon: FileText },
-  { title: "Profile", path: `/verifierdashboard/settings`, icon: UserCircle },
+  { title: "Settings", path: `/verifierdashboard/settings`, icon: Settings },
 ];
 
 // Shared tokens (same as the issuer / admin dashboards)
