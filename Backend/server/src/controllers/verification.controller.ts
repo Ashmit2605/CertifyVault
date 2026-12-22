@@ -8,6 +8,7 @@ async function verify(
   token: unknown,
   res: Response,
   next: NextFunction,
+  requestedVerificationUrl?: string,
 ) {
   if (!certificateId || typeof token !== "string" || !token) {
     res.status(400).json({
@@ -18,7 +19,11 @@ async function verify(
   }
 
   try {
-    const result = await verifyCertificateService(certificateId, token);
+    const result = await verifyCertificateService(
+      certificateId,
+      token,
+      requestedVerificationUrl,
+    );
     res.json({
       success: result.valid,
       data: result,
@@ -58,5 +63,16 @@ export async function verifyCertificateQr(
   next: NextFunction,
 ) {
   const certificateId = String(req.params.certificateId ?? "");
-  await verify(certificateId, req.query.token, res, next);
+  const requestedUrl = new URL(
+    req.originalUrl,
+    `${req.protocol}://${req.get("host")}`,
+  );
+  requestedUrl.searchParams.delete("token");
+  await verify(
+    certificateId,
+    req.query.token,
+    res,
+    next,
+    requestedUrl.toString(),
+  );
 }

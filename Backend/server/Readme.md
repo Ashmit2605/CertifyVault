@@ -49,12 +49,12 @@ server/
 
 ## Environment Variables
 
-Copy `.env.example` to `.env` in this folder and provide your local PostgreSQL connection string and Clerk **secret** key. Set the website's `VITE_CLERK_PUBLISHABLE_KEY` in `Website/.env.local`. Both Clerk keys must belong to the same Clerk application/environment. Set `FRONTEND_URL` to the exact website origin (scheme + host + port, no path); add more origins in `CLERK_AUTHORIZED_PARTIES` as a comma-separated list. Never put Clerk secret keys in the frontend.
+Copy `.env.example` to `.env` in this folder and provide your local PostgreSQL connection string and Clerk **secret** key. Set the website's `VITE_CLERK_PUBLISHABLE_KEY` in `Website/.env.local`. Both Clerk keys must belong to the same Clerk application/environment. Set `FRONTEND_URL` to the comma-separated, exact browser origins that call this API (scheme + host + port, no path), including the website and Expo Web origins. Add a LAN Expo Web origin when opening Expo Web from another device. This setting drives CORS and is also accepted for Clerk authorized-party validation; use `CLERK_AUTHORIZED_PARTIES` only for additional Clerk origins. Never put Clerk secret keys in the frontend.
 
 ```env
 PORT=5000
 CLERK_SECRET_KEY=sk_test_your_secret_key_here
-FRONTEND_URL=http://localhost:5173
+FRONTEND_URL=http://localhost:5173,http://localhost:8081
 CLERK_AUTHORIZED_PARTIES=http://localhost:5173
 POSTGRES_USER=certifyvault_local
 POSTGRES_PASSWORD=<generated-64-character-hex-value>
@@ -79,35 +79,19 @@ To configure GCS, create a bucket with uniform bucket-level access and Public Ac
 
 To migrate existing local PDFs, stop the backend, keep `CERTIFICATE_STORAGE_PATH` pointed at the existing `private-certificates` directory, configure ADC and `GCS_BUCKET_NAME`, and run `npm run migrate:certificates:gcs` from `Backend/server`. It uploads and verifies every object using SHA-256, safely skips matching objects if rerun, and does not delete local files. Keep those files until the migration is verified and a suitable backup/retention policy is in place. Start the backend with `CERTIFICATE_STORAGE_PROVIDER=gcs` after migration; new single and bulk certificate issuance then stores PDFs in GCS.
 
+- `ISSUE_ATTACHMENT_STORAGE_PROVIDER`: `local` or `gcs`; defaults to `CERTIFICATE_STORAGE_PROVIDER` and then `local`.
+- `ISSUE_ATTACHMENT_STORAGE_PATH`: private local directory for issue files; defaults to `Backend/server/private-issue-attachments`. GCS uses the existing `GCS_BUCKET_NAME` and ADC configuration.
+
 - `PUBLIC_CREDENTIAL_URL`: public HTTPS website origin used to generate permanent `/credentials/:certificateId` links (HTTP is accepted only for localhost). It defaults to the first origin in `FRONTEND_URL`.
 - `PUBLIC_VERIFICATION_URL`: public HTTPS base for backend-stored signed verification proofs and legacy direct-verification QR links. New PDFs use `PUBLIC_CREDENTIAL_URL` for their QR page.
-- `CERTIFICATE_QR_KEY_ID`, `CERTIFICATE_QR_PRIVATE_KEY_BASE64`, and `CERTIFICATE_QR_PUBLIC_KEYS`: Ed25519 signing and verification keys. Keep the private key only on the backend; the JSON public-key map can retain older IDs during key rotation.
-- `VC_ISSUER_KEYS_JSON`: issuer-ID keyed JSON objects containing `publicKeyMultibase` and `secretKeyMultibase`. Each new credential is issued as a VC Data Model 2.0 JSON-LD credential with an `eddsa-rdfc-2022` proof and a self-resolving `did:key` issuer. Keep private multibase keys only in a secret manager; never reuse the QR signing key. Every active issuer that issues credentials must have its own entry.
+- `GOOGLE_CLOUD_PROJECT`, `GOOGLE_CLOUD_LOCATION`, and `GOOGLE_CLOUD_KEY_RING`: KMS resource configuration. The project can be discovered from ADC when omitted; location and key ring default to `asia-south1` and `certifyvault-keyring`.
+- Issuer signing keys are provisioned automatically the first time an active issuer issues a credential. The backend creates a deterministic, issuer-specific `SOFTWARE` / `EC_SIGN_ED25519` CryptoKey, retrieves its public key, derives the Multikey representation, and stores the key/version resource names and public-key metadata in `issuer_signing_keys`. Provisioning is idempotent. The same issuer key signs both W3C credentials and QR proofs; private key material remains in KMS.
+- Authenticate the backend with ADC (an attached service account or workload identity in hosted environments; `gcloud auth application-default login` locally). The runtime identity needs `cloudkms.cryptoKeys.create`, `cloudkms.cryptoKeys.get`, `cloudkms.cryptoKeyVersions.list`, `cloudkms.cryptoKeyVersions.viewPublicKey`, and `cloudkms.cryptoKeyVersions.useToSign` on the configured key ring. No downloaded service-account JSON key is needed when ADC is available.
 - `BLOCKCHAIN_NETWORK`, `BLOCKCHAIN_CHAIN_ID`, `BLOCKCHAIN_RPC_URL`, `BLOCKCHAIN_CONTRACT_ADDRESS`, `BLOCKCHAIN_PRIVATE_KEY`, and `BLOCKCHAIN_CONFIRMATIONS`: registrar integration configuration. For Polygon Amoy, use chain ID `80002`. The registrar key must have testnet gas.
 - `PASSKEY_RP_ID`: WebAuthn relying-party domain (use `localhost` for local development and the exact registrable website domain in production). `FRONTEND_URL` supplies the exact allowed origins.
 - `EMAIL_API_URL`, `EMAIL_API_KEY`, and `EMAIL_FROM`: email REST-provider settings used by the durable claim-invitation outbox. The worker remains disabled until all three are configured.
 
 New PDF QR codes open the stable public credential page using only the credential ID. The signed issuer-bound verification proof remains in backend-managed certificate metadata and is checked by the public API; no verification or claim token appears in the public URL. Existing PDFs keep their previously generated QR URLs. The public page validates the proof, lifecycle state, and chain proof when applicable; it returns only the credential title, issuer institution, issue date, and verification state. It does not expose recipient details or grant access to the private PDF.
-
-Generate a signing key pair locally and configure the resulting Base64 DER strings in the backend environment (do not commit them):
-
-```powershell
-node -e "const {generateKeyPairSync}=require('node:crypto'); const k=generateKeyPairSync('ed25519',{privateKeyEncoding:{type:'pkcs8',format:'der'},publicKeyEncoding:{type:'spki',format:'der'}}); console.log(JSON.stringify({privateKey:k.privateKey.toString('base64'),publicKey:k.publicKey.toString('base64')}))"
-```
-
-Set `CERTIFICATE_QR_PUBLIC_KEYS` to a JSON object such as `{"v1":"<public-key-base64>"}`. Use the same key ID in `CERTIFICATE_QR_KEY_ID`.
-
-Generate a new VC key pair with the installed Multikey library and assign it to the matching database issuer ID. Run this only in a trusted terminal; protect the printed secret and place it in a secret manager rather than source control:
-
-```powershell
-node --input-type=module -e "import * as E from '@digitalbazaar/ed25519-multikey'; const key=await E.generate(); console.log(JSON.stringify(await key.export({publicKey:true,secretKey:true})))"
-```
-
-`VC_ISSUER_KEYS_JSON` example shape (replace the database ID and both key values):
-
-```json
-{"42":{"publicKeyMultibase":"z6Mk...","secretKeyMultibase":"z..."}}
-```
 
 Passkey options and verification are bound to `PASSKEY_RP_ID`, allowed `FRONTEND_URL` origins, five-minute single-use challenges, user verification, and monotonic authenticator counters. Passkeys provide an additional verification ceremony for a currently signed-in holder; they do not replace Clerk sign-in or account recovery. Losing all passkeys is recovered through the account provider, after which lost authenticators can be revoked in the holder security settings.
 
@@ -168,6 +152,8 @@ A fresh baseline was generated and is retained at `src/db/fresh-migrations` for 
 
 The `db:fresh:generate` and `db:fresh:migrate` package scripts are disabled and fail immediately without invoking Drizzle Kit. The fresh configuration and preflight code remain in the repository for inspection only; do not invoke them directly. Do not apply the manual OTP SQL or alter the legacy journal based on assumptions. Any future migration workflow requires a separately designed and reviewed plan.
 
+The certificate issue flow adds an additive schema in `src/db/manual-migrations/0001_issues.sql`. It is not in the legacy migration journal and has not been applied. The endpoints require this schema. Do not apply it to a shared or existing database without a separately reviewed migration plan; for a full-flow test, use a disposable database and have its owner review and apply the SQL using the approved process. This change did not run any migration command.
+
 ## API Endpoints
 
 - `GET /api/health` — API and PostgreSQL readiness check (503 if PostgreSQL is unavailable)
@@ -177,11 +163,16 @@ The `db:fresh:generate` and `db:fresh:migrate` package scripts are disabled and 
 - `PATCH /api/auth/users/:clerkId/activation` — activate/deactivate an account (admin only); accepts `{ "isActive": boolean }`
 - `POST /api/certificates/issue` — create and register a certificate (active issuer only); returns the actual lifecycle state
 - `GET /api/certificates` — issuer-scoped search, status filter, and pagination
+- `GET /api/certificates/mine` — holder's claimed certificates available for raising an issue
 - `GET /api/certificates/:certificateId` — issuer-scoped details
 - `GET /api/certificates/:certificateId/download` — authorized download with SHA-256 integrity verification
 - `POST /api/certificates/:certificateId/registration/retry` — submit or reconcile a pending/failed registration; newly submitted transactions return immediately and are confirmed by the background worker
 - `POST /api/certificates/:certificateId/revoke` — issuer-scoped revocation with a required reason
 - `GET /api/issuer/dashboard/stats` and `GET /api/issuer/audit-logs` — actual issuer data
+- `GET /api/issues/types`, `POST /api/issues`, `GET /api/issues/mine` — shared issue types, holder submission, and holder issue history
+- `GET /api/issuer/issues` — issuer-scoped server filtering, pagination, and status counts; `GET /api/issuer/issues/:id` returns activity and attachments
+- `PATCH /api/issuer/issues/:id/status` — validates status transitions and saves an optional holder note
+- `GET /api/issues/:id/attachments/:fileId` — authorized private attachment download for the issue's holder or issuer
 - `GET|POST /api/issuer/recipients`, `POST /api/issuer/recipients/:id/verify-contact` — issuer-scoped recipient records and explicit contact attestations
 - `GET /api/issuer/claim-requests`, `POST /api/issuer/claim-requests/:id/decision` — review institution-discovery requests
 - `POST|GET|DELETE /api/issuer/credentials/:id/invitations` — queue, inspect, and revoke claim invitations
@@ -198,6 +189,19 @@ The `db:fresh:generate` and `db:fresh:migrate` package scripts are disabled and 
 The issued PDF is finalized with its QR before SHA-256 is calculated. Files remain private in Cloud Storage or on local disk when using the local provider, and downloads are authorized by issuer ownership and checked against the stored hash. A certificate becomes `issued` only after a successful configured-chain confirmation. Missing RPC/key/contract settings result in a visible failed or pending registration state; no success-shaped placeholder transaction is returned.
 
 The frontend waits until Clerk reports an active session before requesting its session JWT and calling the API. It sends tokens using `Authorization: Bearer <token>`. The API validates them with `CLERK_SECRET_KEY` and the configured allowed frontend origins, obtains the user's canonical email and name from Clerk, and stores the Clerk user ID in the PostgreSQL `users` table. Passwords, email verification, OAuth, and reset codes stay with Clerk and are never stored by this API. A user's role is assigned only when their profile is first created and cannot be changed by later registration requests. New issuer and verifier accounts remain inactive until an administrator activates them; only active accounts can access their dashboards and protected API routes, and only active issuers can issue certificates. Admin accounts must be provisioned by a trusted operator and cannot be self-registered.
+
+## Certificate Issue Flow
+
+Issue types are returned by `GET /api/issues/types`. Both dashboards use the same type values and the backend stores statuses as `NEW`, `UNDER_REVIEW`, `RESOLVED`, or `DECLINED`; each dashboard maps those to its own display labels. Holders can only submit issues for certificates they have claimed. Issuers can only list or update issues belonging to their issued certificates. Attachments are limited to one PDF or PNG/JPEG/GIF/WebP image up to 10 MiB and remain private behind the authorized download endpoint.
+
+To test the end-to-end flow after the issue schema has been reviewed and applied to a disposable database:
+
+1. Configure backend `DATABASE_URL`, `CLERK_SECRET_KEY`, `FRONTEND_URL`, and `ISSUE_ATTACHMENT_STORAGE_PROVIDER=local` (or use the existing private GCS configuration). Configure website `VITE_API_URL=http://localhost:5000/api` and `VITE_CLERK_PUBLISHABLE_KEY`.
+2. Start the backend and website, then sign in as a holder who has at least one claimed certificate. Open the holder's Raise an issue page, submit an issue with a category, description, and optionally a supported file.
+3. Sign in as the certificate's issuer and open `/issuerdashboard/issues`. Confirm the issue appears, open it, download its attachment if present, add a note, and choose Start review, Resolve, or Decline.
+4. Return to the holder dashboard and confirm the status and latest issuer note appear in My raised issues. Reopen a resolved or declined issue as the issuer and confirm the holder sees the updated status.
+
+The optional notification and duplicate-open-issue features are not enabled.
 
 After changing the Drizzle schema, do not generate or apply migrations until a separately designed workflow is reviewed and approved.
 

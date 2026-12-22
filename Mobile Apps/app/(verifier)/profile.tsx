@@ -6,8 +6,8 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { Ionicons } from '@expo/vector-icons'
 import * as ImagePicker from 'expo-image-picker'
-import { useRouter } from 'expo-router'
 import { Brand } from '@/constants/theme'
+import { useSignOutAndExit } from '@/components/auth/RequireAuth'
 
 type Tab = 'profile' | 'security'
 type IoniconsName = React.ComponentProps<typeof Ionicons>['name']
@@ -86,7 +86,7 @@ function ConfirmModal({ visible, onCancel, onConfirm }: {
 
 /* ── Main screen ── */
 export default function ProfileScreen() {
-  const router = useRouter()
+  const signOutAndExit = useSignOutAndExit()
 
   const [activeTab, setActiveTab] = useState<Tab>('profile')
   const [profile, setProfile] = useState(PROFILE_DEFAULTS)
@@ -133,7 +133,7 @@ export default function ProfileScreen() {
   /* ── Logout ── */
   const handleLogoutConfirm = () => {
     setLogoutModalVisible(false)
-    router.replace('/(auth)/sign-in')
+    void signOutAndExit()
   }
 
   const tabs: { id: Tab; label: string; icon: IoniconsName }[] = [

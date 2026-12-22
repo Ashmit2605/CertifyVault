@@ -1,0 +1,25 @@
+
+const apiUrl =
+  process.env.EXPO_PUBLIC_API_URL || 'http://localhost:5000/api'
+
+const isProductionBuild =
+  process.env.NODE_ENV === 'production' ||
+  process.env.EAS_BUILD_PROFILE === 'production'
+
+let parsedApiUrl
+
+try {
+  parsedApiUrl = new URL(apiUrl)
+} catch {
+  throw new Error('EXPO_PUBLIC_API_URL must be a valid URL.')
+}
+
+if (isProductionBuild && parsedApiUrl.protocol !== 'https:') {
+  throw new Error(
+    'Production builds require EXPO_PUBLIC_API_URL to use HTTPS.'
+  )
+}
+
+module.exports = ({ config }) => ({
+  ...config,
+})

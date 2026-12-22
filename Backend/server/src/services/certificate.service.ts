@@ -34,6 +34,7 @@ import {
 import { renderCertificatePdf } from "./certificate-template.service.js";
 import {
   createCertificateQrToken,
+  normalizeVerificationUrl,
   QrTokenConfigurationError,
   verifyCertificateQrToken,
 } from "./qr-token.service.js";
@@ -52,6 +53,12 @@ export interface CertificateIssueInput {
   issueDate: string;
   expiryDate: string | null;
   recipientId?: number | null;
+  recipientDetails?: {
+    email: string | null;
+    institutionReference: string | null;
+    contactVerified: boolean;
+    contactVerificationEvidence?: string | undefined;
+  } | undefined;
   bulkImportDocumentId?: number;
   templateId?: number | null | undefined;
   templateVersionId?: number | null | undefined;
@@ -140,7 +147,7 @@ function createCertificateId() {
   return `CV-${year}-${randomBytes(8).toString("hex").toUpperCase()}`;
 }
 
-function getVerificationUrl(certificateId: string, token: string) {
+function getVerificationPageUrl(certificateId: string) {
   const configuredBase =
     process.env.PUBLIC_VERIFICATION_URL?.trim() ??
     "http://localhost:5000/api/verification";
@@ -164,6 +171,11 @@ function getVerificationUrl(certificateId: string, token: string) {
   }
 
   base.pathname = `${base.pathname.replace(/\/+$/, "")}/${encodeURIComponent(certificateId)}`;
+  return base.toString();
+}
+
+function getVerificationUrl(certificateId: string, token: string) {
+  const base = new URL(getVerificationPageUrl(certificateId));
   base.searchParams.set("token", token);
   return base.toString();
 }
@@ -368,6 +380,21 @@ export async function issueCertificate(
       403,
     );
   }
+  if (input.recipientId && input.recipientDetails) {
+    throw new CertificateServiceError(
+      "Provide an existing recipient or new recipient details, not both.",
+      400,
+    );
+  }
+  if (
+    input.recipientDetails?.contactVerified &&
+    !input.recipientDetails.contactVerificationEvidence
+  ) {
+    throw new CertificateServiceError(
+      "Recipient contact verification evidence is required.",
+      400,
+    );
+  }
   if (input.recipientId) {
     const [recipient] = await db
       .select()
@@ -395,8 +422,12 @@ export async function issueCertificate(
   const certificateId = createCertificateId();
   let token: string;
   try {
-    token = createCertificateQrToken(certificateId, issuer.id);
-    verifyCertificateQrToken(token);
+    token = await createCertificateQrToken(
+      certificateId,
+      issuer.id,
+      getVerificationPageUrl(certificateId),
+    );
+    await verifyCertificateQrToken(token);
   } catch {
     throw new CertificateServiceError(
       "Certificate QR signing and verification keys are not configured correctly.",
@@ -469,6 +500,48 @@ export async function issueCertificate(
   let certificate: typeof certificates.$inferSelect;
   try {
     certificate = await db.transaction(async (transaction) => {
+      let recipientId = input.recipientId ?? null;
+      if (input.recipientDetails) {
+        const [recipient] = await transaction
+          .insert(recipientRecords)
+          .values({
+            issuerId: issuer.id,
+            recipientName: input.studentName,
+            institutionReference: input.recipientDetails.institutionReference,
+            email: input.recipientDetails.email?.toLowerCase() ?? null,
+            emailVerifiedAt: input.recipientDetails.contactVerified
+              ? new Date()
+              : null,
+          })
+          .returning({ id: recipientRecords.id });
+        if (!recipient) {
+          throw new Error("Recipient record could not be created.");
+        }
+        recipientId = recipient.id;
+        await transaction.insert(certificateAuditLogs).values({
+          actorId: issuer.id,
+          action: "recipient.created",
+          metadata: { recipientId },
+        });
+        if (input.recipientDetails.contactVerified) {
+          const evidence =
+            input.recipientDetails.contactVerificationEvidence;
+          if (!evidence) {
+            throw new CertificateServiceError(
+              "Recipient contact verification evidence is required.",
+              400,
+            );
+          }
+          await transaction.insert(certificateAuditLogs).values({
+            actorId: issuer.id,
+            action: "recipient.contact_verified",
+            metadata: {
+              recipientId,
+              evidence,
+            },
+          });
+        }
+      }
       const [created] = await transaction
         .insert(certificates)
         .values({
@@ -477,7 +550,7 @@ export async function issueCertificate(
           templateVersionId,
           certificateNumber: input.certificateNumber,
           issuerId: issuer.id,
-          recipientId: input.recipientId ?? null,
+          recipientId,
           studentName: input.studentName,
           course: input.course,
           certificateType: input.certificateType,
@@ -729,10 +802,12 @@ export async function listIssuerAuditLogs(
 export async function verifyCertificateRecord(
   certificateId: string,
   token: string,
+  requestedVerificationUrl?: string,
 ) {
+  const verificationPageUrl = getVerificationPageUrl(certificateId);
   let payload;
   try {
-    payload = verifyCertificateQrToken(token);
+    payload = await verifyCertificateQrToken(token, verificationPageUrl);
   } catch (error) {
     if (error instanceof QrTokenConfigurationError) {
       throw new CertificateServiceError(
@@ -745,6 +820,16 @@ export async function verifyCertificateRecord(
   if (payload.certificateId !== certificateId) {
     throw new CertificateServiceError(
       "QR token does not match this certificate.",
+      401,
+    );
+  }
+  if (
+    requestedVerificationUrl &&
+    normalizeVerificationUrl(requestedVerificationUrl) !==
+      normalizeVerificationUrl(payload.verificationUrl)
+  ) {
+    throw new CertificateServiceError(
+      "QR verification URL does not match the signed certificate URL.",
       401,
     );
   }

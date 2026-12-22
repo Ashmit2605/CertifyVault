@@ -29,6 +29,13 @@ declare module "@digitalbazaar/ed25519-multikey" {
     id?: string;
     controller?: string;
   }): Promise<Ed25519MultikeyInstance>;
+
+  export function fromJwk(options: {
+    jwk: JsonWebKey;
+    secretKey?: boolean;
+    id?: string;
+    controller?: string;
+  }): Promise<Ed25519MultikeyInstance>;
 }
 
 declare module "@digitalbazaar/multikey-context" {

@@ -13,6 +13,7 @@ import credentialClaimRoutes, { credentialClaimRouter } from "./routes/claim.rou
 import publicCredentialRoutes from "./routes/public-credential.routes.js";
 import settingsRoutes from "./routes/settings.routes.js";
 import verificationRoutes from "./routes/verification.routes.js";
+import issuesRoutes from "./routes/issues.routes.js";
 import {
   startBulkImportWorker,
   startInvitationOutboxWorker,
@@ -76,6 +77,7 @@ app.use("/api/holder", dashboardLimiter);
 app.use("/api/admin", dashboardLimiter);
 app.use("/api/certificates", dashboardLimiter);
 app.use("/api/settings", dashboardLimiter);
+app.use("/api/issues", dashboardLimiter);
 app.get("/api/health", async (_req, res) => {
   try {
     await pool.query("SELECT 1");
@@ -95,6 +97,7 @@ app.use("/api/blockchain", blockchainRoutes);
 app.use("/api/public/credentials", publicCredentialRoutes);
 app.use("/api/verification", verificationRoutes);
 app.use("/api/settings", settingsRoutes);
+app.use("/api/issues", issuesRoutes);
 app.use("/api/claims", credentialClaimRoutes);
 app.use("/api/credential-claims", credentialClaimRouter);
 

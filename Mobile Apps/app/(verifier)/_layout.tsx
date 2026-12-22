@@ -1,4 +1,5 @@
 import { Tabs } from 'expo-router'
+import { RequireAuth } from '@/components/auth/RequireAuth'
 import { Ionicons } from '@expo/vector-icons'
 import { Brand } from '@/constants/theme'
 
@@ -13,7 +14,7 @@ const tabs: { name: string; label: string; icon: IoniconsName; activeIcon: Ionic
   { name: 'profile', label: 'Profile',   icon: 'person-outline',        activeIcon: 'person'          },
 ]
 
-export default function VerifierLayout() {
+function VerifierLayoutTabs() {
   return (
     <Tabs
       screenOptions={{
@@ -38,11 +39,20 @@ export default function VerifierLayout() {
           options={{
             title: tab.label,
             tabBarIcon: ({ focused, color }) => (
-              <Ionicons name={focused ? tab.activeIcon : tab.icon} size={22} color={color} />
+              <Ionicons name={focused ? tab.activeIcon : tab.icon} size={22} color={color as string} />
             ),
           }}
         />
       ))}
     </Tabs>
+  )
+}
+
+/** Only signed-in, active verifier accounts (checked by the backend) reach these screens. */
+export default function VerifierLayout() {
+  return (
+    <RequireAuth role="verifier">
+      <VerifierLayoutTabs />
+    </RequireAuth>
   )
 }

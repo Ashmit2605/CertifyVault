@@ -1,254 +1,295 @@
+/**
+ * Native password reset — mirrors Website/src/Pages/ForgotPassword.tsx.
+ * email → reset code (Clerk reset_password_email_code) → new password → done.
+ * Clerk stores and hashes the password; nothing is kept on the device.
+ */
 import { useState } from 'react'
 import {
-  View, Text, TextInput, TouchableOpacity, StyleSheet, KeyboardAvoidingView, Platform,
+  KeyboardAvoidingView,
+  Platform,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
 } from 'react-native'
 import { useRouter } from 'expo-router'
 import { Ionicons } from '@expo/vector-icons'
-import { Brand } from '@/constants/theme'
 import { SafeAreaView } from 'react-native-safe-area-context'
+import { useAuth, useSignIn } from '@clerk/expo'
+import { Brand } from '@/constants/theme'
+import { AuthField, ErrorBanner, PrimaryButton } from '@/components/auth/AuthUI'
+import { authErrorMessage, EMAIL_PATTERN } from '@/lib/auth/errors'
 
+type Step = 'email' | 'code' | 'password' | 'done'
 
-type Stage = 'form' | 'sent'
+type IoniconsName = React.ComponentProps<typeof Ionicons>['name']
 
-function isValidEmail(value: string) {
-  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim())
+const stepIcon: Record<Step, IoniconsName> = {
+  email: 'mail-outline',
+  code: 'keypad-outline',
+  password: 'lock-closed-outline',
+  done: 'checkmark-circle-outline',
 }
 
-export default function ForgotPassword() {
+export default function ForgotPasswordScreen() {
   const router = useRouter()
-  const [stage, setStage] = useState<Stage>('form')
+  const { isSignedIn } = useAuth()
+  const { signIn, fetchStatus } = useSignIn()
+  const [step, setStep] = useState<Step>('email')
   const [email, setEmail] = useState('')
-  const [error, setError] = useState<string | null>(null)
-  const [submitting, setSubmitting] = useState(false)
+  const [code, setCode] = useState('')
+  const [newPassword, setNewPassword] = useState('')
+  const [error, setError] = useState('')
+  const [loading, setLoading] = useState(false)
 
   const backToSignIn = () => {
-    // 🔧 Adjust if your sign-in route differs from /(auth)/sign-in
-    router.back()
+    if (router.canGoBack()) router.back()
+    else router.replace('/(auth)/sign-in')
   }
 
-  const handleSendReset = async () => {
-    setError(null)
-    if (!email.trim()) {
-      setError('Enter your email address.')
-      return
+  const sendCode = async () => {
+    const { error: createError } = await signIn.create({ identifier: email.trim() })
+    if (createError) {
+      setError(authErrorMessage(createError, 'Unable to send a reset code. Please try again.'))
+      return false
     }
-    if (!isValidEmail(email)) {
-      setError('Enter a valid email address.')
-      return
+    const { error: sendError } = await signIn.resetPasswordEmailCode.sendCode()
+    if (sendError) {
+      setError(authErrorMessage(sendError, 'Unable to send a reset code. Please try again.'))
+      return false
+    }
+    return true
+  }
+
+  const handleSubmit = async () => {
+    setError('')
+
+    if (step === 'email') {
+      if (!email.trim()) return setError('Enter your email address.')
+      if (!EMAIL_PATTERN.test(email.trim())) return setError('Enter a valid email address.')
+    } else if (step === 'code') {
+      if (!code.trim()) return setError('Enter the code from your email.')
+    } else if (step === 'password') {
+      if (newPassword.length < 8) return setError('Your new password must be at least 8 characters.')
     }
 
-    setSubmitting(true)
-    // 🔧 Call POST /api/auth/forgot-password with { email } here.
-    // Keep the success state generic (don't reveal whether the email exists)
-    // to avoid leaking which addresses are registered.
-    await new Promise((r) => setTimeout(r, 600))
-    setSubmitting(false)
-    setStage('sent')
+    setLoading(true)
+    try {
+      if (step === 'email') {
+        if (await sendCode()) setStep('code')
+      } else if (step === 'code') {
+        const { error: verifyError } = await signIn.resetPasswordEmailCode.verifyCode({ code: code.trim() })
+        if (verifyError) {
+          setError(authErrorMessage(verifyError, 'The reset code could not be verified. Request a new code and try again.'))
+          return
+        }
+        if (signIn.status !== 'needs_new_password') {
+          setError('The reset code could not be verified. Request a new code and try again.')
+          return
+        }
+        setStep('password')
+      } else if (step === 'password') {
+        const { error: resetError } = await signIn.resetPasswordEmailCode.submitPassword({ password: newPassword })
+        if (resetError) {
+          setError(authErrorMessage(resetError, 'Unable to reset your password. Please try again.'))
+          return
+        }
+        if (signIn.status === 'complete') {
+          // Same as the website: the reset signs the user in.
+          await signIn.finalize()
+        }
+        setNewPassword('')
+        setStep('done')
+      }
+    } catch (err) {
+      setError(authErrorMessage(err, 'Unable to reset your password. Please try again.'))
+    } finally {
+      setLoading(false)
+    }
   }
 
-  if (stage === 'sent') {
-    return (
-      <SafeAreaView style={s.safe}>
-        <View style={s.header}>
-          <TouchableOpacity onPress={backToSignIn} style={s.backRow}>
-            <Ionicons name="arrow-back" size={18} color={Brand.navy} />
-            <Text style={s.backText}>Back to Sign In</Text>
-          </TouchableOpacity>
-        </View>
-
-        <View style={s.centerContent}>
-          <View style={s.iconCircle}>
-            <Ionicons name="checkmark-circle-outline" size={36} color={Brand.blue} />
-          </View>
-
-          <Text style={s.title}>Check Your Email</Text>
-          <Text style={s.subtitle}>
-            Reset instructions have been sent to{'\n'}
-            <Text style={s.emailHighlight}>{email}</Text>
-          </Text>
-
-          <View style={s.hintBox}>
-            <Ionicons name="information-circle-outline" size={16} color={Brand.navy} />
-            <Text style={s.hintText}>
-              Didn't get it? Check your spam folder, or wait a minute and try again.
-            </Text>
-          </View>
-
-          <TouchableOpacity style={s.secondaryBtn} onPress={() => setStage('form')}>
-            <Text style={s.secondaryBtnText}>Use a Different Email</Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity style={s.primaryBtn} onPress={backToSignIn}>
-            <Text style={s.primaryBtnText}>Back to Sign In</Text>
-          </TouchableOpacity>
-        </View>
-      </SafeAreaView>
-    )
+  const resend = async () => {
+    setError('')
+    setLoading(true)
+    try {
+      await sendCode()
+    } finally {
+      setLoading(false)
+    }
   }
+
+  const changeEmail = async () => {
+    await signIn.reset()
+    setCode('')
+    setError('')
+    setStep('email')
+  }
+
+  const title = step === 'done' ? 'Password updated' : 'Forgot your password?'
+  const subtitle =
+    step === 'email'
+      ? 'Enter your account email and we’ll send a secure reset code.'
+      : step === 'code'
+        ? `Enter the verification code sent to ${email.trim()}.`
+        : step === 'password'
+          ? 'Choose a new password for your account.'
+          : 'Your password has been changed securely.'
+
+  const busy = loading || fetchStatus === 'fetching'
 
   return (
     <SafeAreaView style={s.safe}>
-      <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        style={{ flex: 1 }}
-      >
+      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={{ flex: 1 }}>
         <View style={s.header}>
-          <TouchableOpacity onPress={backToSignIn} style={s.backRow}>
+          <TouchableOpacity onPress={backToSignIn} style={s.backRow} accessibilityRole="button">
             <Ionicons name="arrow-back" size={18} color={Brand.navy} />
-            <Text style={s.backText}>Back to Sign In</Text>
+            <Text style={s.backText}>Back to sign in</Text>
           </TouchableOpacity>
         </View>
 
-        <View style={s.centerContent}>
+        <ScrollView contentContainerStyle={s.centerContent} keyboardShouldPersistTaps="handled">
           <View style={s.iconCircle}>
-            <Ionicons name="mail-outline" size={28} color={Brand.blue} />
+            <Ionicons name={stepIcon[step]} size={28} color={step === 'done' ? Brand.success : Brand.blue} />
           </View>
 
-          <Text style={s.title}>Forgot your password?</Text>
-          <Text style={s.subtitle}>
-            Enter your registered email address and we'll send you instructions to reset it.
-          </Text>
+          <Text style={s.title}>{title}</Text>
+          <Text style={s.subtitle}>{subtitle}</Text>
 
           <View style={s.formBlock}>
-            <Text style={s.label}>Email address</Text>
-            <View style={[s.inputRow, error && s.inputRowError]}>
-              <Ionicons name="mail-outline" size={16} color={Brand.navy} style={{ opacity: 0.6 }} />
-              <TextInput
-                value={email}
-                onChangeText={(v) => { setEmail(v); if (error) setError(null) }}
-                placeholder="you@institution.edu"
-                placeholderTextColor="#94A3B8"
-                autoCapitalize="none"
-                autoCorrect={false}
-                keyboardType="email-address"
-                style={s.input}
-              />
-            </View>
-            {error && <Text style={s.errorText}>{error}</Text>}
+            {step === 'email' && (
+              <View style={{ flexDirection: 'row' }}>
+                <AuthField
+                  label="Email address" icon="mail-outline" placeholder="you@institution.edu"
+                  value={email} onChangeText={v => { setEmail(v); if (error) setError('') }}
+                  keyboardType="email-address" autoCapitalize="none" autoCorrect={false}
+                  autoComplete="email" textContentType="emailAddress"
+                  returnKeyType="send" onSubmitEditing={() => void handleSubmit()}
+                />
+              </View>
+            )}
 
-            <View style={s.hintBox}>
-              <Ionicons name="mail-outline" size={16} color={Brand.navy} />
-              <Text style={s.hintText}>Use your CertifyVault account email address.</Text>
+            {step === 'code' && (
+              <View style={{ flexDirection: 'row' }}>
+                <AuthField
+                  label="Reset code" icon="keypad-outline" placeholder="Enter the code from your email"
+                  value={code} onChangeText={v => { setCode(v); if (error) setError('') }}
+                  keyboardType="number-pad" autoComplete="one-time-code" textContentType="oneTimeCode"
+                  returnKeyType="done" onSubmitEditing={() => void handleSubmit()}
+                />
+              </View>
+            )}
+
+            {step === 'password' && (
+              <View style={{ flexDirection: 'row' }}>
+                <AuthField
+                  label="New password" icon="lock-closed-outline" placeholder="Min. 8 characters" secure
+                  value={newPassword} onChangeText={v => { setNewPassword(v); if (error) setError('') }}
+                  autoCapitalize="none" autoCorrect={false}
+                  autoComplete="new-password" textContentType="newPassword"
+                  returnKeyType="done" onSubmitEditing={() => void handleSubmit()}
+                />
+              </View>
+            )}
+
+            {error ? (
+              <View style={{ marginTop: 14 }}>
+                <ErrorBanner message={error} />
+              </View>
+            ) : null}
+
+            {step === 'code' && (
+              <View style={s.hintBox}>
+                <Ionicons name="information-circle-outline" size={16} color={Brand.navy} />
+                <Text style={s.hintText}>
+                  If an account exists for this address, a secure reset code has been sent. Check your spam folder if it doesn’t arrive.
+                </Text>
+              </View>
+            )}
+
+            <View style={{ marginTop: 20 }}>
+              {step === 'done' ? (
+                <PrimaryButton
+                  label={isSignedIn ? 'Continue to dashboard' : 'Back to sign in'}
+                  icon="chevron-forward"
+                  iconPosition="right"
+                  onPress={() => router.replace(isSignedIn ? '/(auth)/auth-callback' : '/(auth)/sign-in')}
+                />
+              ) : (
+                <PrimaryButton
+                  label={step === 'email' ? 'Send reset code' : step === 'code' ? 'Verify code' : 'Update password'}
+                  loadingLabel={
+                    step === 'email' ? 'Sending reset code...' : step === 'code' ? 'Verifying code...' : 'Updating password...'
+                  }
+                  icon="lock-closed-outline"
+                  loading={busy}
+                  onPress={() => void handleSubmit()}
+                />
+              )}
             </View>
 
-            <TouchableOpacity
-              style={[s.primaryBtn, submitting && s.primaryBtnDisabled]}
-              onPress={handleSendReset}
-              disabled={submitting}
-            >
-              <Ionicons name="lock-closed-outline" size={16} color="#FFFFFF" />
-              <Text style={s.primaryBtnText}>{submitting ? 'Sending…' : 'Send Reset Link'}</Text>
-            </TouchableOpacity>
+            {step === 'code' && (
+              <View style={s.linkRow}>
+                <TouchableOpacity onPress={() => void resend()} disabled={busy}>
+                  <Text style={s.linkText}>Resend code</Text>
+                </TouchableOpacity>
+                <TouchableOpacity onPress={() => void changeEmail()} disabled={busy}>
+                  <Text style={s.linkText}>Use a different email</Text>
+                </TouchableOpacity>
+              </View>
+            )}
           </View>
-        </View>
+        </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>
   )
 }
 
-
 const s = StyleSheet.create({
   safe: { flex: 1, backgroundColor: Brand.bg },
 
-  header: {
-    paddingHorizontal: 20,
-    paddingTop: 12,
-    paddingBottom: 4,
-  },
+  header: { paddingHorizontal: 20, paddingTop: 12, paddingBottom: 4 },
   backRow: { flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start' },
   backText: { color: Brand.navy, fontSize: 14, fontWeight: '600' },
 
-  centerContent: {
-    flex: 1,
-    paddingHorizontal: 24,
-    paddingTop: 24,
-    alignItems: 'center',
-  },
+  centerContent: { flexGrow: 1, paddingHorizontal: 24, paddingTop: 24, paddingBottom: 32, alignItems: 'center' },
 
   iconCircle: {
     width: 64,
     height: 64,
     borderRadius: 32,
-    backgroundColor: '#EAF1FF',
+    backgroundColor: Brand.lightBlue,
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 20,
   },
 
-  title: {
-    color: Brand.navy,
-    fontSize: 22,
-    fontWeight: '800',
-    marginBottom: 8,
-    textAlign: 'center',
-  },
+  title: { color: Brand.navy, fontSize: 24, fontWeight: '800', marginBottom: 8, textAlign: 'center' },
   subtitle: {
     color: Brand.navy,
     fontSize: 14,
     lineHeight: 21,
-    opacity: 0.65,
+    opacity: 0.6,
     textAlign: 'center',
     marginBottom: 28,
     maxWidth: 320,
   },
-  emailHighlight: {
-    color: Brand.navy,
-    fontWeight: '700',
-    opacity: 1,
-  },
 
-  formBlock: { width: '100%', maxWidth: 360 },
-
-  label: { color: Brand.navy, fontSize: 13, fontWeight: '600', marginBottom: 8 },
-
-  inputRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    borderWidth: 1,
-    borderColor: Brand.bg4,
-    borderRadius: 12,
-    paddingHorizontal: 14,
-    paddingVertical: 13,
-    backgroundColor: '#FFFFFF',
-  },
-  inputRowError: { borderColor: '#F43F5E' },
-  input: { flex: 1, fontSize: 15, color: Brand.navy, padding: 0 },
-  errorText: { color: '#E11D48', fontSize: 12, marginTop: 6 },
+  formBlock: { width: '100%', maxWidth: 380 },
 
   hintBox: {
     flexDirection: 'row',
     alignItems: 'flex-start',
     gap: 8,
-    backgroundColor: '#F7F9FF',
+    backgroundColor: 'rgba(0,80,245,0.06)',
     borderWidth: 1,
-    borderColor: Brand.bg4,
-    borderRadius: 10,
+    borderColor: 'rgba(0,80,245,0.16)',
+    borderRadius: 12,
     padding: 12,
     marginTop: 14,
   },
-  hintText: { flex: 1, color: Brand.navy, fontSize: 12, lineHeight: 17, opacity: 0.7 },
+  hintText: { flex: 1, color: Brand.navy, fontSize: 12, lineHeight: 17, opacity: 0.75 },
 
-  primaryBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    backgroundColor: Brand.blue,
-    borderRadius: 12,
-    paddingVertical: 15,
-    marginTop: 20,
-  },
-  primaryBtnDisabled: { opacity: 0.6 },
-  primaryBtnText: { color: '#FFFFFF', fontSize: 15, fontWeight: '700' },
-
-  secondaryBtn: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 14,
-    marginTop: 12,
-    width: '100%',
-    maxWidth: 360,
-  },
-  secondaryBtnText: { color: Brand.blue, fontSize: 14, fontWeight: '600' },
+  linkRow: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 16 },
+  linkText: { color: Brand.blue, fontSize: 13, fontWeight: '700' },
 })

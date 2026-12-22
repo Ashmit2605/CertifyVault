@@ -1,153 +1,169 @@
-import { motion } from 'framer-motion'
-import { CheckCircle, AlertTriangle, XCircle, ShieldCheck, Blocks, RotateCcw, Download, ExternalLink } from 'lucide-react'
-import TrustScore from './TrustScore'
-import type { VerificationResult as VResult } from '../../types/verifier'
-import { downloadVerificationReport } from '../../utils/verificationReport'
+import {
+  BadgeCheck,
+  CalendarDays,
+  CheckCircle2,
+  CircleHelp,
+  Clock3,
+  RotateCcw,
+  ShieldAlert,
+  ShieldCheck,
+  XCircle,
+} from "lucide-react";
+import type { PublicCredentialPageData } from "../../utils/certificateApi";
 
 interface Props {
-  result: VResult
-  onReset: () => void
+  result: PublicCredentialPageData;
+  onReset: () => void;
 }
 
-const statusConfig = {
-  verified: { icon: CheckCircle, label: 'VERIFIED',        sub: 'Certificate is authentic',    color: '#16A34A', bg: 'rgba(22,163,74,0.08)',  border: 'rgba(22,163,74,0.2)'  },
-  review:   { icon: AlertTriangle, label: 'REQUIRES REVIEW', sub: 'Suspicious signals detected', color: '#D97706', bg: 'rgba(217,119,6,0.08)',  border: 'rgba(217,119,6,0.2)'  },
-  failed:   { icon: XCircle,      label: 'FAILED',          sub: 'Certificate could not be verified', color: '#DC2626', bg: 'rgba(220,38,38,0.08)', border: 'rgba(220,38,38,0.2)' },
-  pending:  { icon: ShieldCheck,  label: 'PENDING',         sub: 'Verification in progress',    color: 'var(--blue)', bg: 'var(--light-blue)', border: 'var(--light-blue-3)' },
+function credentialStatusLabel(status: string) {
+  return status.replaceAll("_", " ");
 }
 
-const checkIcon = {
-  pass: <CheckCircle size={14} strokeWidth={2.5} style={{ color: '#16A34A', flexShrink: 0 }} />,
-  fail: <XCircle    size={14} strokeWidth={2.5} style={{ color: '#DC2626', flexShrink: 0 }} />,
-  warn: <AlertTriangle size={14} strokeWidth={2.5} style={{ color: '#D97706', flexShrink: 0 }} />,
-  pending: <div className="w-3.5 h-3.5 rounded-full border-2 shrink-0" style={{ borderColor: 'var(--bg-5)' }} />,
+function getResultState(result: PublicCredentialPageData) {
+  if (result.valid) {
+    return {
+      label: "Credential verified",
+      description: "The signed proof and blockchain record are valid.",
+      classes: "border-emerald-200 bg-emerald-50 text-emerald-800",
+      Icon: ShieldCheck,
+    };
+  }
+
+  if (["revoked", "expired", "integrity_mismatch", "registration_failed"].includes(result.status)) {
+    return {
+      label: "Verification failed",
+      description: "The credential is not currently valid. Review the checks below.",
+      classes: "border-rose-200 bg-rose-50 text-rose-800",
+      Icon: ShieldAlert,
+    };
+  }
+
+  if (["blockchain_unconfirmed", "pending_registration", "revocation_pending"].includes(result.status)) {
+    return {
+      label: "Verification incomplete",
+      description: "The credential needs a confirmed registry state before it can be trusted.",
+      classes: "border-amber-200 bg-amber-50 text-amber-800",
+      Icon: Clock3,
+    };
+  }
+
+  return {
+    label: "Could not confirm credential",
+    description: "The credential was found, but its current status is not verified.",
+    classes: "border-amber-200 bg-amber-50 text-amber-800",
+    Icon: CircleHelp,
+  };
 }
 
 export default function VerificationResult({ result, onReset }: Props) {
-  const cfg = statusConfig[result.status]
-  const StatusIcon = cfg.icon
+  const state = getResultState(result);
+  const StateIcon = state.Icon;
+
+  const blockchainCheck = {
+    confirmed: {
+      label: "Confirmed and matched",
+      Icon: CheckCircle2,
+      color: "text-emerald-700",
+    },
+    pending: {
+      label: "Confirmation is pending",
+      Icon: Clock3,
+      color: "text-amber-700",
+    },
+    mismatch: {
+      label: "Registry proof does not match",
+      Icon: XCircle,
+      color: "text-rose-700",
+    },
+    not_checked: {
+      label: "Not checked for this credential status",
+      Icon: CircleHelp,
+      color: "text-slate-600",
+    },
+  }[result.blockchainProofStatus];
+  const BlockchainIcon = blockchainCheck.Icon;
 
   return (
-    <motion.div
-      className="flex flex-col gap-5"
-      initial={{ opacity: 0, y: 16 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.5 }}
-    >
-      {/* Status banner */}
-      <div
-        className="flex items-center gap-4 p-5 rounded-3xl border"
-        style={{ background: cfg.bg, borderColor: cfg.border }}
-      >
-        <StatusIcon size={28} strokeWidth={2} style={{ color: cfg.color, flexShrink: 0 }} />
-        <div className="flex-1">
-          <p className="font-extrabold text-lg leading-none" style={{ color: cfg.color }}>{cfg.label}</p>
-          <p className="text-sm mt-1" style={{ color: 'var(--navy)', opacity: 0.6 }}>{cfg.sub}</p>
-        </div>
-        <TrustScore trustScore={result.trustScore} size={100} />
-      </div>
-
-      {/* Certificate details */}
-      <div className="p-5 rounded-3xl border" style={{ background: 'white', borderColor: 'var(--bg-4)' }}>
-        <p className="text-xs font-semibold tracking-widest mb-4" style={{ color: 'var(--navy)', opacity: 0.4 }}>CERTIFICATE DETAILS</p>
-        <div className="grid grid-cols-2 gap-3">
-          {[
-            { label: 'Certificate ID', value: result.certificate.id },
-            { label: 'Holder',         value: result.certificate.holderName },
-            { label: 'Qualification',  value: result.certificate.degree },
-            { label: 'Institution',    value: result.certificate.institution },
-            { label: 'Issued',         value: result.certificate.issuedDate },
-            { label: 'Type',           value: result.certificate.type },
-          ].map(item => (
-            <div key={item.label} className="p-3 rounded-2xl" style={{ background: 'var(--bg-2)' }}>
-              <p className="text-xs font-medium mb-0.5" style={{ color: 'var(--navy)', opacity: 0.4 }}>{item.label}</p>
-              <p className="text-sm font-semibold" style={{ color: 'var(--navy)' }}>{item.value}</p>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      {/* Verification checks */}
-      <div className="p-5 rounded-3xl border" style={{ background: 'white', borderColor: 'var(--bg-4)' }}>
-        <p className="text-xs font-semibold tracking-widest mb-4" style={{ color: 'var(--navy)', opacity: 0.4 }}>VERIFICATION CHECKS</p>
-        <div className="flex flex-col gap-0">
-          {result.checks.map((check, i) => (
-            <div key={check.id}>
-              <motion.div
-                className="flex items-start gap-3 py-3"
-                initial={{ opacity: 0, x: -8 }}
-                animate={{ opacity: 1, x: 0 }}
-                transition={{ delay: i * 0.07 }}
-              >
-                {checkIcon[check.status]}
-                <div className="flex-1">
-                  <p className="text-sm font-semibold" style={{ color: 'var(--navy)' }}>{check.label}</p>
-                  {check.detail && <p className="text-xs mt-0.5" style={{ color: 'var(--navy)', opacity: 0.5 }}>{check.detail}</p>}
-                </div>
-              </motion.div>
-              {i < result.checks.length - 1 && <div className="h-px ml-6" style={{ background: 'var(--bg-4)' }} />}
-            </div>
-          ))}
-        </div>
-      </div>
-
-      {/* Blockchain proof */}
-      <div className="p-5 rounded-3xl border" style={{ background: 'var(--navy)' }}>
-        <div className="flex items-center gap-2 mb-4">
-          <Blocks size={16} color="white" strokeWidth={2} />
-          <p className="text-xs font-semibold tracking-widest text-white opacity-70">BLOCKCHAIN PROOF</p>
-        </div>
-        <div className="flex flex-col gap-2.5">
-          {[
-            { label: 'Network',     value: result.blockchainProof.network },
-            { label: 'Hash',        value: result.blockchainProof.certificateHash.slice(0, 20) + '...' },
-            { label: 'Transaction', value: result.blockchainProof.transactionId.slice(0, 16) + '...' },
-            { label: 'Anchored',    value: result.blockchainProof.anchoredAt },
-          ].map(item => (
-            <div key={item.label} className="flex items-center justify-between">
-              <span className="text-xs font-medium" style={{ color: 'rgba(255,255,255,0.4)' }}>{item.label}</span>
-              <span className="text-xs font-mono font-semibold text-white">{item.value}</span>
-            </div>
-          ))}
+    <section className="mx-auto max-w-3xl space-y-5">
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <p className="text-xs font-bold uppercase tracking-[0.16em] text-brand">Verification result</p>
+          <h1 className="mt-2 text-2xl font-extrabold text-navy">Credential integrity check</h1>
         </div>
         <button
-          className="mt-4 flex items-center gap-1.5 text-xs font-semibold transition-opacity"
-          style={{ color: 'var(--blue-4)' }}
-          onClick={() => {
-            if (result.blockchainProof.explorerUrl) {
-              window.open(result.blockchainProof.explorerUrl, '_blank', 'noopener,noreferrer')
-            }
-          }}
-          disabled={!result.blockchainProof.explorerUrl}
-          aria-disabled={!result.blockchainProof.explorerUrl}
-          onMouseEnter={e => { e.currentTarget.style.opacity = '0.7' }}
-          onMouseLeave={e => { e.currentTarget.style.opacity = '1' }}
-        >
-          <ExternalLink size={12} /> View on Blockchain
-        </button>
-      </div>
-
-      {/* Actions */}
-      <div className="flex gap-3">
-        <button
+          type="button"
           onClick={onReset}
-          className="flex-1 flex items-center justify-center gap-2 py-3 rounded-2xl font-semibold text-sm border transition-all"
-          style={{ borderColor: 'var(--bg-5)', color: 'var(--navy)', background: 'white' }}
-          onMouseEnter={e => { e.currentTarget.style.background = 'var(--bg-2)' }}
-          onMouseLeave={e => { e.currentTarget.style.background = 'white' }}
+          className="inline-flex items-center gap-2 rounded-xl border border-[#DCE3F0] bg-white px-4 py-2.5 text-sm font-semibold text-navy transition hover:bg-[#F5F8FF]"
         >
-          <RotateCcw size={14} /> Verify Another
-        </button>
-        <button
-          onClick={() => downloadVerificationReport(result)}
-          className="flex-1 flex items-center justify-center gap-2 py-3 rounded-2xl font-semibold text-sm text-white transition-all"
-          style={{ background: 'var(--blue)', boxShadow: '0 4px 12px rgba(0,80,245,0.2)' }}
-          onMouseEnter={e => { e.currentTarget.style.background = 'var(--blue-2)' }}
-          onMouseLeave={e => { e.currentTarget.style.background = 'var(--blue)' }}
-        >
-          <Download size={14} /> Download Report
+          <RotateCcw size={15} />
+          Verify another
         </button>
       </div>
-    </motion.div>
-  )
+
+      <div className={`rounded-2xl border p-5 ${state.classes}`}>
+        <div className="flex items-start gap-3">
+          <StateIcon size={23} className="mt-0.5 shrink-0" />
+          <div>
+            <h2 className="font-bold">{state.label}</h2>
+            <p className="mt-1 text-sm opacity-85">{state.description}</p>
+            <p className="mt-2 text-xs font-medium capitalize">Current status: {credentialStatusLabel(result.status)}</p>
+          </div>
+        </div>
+      </div>
+
+      <div className="rounded-3xl border border-[#E2E6F0] bg-white p-5 sm:p-7">
+        <div className="mb-5">
+          <h2 className="text-lg font-bold text-navy">{result.credential.title}</h2>
+          <p className="mt-1 text-sm text-[#6B7BA6]">
+            {result.credential.institutionName ?? "Issuing institution"}
+          </p>
+          {result.credential.recipientName && (
+            <p className="mt-1 text-sm text-[#6B7BA6]">{result.credential.recipientName}</p>
+          )}
+        </div>
+
+        <dl className="grid gap-3 border-t border-[#E8ECF4] pt-5 sm:grid-cols-2">
+          <div className="rounded-xl bg-[#F7F8FC] p-3">
+            <dt className="text-xs font-semibold uppercase tracking-wide text-[#8993B4]">Certificate ID</dt>
+            <dd className="mt-1 break-all font-mono text-sm font-semibold text-navy">{result.certificateId}</dd>
+          </div>
+          {result.credential.issueDate && (
+            <div className="rounded-xl bg-[#F7F8FC] p-3">
+              <dt className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-[#8993B4]">
+                <CalendarDays size={13} /> Issue date
+              </dt>
+              <dd className="mt-1 text-sm font-semibold text-navy">
+                {new Date(`${result.credential.issueDate}T00:00:00`).toLocaleDateString()}
+              </dd>
+            </div>
+          )}
+        </dl>
+
+        <div className="mt-5 space-y-3">
+          <div className="flex items-start gap-3 rounded-xl border border-[#E8ECF4] p-4">
+            <BadgeCheck size={19} className={result.signedProofValid ? "mt-0.5 text-emerald-700" : "mt-0.5 text-rose-700"} />
+            <div>
+              <p className="text-sm font-semibold text-navy">Issuer-signed proof</p>
+              <p className="mt-1 text-sm text-[#6B7BA6]">
+                {result.signedProofValid ? "Signature is valid." : "Signature could not be validated."}
+              </p>
+            </div>
+          </div>
+          <div className="flex items-start gap-3 rounded-xl border border-[#E8ECF4] p-4">
+            <BlockchainIcon size={19} className={`mt-0.5 ${blockchainCheck.color}`} />
+            <div>
+              <p className="text-sm font-semibold text-navy">Blockchain integrity</p>
+              <p className="mt-1 text-sm text-[#6B7BA6]">{blockchainCheck.label}</p>
+            </div>
+          </div>
+        </div>
+
+        <p className="mt-5 border-t border-[#E8ECF4] pt-4 text-xs leading-relaxed text-[#8993B4]">
+          Only details allowed by the holder’s sharing settings are displayed. This result does not assess document
+          image alterations, OCR field matches, AI generation, or a fraud risk score.
+        </p>
+      </div>
+    </section>
+  );
 }
