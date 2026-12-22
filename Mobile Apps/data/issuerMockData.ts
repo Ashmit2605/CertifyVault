@@ -48,15 +48,6 @@ export interface MockCertificate extends CertificateRecord {
   bulkJobId: number | null
 }
 
-export interface IssuerCertificateStats {
-  total: number
-  issued: number
-  pendingRegistration: number
-  failedRegistration: number
-  revoked: number
-  issuedThisMonth: number
-}
-
 export interface IssuerRecipient {
   id: number
   recipientName: string
@@ -166,14 +157,6 @@ export interface CertificateIssue {
   status: IssueStatus
   priority: 'High' | 'Normal'
   attachments: { name: string; type: string; size: string }[]
-}
-
-export interface IssuerSettings {
-  fullName: string
-  email: string
-  institutionName: string
-  avatarUri: string | null
-  twoFactorEnabled: boolean
 }
 
 // ─── Labels and colours shared by the issuer screens ─────────────────────────
@@ -530,14 +513,6 @@ export const INITIAL_AUDIT_LOGS: CertificateAuditRecord[] = [
   { id: 27, certificateId: 'CV-2026-01210', action: 'recipient.created', metadata: { recipientId: 13 }, createdAt: '2026-11-20T10:00:00.000Z' },
   { id: 26, certificateId: 'CV-2026-01204', action: 'certificate.expired', metadata: null, createdAt: '2026-10-01T00:00:00.000Z' },
 ]
-
-export const INITIAL_SETTINGS: IssuerSettings = {
-  fullName: 'Dr. Kavita Deshmukh',
-  email: 'registrar@pccoepune.example.edu',
-  institutionName: 'Pimpri Chinchwad College of Engineering',
-  avatarUri: null,
-  twoFactorEnabled: false,
-}
 
 /** Sample batch offered by "Load sample batch" on Bulk upload (includes two invalid rows on purpose). */
 export const SAMPLE_BULK_CSV = [

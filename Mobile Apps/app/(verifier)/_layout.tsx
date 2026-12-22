@@ -1,49 +1,44 @@
 import { Tabs } from 'expo-router'
 import { RequireAuth } from '@/components/auth/RequireAuth'
 import { Ionicons } from '@expo/vector-icons'
-import { Brand } from '@/constants/theme'
+import { H } from '@/constants/dashboardTheme'
+import { VerifierHeader } from '@/components/verifier/VerifierHeader'
+import { VerifierStoreProvider } from '@/components/verifier/VerifierStore'
 
-type IoniconsName = React.ComponentProps<typeof Ionicons>['name']
+type IconName = React.ComponentProps<typeof Ionicons>['name']
 
-const tabs: { name: string; label: string; icon: IoniconsName; activeIcon: IoniconsName }[] = [
-  { name: 'index',   label: 'Dashboard', icon: 'grid-outline',          activeIcon: 'grid'            },
-  { name: 'verify',  label: 'Verify',    icon: 'scan-outline',          activeIcon: 'scan'            },
-  { name: 'history', label: 'History',   icon: 'time-outline',          activeIcon: 'time'            },
-  { name: 'saved',   label: 'Saved',     icon: 'bookmark-outline',      activeIcon: 'bookmark'        },
-  { name: 'reports', label: 'Reports',   icon: 'document-text-outline', activeIcon: 'document-text'   },
-  { name: 'profile', label: 'Profile',   icon: 'person-outline',        activeIcon: 'person'          },
+/** Bottom tabs hold the five most-used pages; the header drawer lists all seven website nav items. */
+const tabs: { name: string; title: string; icon: IconName; active: IconName }[] = [
+  { name: 'index', title: 'Dashboard', icon: 'grid-outline', active: 'grid' },
+  { name: 'verify', title: 'Verify', icon: 'shield-checkmark-outline', active: 'shield-checkmark' },
+  { name: 'history', title: 'History', icon: 'time-outline', active: 'time' },
+  { name: 'saved', title: 'Saved', icon: 'bookmark-outline', active: 'bookmark' },
+  { name: 'profile', title: 'Profile', icon: 'person-circle-outline', active: 'person-circle' },
 ]
+
+/** Routes reachable from the drawer only. */
+const hiddenRoutes = ['bulk', 'reports']
 
 function VerifierLayoutTabs() {
   return (
     <Tabs
       screenOptions={{
-        headerShown: false,
-        tabBarActiveTintColor: Brand.blue,
-        tabBarInactiveTintColor: Brand.navy,
-        tabBarStyle: {
-          backgroundColor: 'white',
-          borderTopColor: Brand.bg4,
-          borderTopWidth: 1,
-          height: 64,
-          paddingBottom: 10,
-          paddingTop: 8,
-        },
-        tabBarLabelStyle: { fontSize: 10, fontWeight: '600' },
+        header: () => <VerifierHeader />,
+        sceneStyle: { backgroundColor: H.page },
+        tabBarActiveTintColor: H.brand,
+        tabBarInactiveTintColor: H.navMuted,
+        tabBarStyle: { backgroundColor: 'white', borderTopColor: H.border, height: 64, paddingBottom: 10, paddingTop: 8 },
+        tabBarLabelStyle: { fontSize: 10.5, fontWeight: '600' },
       }}
     >
       {tabs.map(tab => (
         <Tabs.Screen
           key={tab.name}
           name={tab.name}
-          options={{
-            title: tab.label,
-            tabBarIcon: ({ focused, color }) => (
-              <Ionicons name={focused ? tab.activeIcon : tab.icon} size={22} color={color as string} />
-            ),
-          }}
+          options={{ title: tab.title, tabBarIcon: ({ focused, color }) => <Ionicons name={focused ? tab.active : tab.icon} size={21} color={color as string} /> }}
         />
       ))}
+      {hiddenRoutes.map(name => <Tabs.Screen key={name} name={name} options={{ href: null }} />)}
     </Tabs>
   )
 }
@@ -52,7 +47,9 @@ function VerifierLayoutTabs() {
 export default function VerifierLayout() {
   return (
     <RequireAuth role="verifier">
-      <VerifierLayoutTabs />
+      <VerifierStoreProvider>
+        <VerifierLayoutTabs />
+      </VerifierStoreProvider>
     </RequireAuth>
   )
 }

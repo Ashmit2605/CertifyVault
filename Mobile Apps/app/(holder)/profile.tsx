@@ -1,17 +1,41 @@
 /**
- * Holder Settings (website: /holderdashboard/settings, which also absorbs
- * /profile and /security). The file keeps the `profile` route name used by
- * the existing navigation.
+ * Holder Settings (website: Components/HolderDashComponents/Settings.tsx at
+ * /holderdashboard/settings, which also absorbs /profile and /security). The
+ * file keeps the `profile` route name used by the existing navigation.
+ *
+ * Sections, in website order: header card, Your profile (photo, full name,
+ * email, Save) and Security (password and two-factor, add a passkey,
+ * registered passkeys, recovery note, log out of all devices).
+ *
+ * Backed by the same endpoints as the website (GET /settings, PATCH
+ * /settings/profile, PUT and DELETE /settings/avatar, GET and DELETE
+ * /holder/passkeys, POST /settings/sessions/revoke-all), so changes appear on
+ * both. Registering or verifying a passkey needs native passkey support that
+ * the app does not have yet, so those two buttons are disabled with a notice,
+ * as the website does in browsers without WebAuthn.
  */
 import { useEffect, useRef, useState } from 'react'
 import { ActivityIndicator, Image, Pressable, StyleSheet, Text, View } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
 import * as ImagePicker from 'expo-image-picker'
+import { LinearGradient } from 'expo-linear-gradient'
 import { H } from '@/constants/dashboardTheme'
-import { useCurrentProfile, useSignOutAndExit } from '@/components/auth/RequireAuth'
+import { useSignOutAllDevices } from '@/components/auth/useSignOutAllDevices'
+import { openAccountPortal } from '@/lib/auth/accountPortal'
 import { ConfirmModal, Dialog } from '@/components/dashboard/overlays'
 import { Banner, Button, HolderScreen, TextField, type IconName } from '@/components/dashboard/ui'
-import { INITIAL_PASSKEYS, MOCK_HOLDER_PROFILE, formatDateTime, type PasskeyRecord } from '@/data/holderMockData'
+import {
+  AVATAR_TYPES,
+  MAX_AVATAR_BYTES,
+  getSettings,
+  removeAvatar,
+  updateProfile,
+  uploadAvatar,
+  validateFullName,
+  type AvatarType,
+} from '@/lib/api/settings'
+import { listPasskeys, revokePasskey, type PasskeyRecord } from '@/lib/api/dashboard'
+import { useApiQuery, useApiToken } from '@/lib/api/useApiQuery'
 
 const SLATE = { 900: '#0F172A', 600: '#475569', 500: '#64748B', 400: '#94A3B8', 200: '#E2E8F0', 100: '#F1F5F9' }
 const SKY = { 50: '#F0F9FF', 200: '#BAE6FD', 600: '#0284C7', 700: '#0369A1' }
@@ -19,14 +43,20 @@ const FIELD_BG = '#F7F8FB'
 const FIELD_BORDER = '#E6E9F0'
 const SUBTLE = '#5B647A'
 
-function useMockTimers() {
-  const timers = useRef<ReturnType<typeof setTimeout>[]>([])
-  useEffect(() => () => timers.current.forEach(clearTimeout), [])
-  return (fn: () => void, ms = 700) => { timers.current.push(setTimeout(fn, ms)) }
+/** Native passkey registration/verification is not built into the app yet. */
+const PASSKEYS_SUPPORTED = false
+
+const errorText = (error: unknown, fallback: string) => (error instanceof Error ? error.message : fallback)
+const formatDateTime = (value: string) => {
+  const date = new Date(value)
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString()
 }
 
 export default function HolderSettings() {
   const [accountInfo, setAccountInfo] = useState(false)
+  const manageAccount = () => {
+    void openAccountPortal().then(opened => { if (!opened) setAccountInfo(true) })
+  }
   return (
     <HolderScreen>
       <View style={s.headerCard}>
@@ -38,21 +68,18 @@ export default function HolderSettings() {
       <View style={s.panel}>
         <Text style={s.panelTitle}>Your profile</Text>
         <Text style={s.panelSub}>Manage your CertifyVault account profile.</Text>
-        <ProfileSection onManageAccount={() => setAccountInfo(true)} />
+        <ProfileSection onManageAccount={manageAccount} />
       </View>
 
       <View style={s.panel}>
         <Text style={s.panelTitle}>Security</Text>
         <Text style={s.panelSub}>Manage sign-in security and registered passkeys.</Text>
-        <SecuritySection onManageAccount={() => setAccountInfo(true)} />
+        <SecuritySection onManageAccount={manageAccount} />
       </View>
 
-      <Dialog visible={accountInfo} onClose={() => setAccountInfo(false)} title="Manage account" subtitle="Email, password and two-factor settings">
+      <Dialog visible={accountInfo} onClose={() => setAccountInfo(false)} title="Couldn’t open account page" subtitle="Email, password and two-factor settings">
         <Text style={s.body}>
-          On the website this opens your Clerk account page, where you can change your email, password and two-factor authentication.
-        </Text>
-        <Text style={s.body}>
-          In the mobile app this page will open here once account management is connected. Until then, use the CertifyVault website to make these changes.
+          Your account page couldn’t be opened on this device. You can change your email, password and two-factor authentication from Settings on the CertifyVault website.
         </Text>
         <Button label="Got it" onPress={() => setAccountInfo(false)} />
       </Dialog>
@@ -63,15 +90,28 @@ export default function HolderSettings() {
 // ── Profile ───────────────────────────────────────────────────────────────
 
 function ProfileSection({ onManageAccount }: { onManageAccount: () => void }) {
-  const profile = useCurrentProfile()
-  const later = useMockTimers()
-  const initialName = `${profile.firstName ?? ''} ${profile.lastName ?? ''}`.trim() || MOCK_HOLDER_PROFILE.fullName
-  const [fullName, setFullName] = useState(initialName)
-  const [photo, setPhoto] = useState<string | null>(null)
+  const requireToken = useApiToken()
+  const { data: profile, setData: setProfile, loading, error: loadError } = useApiQuery(getSettings, 'Unable to load profile.')
+  const [fullName, setFullName] = useState('')
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState(false)
   const [error, setError] = useState('')
-  const email = profile.email || MOCK_HOLDER_PROFILE.email
+  const loadedName = useRef<string | null>(null)
+
+  const locked = (loading && !profile) || saving
+  const photo = profile?.avatarData ?? null
+  const shownError = error || (!profile ? loadError : '')
+
+  // Fill the name when settings arrive, and after a refresh if it hasn't been edited.
+  useEffect(() => {
+    if (!profile) return
+    if (loadedName.current === null || loadedName.current === fullName) {
+      loadedName.current = profile.fullName
+      setFullName(profile.fullName)
+    }
+    // Only react to new server data, not to typing.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [profile])
 
   const initials = fullName.split(/\s+/).filter(Boolean).map(part => part[0]).slice(0, 2).join('').toUpperCase() || '?'
 
@@ -80,36 +120,71 @@ function ProfileSection({ onManageAccount }: { onManageAccount: () => void }) {
     const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsEditing: true, aspect: [1, 1], quality: 0.8 })
     if (result.canceled) return
     const asset = result.assets[0]
-    if (asset.mimeType && !['image/png', 'image/jpeg', 'image/webp'].includes(asset.mimeType)) {
-      setError('Choose a JPG, PNG or WEBP image.')
-      return
-    }
-    setPhoto(asset.uri)
+    const type = (asset.mimeType ?? 'image/jpeg') as AvatarType
+    if (!AVATAR_TYPES.includes(type)) return setError('Choose a JPG, PNG or WEBP image.')
+    if ((asset.fileSize ?? 0) > MAX_AVATAR_BYTES) return setError('Profile photos must be 4MB or smaller.')
+    setSaving(true)
     setSaved(false)
+    try {
+      const avatarData = await uploadAvatar(await requireToken(), asset.uri, type)
+      setProfile(current => (current ? { ...current, avatarData } : current))
+      setSaved(true)
+    } catch (uploadError) {
+      setError(errorText(uploadError, 'Unable to save photo.'))
+    } finally {
+      setSaving(false)
+    }
   }
 
-  const save = () => {
-    if (!fullName.trim()) { setError('Enter your full name.'); return }
+  const removePhoto = async () => {
     setError('')
     setSaving(true)
-    later(() => { setSaving(false); setSaved(true) })
+    setSaved(false)
+    try {
+      await removeAvatar(await requireToken())
+      setProfile(current => (current ? { ...current, avatarData: null } : current))
+      setSaved(true)
+    } catch (removeError) {
+      setError(errorText(removeError, 'Unable to remove photo.'))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const save = async () => {
+    const problem = validateFullName(fullName)
+    if (problem) return setError(problem)
+    setError('')
+    setSaving(true)
+    setSaved(false)
+    try {
+      const updated = await updateProfile(await requireToken(), fullName.trim())
+      loadedName.current = updated.fullName
+      setFullName(updated.fullName)
+      setProfile(updated)
+      setSaved(true)
+    } catch (saveError) {
+      setError(errorText(saveError, 'Unable to save profile.'))
+    } finally {
+      setSaving(false)
+    }
   }
 
   return (
     <View style={{ marginTop: 16 }}>
-      {error ? <View style={{ marginBottom: 14 }}><Banner tone="error">{error}</Banner></View> : null}
+      {shownError ? <View style={{ marginBottom: 14 }}><Banner tone="error">{shownError}</Banner></View> : null}
 
       <View style={s.avatarRow}>
-        <View style={s.avatar}>
+        <LinearGradient colors={['#0050F5', '#0040C4']} start={{ x: 0.2, y: 0 }} end={{ x: 0.8, y: 1 }} style={s.avatar}>
           {photo ? <Image source={{ uri: photo }} style={s.avatarImg} accessibilityLabel="Profile" /> : <Text style={s.avatarText}>{initials}</Text>}
-        </View>
+        </LinearGradient>
         <View style={{ gap: 4, flex: 1 }}>
           <View style={{ flexDirection: 'row', gap: 10, flexWrap: 'wrap' }}>
-            <Pressable disabled={saving} onPress={() => void uploadPhoto()} accessibilityRole="button" style={({ pressed }) => [s.uploadBtn, pressed && { backgroundColor: '#E0F2FE' }, saving && { opacity: 0.5 }]}>
+            <Pressable disabled={locked || !profile} onPress={() => void uploadPhoto()} accessibilityRole="button" style={({ pressed }) => [s.uploadBtn, pressed && { backgroundColor: '#E0F2FE' }, (locked || !profile) && { opacity: 0.5 }]}>
               <Ionicons name="cloud-upload-outline" size={14} color={SKY[700]} />
               <Text style={s.uploadText}>Upload photo</Text>
             </Pressable>
-            <Pressable disabled={saving || !photo} onPress={() => { setPhoto(null); setSaved(false) }} accessibilityRole="button" style={[s.removeBtn, (saving || !photo) && { opacity: 0.5 }]}>
+            <Pressable disabled={locked || !photo} onPress={() => void removePhoto()} accessibilityRole="button" style={[s.removeBtn, (locked || !photo) && { opacity: 0.5 }]}>
               <Ionicons name="trash-outline" size={14} color={SLATE[500]} />
               <Text style={s.removeText}>Remove</Text>
             </Pressable>
@@ -119,9 +194,16 @@ function ProfileSection({ onManageAccount }: { onManageAccount: () => void }) {
       </View>
 
       <View style={{ gap: 14 }}>
-        <TextField label="Full name" value={fullName} editable={!saving} onChangeText={value => { setFullName(value); setSaved(false) }} autoComplete="name" maxLength={255} />
+        <TextField
+          label="Full name"
+          value={fullName}
+          editable={!locked && !!profile}
+          onChangeText={value => { setFullName(value); setSaved(false); if (error) setError('') }}
+          autoComplete="name"
+          maxLength={200}
+        />
         <View style={{ gap: 6 }}>
-          <TextField label="Email" value={email} editable={false} />
+          <TextField label="Email" value={profile?.email ?? ''} editable={false} />
           <Text style={s.tiny}>
             Email changes require verification.{' '}
             <Text style={s.inlineLink} onPress={onManageAccount} accessibilityRole="link">Manage email and account</Text>
@@ -130,7 +212,7 @@ function ProfileSection({ onManageAccount }: { onManageAccount: () => void }) {
       </View>
 
       <View style={s.saveRow}>
-        <Button label="Save changes" icon="save-outline" loading={saving} onPress={save} />
+        <Button label="Save changes" icon="save-outline" loading={saving} disabled={locked || !profile} onPress={() => void save()} />
         {saved ? (
           <View style={s.savedTag} accessibilityLiveRegion="polite">
             <Ionicons name="checkmark-circle-outline" size={16} color="#059669" />
@@ -158,58 +240,57 @@ function SecurityRow({ icon, title, subtitle, right }: { icon: IconName; title: 
 }
 
 function SecuritySection({ onManageAccount }: { onManageAccount: () => void }) {
-  const signOutAndExit = useSignOutAndExit()
-  const later = useMockTimers()
-  const [passkeys, setPasskeys] = useState<PasskeyRecord[]>(INITIAL_PASSKEYS)
+  const requireToken = useApiToken()
+  const signOutAllDevices = useSignOutAllDevices()
+  const { data, loading, error: loadError, reload } = useApiQuery(listPasskeys, 'Passkeys could not be loaded.')
+  const passkeys: PasskeyRecord[] = data ?? []
   const [deviceName, setDeviceName] = useState('')
   const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [revokeTarget, setRevokeTarget] = useState<PasskeyRecord | null>(null)
   const [confirmAll, setConfirmAll] = useState(false)
-  const hasActive = passkeys.some(passkey => passkey.revokedAt === null)
+  const shownError = error || (!data ? loadError : '')
 
-  const register = () => {
-    setBusy(true)
-    setNotice('')
-    later(() => {
-      const now = new Date().toISOString()
-      setPasskeys(current => [{ id: Date.now(), deviceName: deviceName.trim() || null, createdAt: now, lastUsedAt: null, revokedAt: null }, ...current])
-      setDeviceName('')
-      setNotice('Passkey registered. You can now use it for an additional account verification step.')
-      setBusy(false)
-    }, 900)
-  }
-
-  const verify = () => {
-    setBusy(true)
-    setNotice('')
-    later(() => {
-      const now = new Date().toISOString()
-      setPasskeys(current => {
-        const index = current.findIndex(passkey => passkey.revokedAt === null)
-        return current.map((passkey, i) => i === index ? { ...passkey, lastUsedAt: now } : passkey)
-      })
-      setNotice('Passkey verification succeeded.')
-      setBusy(false)
-    }, 900)
-  }
-
-  const revoke = () => {
+  const revoke = async () => {
     const target = revokeTarget
     setRevokeTarget(null)
     if (!target) return
     setBusy(true)
+    setError('')
     setNotice('')
-    later(() => {
-      setPasskeys(current => current.map(passkey => passkey.id === target.id ? { ...passkey, revokedAt: new Date().toISOString() } : passkey))
+    try {
+      await revokePasskey(await requireToken(), target.id)
       setNotice('Passkey revoked.')
+      await reload()
+    } catch (revokeError) {
+      setError(errorText(revokeError, 'Passkey could not be revoked.'))
+    } finally {
       setBusy(false)
-    }, 500)
+    }
+  }
+
+  const logOutAll = async () => {
+    setBusy(true)
+    setError('')
+    setNotice('')
+    const message = await signOutAllDevices()
+    setBusy(false)
+    if (message) {
+      setConfirmAll(false)
+      setError(message)
+    }
   }
 
   return (
     <View style={{ marginTop: 16 }}>
+      {shownError ? <View style={{ marginBottom: 14 }}><Banner tone="error">{shownError}</Banner></View> : null}
       {notice ? <View style={{ marginBottom: 14 }}><Banner tone="success">{notice}</Banner></View> : null}
+      {!PASSKEYS_SUPPORTED ? (
+        <View style={{ marginBottom: 14 }}>
+          <Banner tone="warning">Registering and verifying passkeys isn’t available in the mobile app yet. Use the CertifyVault website for those; you can review and revoke passkeys here.</Banner>
+        </View>
+      ) : null}
 
       <SecurityRow
         icon="shield-checkmark-outline"
@@ -227,17 +308,17 @@ function SecuritySection({ onManageAccount }: { onManageAccount: () => void }) {
           </View>
         </View>
         <View style={{ marginTop: 14 }}>
-          <TextField label="Device label (optional)" value={deviceName} onChangeText={setDeviceName} maxLength={100} placeholder="e.g. Personal laptop" />
+          <TextField label="Device label (optional)" value={deviceName} onChangeText={setDeviceName} maxLength={100} placeholder="e.g. Personal laptop" editable={PASSKEYS_SUPPORTED} />
         </View>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 14 }}>
-          <Button label="Register passkey" loading={busy} onPress={register} />
-          <Button label="Verify with passkey" icon="shield-checkmark-outline" variant="outline" disabled={busy || !hasActive} onPress={verify} />
+          <Button label="Register passkey" disabled={!PASSKEYS_SUPPORTED || busy} />
+          <Button label="Verify with passkey" icon="shield-checkmark-outline" variant="outline" disabled={!PASSKEYS_SUPPORTED || busy || passkeys.every(passkey => passkey.revokedAt !== null)} />
         </View>
       </View>
 
       <View style={s.listBox}>
         <View style={s.listHead}><Text style={s.rowTitle}>Registered passkeys</Text></View>
-        {busy && passkeys.length === 0 ? (
+        {loading && !data ? (
           <View style={{ padding: 28, alignItems: 'center' }}><ActivityIndicator color={H.brand} /></View>
         ) : passkeys.length === 0 ? (
           <Text style={s.emptyText}>No passkeys registered.</Text>
@@ -280,15 +361,17 @@ function SecuritySection({ onManageAccount }: { onManageAccount: () => void }) {
         message={`${revokeTarget?.deviceName || 'This passkey'} will no longer be accepted for account verification.`}
         confirmLabel="Revoke"
         onCancel={() => setRevokeTarget(null)}
-        onConfirm={revoke}
+        onConfirm={() => void revoke()}
       />
       <ConfirmModal
         visible={confirmAll}
         title="Log out of all devices?"
-        message="Every active session will end, including this one. You'll need to sign in again on each device."
+        message="Every active Clerk session will end, including this one. You'll need to sign in again on each device."
         confirmLabel="Log out all"
-        onCancel={() => setConfirmAll(false)}
-        onConfirm={() => { setConfirmAll(false); void signOutAndExit() }}
+        busy={busy}
+        icon={{ name: 'warning-outline', color: '#DC2626', bg: '#FEF2F2' }}
+        onCancel={() => !busy && setConfirmAll(false)}
+        onConfirm={() => void logOutAll()}
       />
     </View>
   )

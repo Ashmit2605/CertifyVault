@@ -1,11 +1,22 @@
+/**
+ * Holder Overview (website: Components/HolderDashComponents/home.tsx).
+ * Sections, in website order: greeting, three stat cards (Total / Verified /
+ * Revoked), the featured Recent Certificate with View and Share, and Recent
+ * Activity.
+ *
+ * Wallet data comes from GET /holder/credentials, the endpoint the website's
+ * My Certificates page uses (newest claim first). Status rules match that
+ * page: anything containing "revok" is revoked; "issued" counts as verified.
+ * The backend has no holder activity feed yet, so Recent Activity says so
+ * instead of showing sample entries.
+ */
 import { StyleSheet, Text, View } from 'react-native'
-import { Ionicons } from '@expo/vector-icons'
 import { useRouter } from 'expo-router'
 import { H } from '@/constants/dashboardTheme'
 import { useCurrentProfile } from '@/components/auth/RequireAuth'
-import { useHolderStore } from '@/components/holder/HolderStore'
-import { Button, Card, HolderScreen, SectionLabel, StatCard, StatusPill } from '@/components/dashboard/ui'
-import { HOME_RECENT_ACTIVITY, formatDate } from '@/data/holderMockData'
+import { Banner, Button, Card, HolderScreen, LinkButton, SectionLabel, Skeleton, StatCard, StatusPill } from '@/components/dashboard/ui'
+import { getHolderCredentials } from '@/lib/api/dashboard'
+import { useApiQuery } from '@/lib/api/useApiQuery'
 
 function greeting() {
   const hour = new Date().getHours()
@@ -14,12 +25,26 @@ function greeting() {
   return 'Good evening'
 }
 
+const isRevoked = (status: string) => status.toLowerCase().includes('revok')
+
+/** "15 June 2026", as on the website. */
+function formatIssueDate(value: string | null) {
+  if (!value) return 'Not recorded'
+  const date = new Date(value)
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })
+}
+
 export default function HolderHome() {
   const router = useRouter()
   const profile = useCurrentProfile()
-  const { credentials } = useHolderStore()
-  const revoked = credentials.filter(item => item.status.toLowerCase().includes('revok')).length
-  const recent = credentials[0]
+  const { data: credentials, loading, error, reload } = useApiQuery(getHolderCredentials, 'Unable to load your certificates.')
+
+  const list = credentials ?? []
+  const ready = !!credentials
+  const count = (value: number) => (ready ? String(value) : '—')
+  const revoked = list.filter(item => isRevoked(item.status)).length
+  const verified = list.filter(item => item.status.toLowerCase() === 'issued').length
+  const recent = list[0]
 
   return (
     <HolderScreen>
@@ -28,48 +53,54 @@ export default function HolderHome() {
         <Text style={s.subtitle}>Your credentials are safe and verified.</Text>
       </View>
 
-      <View style={{ gap: 14 }}>
-        <StatCard label="Total Certificates" value={String(credentials.length)} icon="document-text-outline" color={H.brand} bg={H.blueBg} />
-        <StatCard label="Verified" value={String(credentials.length - revoked)} icon="shield-checkmark-outline" color={H.green} bg={H.greenBg} />
-        <StatCard label="Revoked" value={String(revoked)} icon="shield-outline" color={H.red} bg={H.redBg} />
-      </View>
-
-      {recent ? (
-        <Card style={{ padding: 22 }}>
-          <SectionLabel style={{ marginBottom: 16 }}>Recent Certificate</SectionLabel>
-          <View style={s.certRow}>
-            <View style={s.certIcon}><Text style={{ fontSize: 26 }}>{recent.icon}</Text></View>
-            <View style={{ flex: 1 }}>
-              <Text style={s.certTitle}>{recent.title}</Text>
-              <Text style={s.certIssuer}>{recent.institutionName}</Text>
-              <Text style={s.certDate}>Issued: {formatDate(recent.issueDate)}</Text>
-              <View style={{ marginTop: 8 }}>
-                <StatusPill label="Verified" tone="green" icon="shield-checkmark-outline" />
-              </View>
-            </View>
-          </View>
-          <View style={s.actions}>
-            <Button label="View" icon="eye-outline" variant="outline" style={{ flex: 1 }} onPress={() => router.navigate('/(holder)/certificates')} />
-            <Button label="Share" icon="share-social-outline" style={{ flex: 1 }} onPress={() => router.navigate({ pathname: '/(holder)/share', params: { certificate: recent.certificateId } })} />
-          </View>
-        </Card>
+      {error && !ready ? (
+        <Banner tone="error" action={<LinkButton label="Try again" color="#BE123C" onPress={() => void reload()} />}>{error}</Banner>
       ) : null}
 
+      <View style={{ gap: 14 }}>
+        <StatCard label="Total Certificates" value={count(list.length)} icon="document-text-outline" color={H.brand} bg={H.blueBg} />
+        <StatCard label="Verified" value={count(verified)} icon="shield-checkmark-outline" color={H.green} bg={H.greenBg} />
+        <StatCard label="Revoked" value={count(revoked)} icon="shield-half-outline" color={H.red} bg={H.redBg} />
+      </View>
+
       <Card style={{ padding: 22 }}>
-        <SectionLabel style={{ marginBottom: 16 }}>Recent Activity</SectionLabel>
-        <View style={{ gap: 16 }}>
-          {HOME_RECENT_ACTIVITY.map(item => (
-            <View key={item.text} style={s.activityRow}>
-              <View style={[s.activityIcon, { backgroundColor: item.bg }]}>
-                <Ionicons name={item.icon} size={16} color={item.color} />
-              </View>
+        <SectionLabel style={{ marginBottom: 16 }}>Recent Certificate</SectionLabel>
+        {!ready && loading ? (
+          <View style={s.certRow}>
+            <Skeleton style={{ width: 56, height: 56, borderRadius: 16 }} />
+            <View style={{ flex: 1, gap: 8 }}>
+              <Skeleton style={{ height: 18, width: '75%' }} />
+              <Skeleton style={{ height: 14, width: '50%' }} />
+            </View>
+          </View>
+        ) : recent ? (
+          <>
+            <View style={s.certRow}>
+              <View style={s.certIcon}><Text style={{ fontSize: 26 }}>🎓</Text></View>
               <View style={{ flex: 1 }}>
-                <Text style={s.activityText}>{item.text}</Text>
-                <Text style={s.activityTime}>{item.time}</Text>
+                <Text style={s.certTitle}>{recent.title}</Text>
+                <Text style={s.certIssuer}>{recent.institutionName ?? 'Issuing institution'}</Text>
+                <Text style={s.certDate}>Issued: {formatIssueDate(recent.issueDate)}</Text>
+                <View style={{ marginTop: 8 }}>
+                  {isRevoked(recent.status)
+                    ? <StatusPill label="Revoked" tone="red" icon="shield-half-outline" />
+                    : <StatusPill label="Verified" tone="green" icon="shield-checkmark-outline" />}
+                </View>
               </View>
             </View>
-          ))}
-        </View>
+            <View style={s.actions}>
+              <Button label="View" icon="eye-outline" variant="outline" style={{ flex: 1 }} onPress={() => router.navigate('/(holder)/certificates')} />
+              <Button label="Share" icon="share-social-outline" style={{ flex: 1 }} onPress={() => router.navigate({ pathname: '/(holder)/share', params: { certificate: recent.certificateId } })} />
+            </View>
+          </>
+        ) : (
+          <Text style={s.empty}>{ready ? 'No certificates in your wallet yet.' : 'Your certificates could not be loaded.'}</Text>
+        )}
+      </Card>
+
+      <Card style={{ padding: 22 }}>
+        <SectionLabel style={{ marginBottom: 12 }}>Recent Activity</SectionLabel>
+        <Text style={s.empty}>Activity history isn’t available yet.</Text>
       </Card>
     </HolderScreen>
   )
@@ -84,8 +115,5 @@ const s = StyleSheet.create({
   certIssuer: { fontSize: 14, color: H.muted, marginTop: 2 },
   certDate: { fontSize: 13, color: H.muted3, marginTop: 4 },
   actions: { flexDirection: 'row', gap: 12, marginTop: 20 },
-  activityRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 12 },
-  activityIcon: { width: 32, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
-  activityText: { fontSize: 13.5, color: H.navy, lineHeight: 19 },
-  activityTime: { fontSize: 12, color: H.muted3, marginTop: 2 },
+  empty: { fontSize: 13.5, color: H.muted3, lineHeight: 19 },
 })

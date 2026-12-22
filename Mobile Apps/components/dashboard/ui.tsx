@@ -300,6 +300,22 @@ export function useToast(): [ReactNode, (message: string) => void] {
   return [node, show]
 }
 
+// ── Skeleton ──────────────────────────────────────────────────────────────
+
+/** Pulsing placeholder shown while data loads (website `animate-pulse`). */
+export function Skeleton({ style }: { style?: StyleProp<ViewStyle> }) {
+  const [opacity] = useState(() => new Animated.Value(1))
+  useEffect(() => {
+    const loop = Animated.loop(Animated.sequence([
+      Animated.timing(opacity, { toValue: 0.45, duration: 700, useNativeDriver: true }),
+      Animated.timing(opacity, { toValue: 1, duration: 700, useNativeDriver: true }),
+    ]))
+    loop.start()
+    return () => loop.stop()
+  }, [opacity])
+  return <Animated.View accessibilityLabel="Loading" style={[{ backgroundColor: '#F1F5F9', borderRadius: 8 }, style, { opacity }]} />
+}
+
 // ── Styles ────────────────────────────────────────────────────────────────
 
 const s = StyleSheet.create({

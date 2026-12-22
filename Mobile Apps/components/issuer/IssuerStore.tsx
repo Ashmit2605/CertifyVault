@@ -4,7 +4,6 @@
  * comment) and is the place to swap in the real request during integration.
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { useCurrentProfile } from '@/components/auth/RequireAuth'
 import {
   INITIAL_AUDIT_LOGS,
   INITIAL_BULK_JOBS,
@@ -12,7 +11,6 @@ import {
   INITIAL_CLAIMS,
   INITIAL_ISSUES,
   INITIAL_RECIPIENTS,
-  INITIAL_SETTINGS,
   INITIAL_TEMPLATES,
   MOCK_FAIL_KEYWORD,
   buildCertificate,
@@ -22,10 +20,8 @@ import {
   type CertificateIssue,
   type CertificateTemplate,
   type IssueStatus,
-  type IssuerCertificateStats,
   type IssuerClaimRequest,
   type IssuerRecipient,
-  type IssuerSettings,
   type MockCertificate,
 } from '@/data/issuerMockData'
 
@@ -50,14 +46,12 @@ export type IssueInput = {
 
 type IssuerStore = {
   certificates: MockCertificate[]
-  stats: IssuerCertificateStats
   recipients: IssuerRecipient[]
   bulkJobs: BulkJob[]
   claims: IssuerClaimRequest[]
   issues: CertificateIssue[]
   templates: CertificateTemplate[]
   auditLogs: CertificateAuditRecord[]
-  settings: IssuerSettings
   /** Certificate IDs with a queued claim invitation. */
   invitations: string[]
 
@@ -82,8 +76,6 @@ type IssuerStore = {
   duplicateTemplate: (templateId: number) => void
   deleteTemplate: (templateId: number) => void
   setTemplateStatus: (templateId: number, status: CertificateTemplate['status']) => void
-
-  saveSettings: (next: Partial<IssuerSettings>) => void
 }
 
 const Ctx = createContext<IssuerStore | null>(null)
@@ -103,14 +95,6 @@ export function IssuerStoreProvider({ children }: { children: ReactNode }) {
   const [issues, setIssues] = useState<CertificateIssue[]>(INITIAL_ISSUES)
   const [templates, setTemplates] = useState<CertificateTemplate[]>(INITIAL_TEMPLATES)
   const [auditLogs, setAuditLogs] = useState<CertificateAuditRecord[]>(INITIAL_AUDIT_LOGS)
-  const profile = useCurrentProfile()
-  // Start from the signed-in account where it has values; mock values fill the gaps.
-  const [settings, setSettings] = useState<IssuerSettings>(() => ({
-    ...INITIAL_SETTINGS,
-    fullName: `${profile.firstName ?? ''} ${profile.lastName ?? ''}`.trim() || INITIAL_SETTINGS.fullName,
-    email: profile.email || INITIAL_SETTINGS.email,
-    institutionName: profile.institutionName || INITIAL_SETTINGS.institutionName,
-  }))
   const [invitations, setInvitations] = useState<string[]>([])
 
   // ID counters and the latest lists, for mutators called from timers (bulk queue).
@@ -301,37 +285,18 @@ export function IssuerStoreProvider({ children }: { children: ReactNode }) {
     setTemplates(list => list.map(t => (t.id === templateId ? { ...t, status, updatedAt: now() } : t)))
   }, [])
 
-  /** PATCH /settings/profile and avatar upload/remove. */
-  const saveSettings = useCallback((next: Partial<IssuerSettings>) => {
-    setSettings(current => ({ ...current, ...next }))
-  }, [])
-
-  const stats = useMemo<IssuerCertificateStats>(() => {
-    const month = new Date().toISOString().slice(0, 7)
-    return {
-      total: certificates.length,
-      issued: certificates.filter(c => c.status === 'issued').length,
-      pendingRegistration: certificates.filter(c => c.status === 'pending_registration').length,
-      failedRegistration: certificates.filter(c => c.status === 'registration_failed').length,
-      revoked: certificates.filter(c => c.status === 'revoked').length,
-      issuedThisMonth: certificates.filter(c => c.status === 'issued' && (c.issuedAt ?? '').startsWith(month)).length,
-    }
-  }, [certificates])
-
   const value = useMemo<IssuerStore>(() => ({
-    certificates, stats, recipients, bulkJobs, claims, issues, templates, auditLogs, settings, invitations,
+    certificates, recipients, bulkJobs, claims, issues, templates, auditLogs, invitations,
     issueCertificate, retryRegistration, retryAllFailed, revokeCertificate, retryRevocation, queueInvitation,
     addRecipient, attestRecipient, createBulkJob, finishBulkJob, attestBulkJob,
     decideClaim, setIssueStatus,
     createTemplate, saveTemplate, duplicateTemplate, deleteTemplate, setTemplateStatus,
-    saveSettings,
   }), [
-    certificates, stats, recipients, bulkJobs, claims, issues, templates, auditLogs, settings, invitations,
+    certificates, recipients, bulkJobs, claims, issues, templates, auditLogs, invitations,
     issueCertificate, retryRegistration, retryAllFailed, revokeCertificate, retryRevocation, queueInvitation,
     addRecipient, attestRecipient, createBulkJob, finishBulkJob, attestBulkJob,
     decideClaim, setIssueStatus,
     createTemplate, saveTemplate, duplicateTemplate, deleteTemplate, setTemplateStatus,
-    saveSettings,
   ])
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>
 }

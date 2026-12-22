@@ -1,92 +1,73 @@
-import React from 'react'
-import { View, Text, ScrollView, TouchableOpacity, StyleSheet } from 'react-native'
-import { SafeAreaView } from 'react-native-safe-area-context'
-import { Ionicons } from '@expo/vector-icons'
-import { MOCK_REPORTS } from '@/data/verifierMockData'
+/** Verification reports (website: /verifierdashboard/reports). */
+import { useState } from 'react'
+import { Share, StyleSheet, Text, View } from 'react-native'
+import { H } from '@/constants/dashboardTheme'
+import { Banner, Button, HolderScreen } from '@/components/dashboard/ui'
+import ActivityChart from '@/components/verifier/ActivityChart'
+import { buildCsv } from '@/components/verifier/credentialCheck'
+import StatsBar from '@/components/verifier/StatsBar'
+import { Heading, Panel, VERIFICATION_STATUS, v } from '@/components/verifier/ui'
+import { MOCK_CHART_DATA, MOCK_HISTORY, MOCK_STATS } from '@/data/verifierMockData'
 
-const BLUE = '#0050F5'
-const NAVY = '#000F3E'
-const BG2  = '#F5F7FF'
-const BG3  = '#EEF1FA'
-const BG4  = '#E8ECF8'
+const OUTCOMES = (['verified', 'review', 'failed'] as const).map(status => ({
+  label: VERIFICATION_STATUS[status].label,
+  color: VERIFICATION_STATUS[status].color,
+  value: MOCK_STATS[status],
+  percentage: MOCK_STATS.total ? Math.round((MOCK_STATS[status] / MOCK_STATS.total) * 100) : 0,
+}))
 
-const statusConfig = {
-  verified: { icon: 'shield-checkmark' as const, color: '#16A34A', bg: 'rgba(22,163,74,0.08)',  label: 'Verified'     },
-  review:   { icon: 'warning'          as const, color: '#D97706', bg: 'rgba(217,119,6,0.08)',  label: 'Needs Review' },
-}
+export default function VerifierReports() {
+  const [error, setError] = useState('')
 
-export default function VerificationReports() {
+  const exportReport = () => {
+    setError('')
+    const csv = buildCsv([
+      ['Certificate ID', 'Type', 'Holder', 'Institution', 'Status', 'Trust score', 'Verified at', 'Method'],
+      ...MOCK_HISTORY.map(item => [
+        item.certificateId, item.certificateType, item.holderName, item.institution,
+        item.status, item.trustScore, item.verifiedAt, item.method,
+      ]),
+    ])
+    Share.share({ title: 'certifyvault-verification-report.csv', message: csv })
+      .catch(shareError => setError(shareError instanceof Error ? shareError.message : 'The report could not be shared.'))
+  }
+
   return (
-    <SafeAreaView style={styles.safe}>
-      <ScrollView style={styles.scroll} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+    <HolderScreen>
+      <Heading eyebrow="Reports" icon="document-text-outline" title="Verification reports" subtitle="A clear view of your verification activity and outcomes." />
+      <Button label="Export CSV" icon="download-outline" variant="outline" onPress={exportReport} style={{ alignSelf: 'flex-start' }} />
+      {error ? <Banner tone="error">{error}</Banner> : null}
 
-        {/* Header */}
-        <View style={styles.header}>
-          <Text style={styles.eyebrow}>REPORTS</Text>
-          <Text style={styles.title}>Verification Reports</Text>
-          <Text style={styles.subtitle}>Detailed reports with certificate information, verification checks, blockchain proof, and risk assessment.</Text>
+      <StatsBar stats={MOCK_STATS} />
+      <ActivityChart data={MOCK_CHART_DATA} />
+
+      <Panel>
+        <View style={{ gap: 4 }}>
+          <Text style={v.sectionTitle}>Outcome breakdown</Text>
+          <Text style={v.small}>Based on {MOCK_STATS.total} total verifications</Text>
         </View>
-
-        <View style={styles.list}>
-          {MOCK_REPORTS.map(report => {
-            const cfg = statusConfig[report.status]
-            return (
-              <View key={report.id} style={styles.row}>
-                <View style={styles.fileIcon}>
-                  <Ionicons name="document-text-outline" size={18} color={NAVY} style={{ opacity: 0.5 }} />
-                </View>
-
-                <View style={styles.info}>
-                  <Text style={styles.reportTitle} numberOfLines={2}>{report.title}</Text>
-                  <Text style={styles.meta}>{report.certId} · {report.date}</Text>
-                </View>
-
-                <View style={styles.right}>
-                  <View style={styles.statusRow}>
-                    <Ionicons name={cfg.icon} size={13} color={cfg.color} />
-                    <View style={[styles.scoreBadge, { backgroundColor: cfg.bg }]}>
-                      <Text style={[styles.scoreText, { color: cfg.color }]}>{report.score}</Text>
-                    </View>
-                  </View>
-                  <View style={styles.actions}>
-                    <TouchableOpacity style={styles.actionBtn}>
-                      <Ionicons name="eye-outline" size={13} color={BLUE} />
-                    </TouchableOpacity>
-                    <TouchableOpacity style={[styles.actionBtn, { backgroundColor: BG3 }]}>
-                      <Ionicons name="download-outline" size={13} color={NAVY} />
-                    </TouchableOpacity>
-                    <TouchableOpacity style={[styles.actionBtn, { backgroundColor: BG3 }]}>
-                      <Ionicons name="share-outline" size={13} color={NAVY} />
-                    </TouchableOpacity>
-                  </View>
-                </View>
-              </View>
-            )
-          })}
-        </View>
-      </ScrollView>
-    </SafeAreaView>
+        {OUTCOMES.map(outcome => (
+          <View key={outcome.label} style={{ gap: 8 }}>
+            <View style={s.row}>
+              <Text style={s.label}>{outcome.label}</Text>
+              <Text style={s.value}>{outcome.value} <Text style={s.percent}>({outcome.percentage}%)</Text></Text>
+            </View>
+            <View style={s.track}>
+              <View style={[s.fill, { width: `${outcome.percentage}%`, backgroundColor: outcome.color }]} />
+            </View>
+          </View>
+        ))}
+        <Text style={v.footnote}>Report figures are currently based on the verifier dashboard’s sample data.</Text>
+      </Panel>
+    </HolderScreen>
   )
 }
 
-const styles = StyleSheet.create({
-  safe:        { flex: 1, backgroundColor: BG2 },
-  scroll:      { flex: 1 },
-  content:     { padding: 20, gap: 20, paddingBottom: 40 },
-  header:      { gap: 6 },
-  eyebrow:     { fontSize: 11, fontWeight: '700', letterSpacing: 1.5, color: BLUE },
-  title:       { fontSize: 26, fontWeight: '800', color: NAVY, letterSpacing: -0.5 },
-  subtitle:    { fontSize: 13, color: NAVY, opacity: 0.5, lineHeight: 20 },
-  list:        { gap: 10 },
-  row:         { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 16, borderRadius: 20, borderWidth: 1, borderColor: BG4, backgroundColor: 'white' },
-  fileIcon:    { width: 40, height: 40, borderRadius: 12, backgroundColor: BG3, alignItems: 'center', justifyContent: 'center' },
-  info:        { flex: 1, minWidth: 0, gap: 4 },
-  reportTitle: { fontSize: 13, fontWeight: '600', color: NAVY },
-  meta:        { fontSize: 11, color: NAVY, opacity: 0.4 },
-  right:       { alignItems: 'flex-end', gap: 8 },
-  statusRow:   { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  scoreBadge:  { paddingHorizontal: 8, paddingVertical: 2, borderRadius: 20 },
-  scoreText:   { fontSize: 11, fontWeight: '700' },
-  actions:     { flexDirection: 'row', gap: 4 },
-  actionBtn:   { width: 28, height: 28, borderRadius: 10, backgroundColor: '#EEF3FF', alignItems: 'center', justifyContent: 'center' },
+const s = StyleSheet.create({
+  row: { flexDirection: 'row', justifyContent: 'space-between' },
+  label: { fontSize: 14, fontWeight: '600', color: H.navy },
+  value: { fontSize: 14, fontWeight: '700', color: H.navy },
+  percent: { fontWeight: '500', color: H.navMuted },
+  track: { height: 10, borderRadius: 5, backgroundColor: H.soft, overflow: 'hidden' },
+  fill: { height: '100%', borderRadius: 5 },
 })

@@ -174,14 +174,6 @@ export const INITIAL_SHARE_LINKS: Record<string, HolderShareLink[]> = {
   ],
 }
 
-// ── Home ──────────────────────────────────────────────────────────────────
-
-export const HOME_RECENT_ACTIVITY = [
-  { icon: 'checkmark-circle-outline' as const, color: '#1AAE5F', bg: '#E8F9EF', text: 'Certificate verified by ABC Technologies', time: '2 hrs ago' },
-  { icon: 'link-outline' as const, color: '#0050F5', bg: '#EAF1FF', text: 'Certificate shared with XYZ Corp', time: '1 day ago' },
-  { icon: 'checkmark-circle-outline' as const, color: '#1AAE5F', bg: '#E8F9EF', text: 'Certificate verified by PQR Industries', time: '3 days ago' },
-]
-
 // ── Verification ──────────────────────────────────────────────────────────
 
 export type VerificationStatus = 'verified' | 'pending' | 'failed'
@@ -267,27 +259,6 @@ export const INITIAL_RAISED_ISSUES: RaisedIssue[] = [
   { id: 'issue-2', certificateName: 'Data Structures & Algorithms', issueType: 'Wrong grade or marks', date: 'Dec 8, 2026', status: 'In review' },
   { id: 'issue-3', certificateName: 'Internship Certificate', issueType: 'Wrong name', date: 'Nov 24, 2026', status: 'Resolved' },
   { id: 'issue-4', certificateName: 'Cloud Computing Fundamentals', issueType: 'Other', date: 'Nov 10, 2026', status: 'Rejected' },
-]
-
-// ── Settings ──────────────────────────────────────────────────────────────
-
-export const MOCK_HOLDER_PROFILE = {
-  fullName: 'Atharv Sharma',
-  email: 'atharv@example.com',
-}
-
-export interface PasskeyRecord {
-  id: number
-  deviceName: string | null
-  createdAt: string
-  lastUsedAt: string | null
-  revokedAt: string | null
-}
-
-export const INITIAL_PASSKEYS: PasskeyRecord[] = [
-  { id: 1, deviceName: 'Pixel 8 Pro', createdAt: '2026-09-14T08:12:00.000Z', lastUsedAt: '2026-12-19T18:40:00.000Z', revokedAt: null },
-  { id: 2, deviceName: 'Personal laptop', createdAt: '2026-06-02T11:30:00.000Z', lastUsedAt: '2026-11-28T09:15:00.000Z', revokedAt: null },
-  { id: 3, deviceName: null, createdAt: '2026-03-21T16:05:00.000Z', lastUsedAt: null, revokedAt: '2026-05-01T10:00:00.000Z' },
 ]
 
 // ── Legacy exports kept for app/(holder)/activity.tsx (no website page) ───

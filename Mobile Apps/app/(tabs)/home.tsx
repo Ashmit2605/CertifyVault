@@ -177,10 +177,6 @@ export default function HomeScreen() {
                 <Text style={s.btnPrimaryText}>Get Started</Text>
                 <Ionicons name="arrow-forward" size={15} color="white" />
               </TouchableOpacity>
-              <TouchableOpacity style={s.btnOutline} onPress={() => router.push('/(verifier)')} activeOpacity={0.8}>
-                <Ionicons name="scan-outline" size={15} color={Brand.navy} />
-                <Text style={s.btnOutlineText}>Verify a Certificate</Text>
-              </TouchableOpacity>
             </View>
           </View>
 

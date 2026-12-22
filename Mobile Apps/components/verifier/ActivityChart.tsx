@@ -1,53 +1,55 @@
-import React from 'react'
-import { View, Text, StyleSheet } from 'react-native'
+/** Weekly bar chart. Tapping a bar highlights it and shows its count (hover on the website). */
+import { useState } from 'react'
+import { Pressable, StyleSheet, Text, View } from 'react-native'
+import { H } from '@/constants/dashboardTheme'
 
-const NAVY = '#000F3E'
-const BLUE = '#0050F5'
-const BG4  = '#E8ECF8'
+const BAR_HEIGHT = 84
 
-interface Props {
-  data: { day: string; count: number }[]
-}
-
-export default function ActivityChart({ data }: Props) {
-  const max = Math.max(...data.map(d => d.count))
-  const BAR_HEIGHT = 72
+export default function ActivityChart({ data }: { data: { day: string; count: number }[] }) {
+  const [selected, setSelected] = useState<string | null>(null)
+  const max = Math.max(1, ...data.map(d => d.count))
+  const total = data.reduce((sum, d) => sum + d.count, 0)
+  const active = data.find(d => d.day === selected)
 
   return (
-    <View style={styles.card}>
-      <View style={styles.header}>
+    <View style={s.card}>
+      <View style={s.header}>
         <View>
-          <Text style={styles.title}>Verification Activity</Text>
-          <Text style={styles.sub}>This week</Text>
+          <Text style={s.title}>Verification Activity</Text>
+          <Text style={s.sub}>This week</Text>
         </View>
-        <View style={styles.badge}>
-          <Text style={styles.badgeText}>106 total</Text>
-        </View>
+        <Text style={s.badge}>{active ? `${active.day}: ${active.count}` : `${total} total`}</Text>
       </View>
-      <View style={styles.chart}>
+      <View style={s.chart}>
         {data.map(d => (
-          <View key={d.day} style={styles.barCol}>
-            <View style={[styles.barTrack, { height: BAR_HEIGHT }]}>
-              <View style={[styles.bar, { height: (d.count / max) * BAR_HEIGHT }]} />
+          <Pressable
+            key={d.day}
+            style={s.column}
+            onPress={() => setSelected(current => (current === d.day ? null : d.day))}
+            accessibilityRole="button"
+            accessibilityState={{ selected: d.day === selected }}
+            accessibilityLabel={`${d.day}, ${d.count} verifications`}
+          >
+            <View style={s.track}>
+              <View style={[s.bar, { height: (d.count / max) * BAR_HEIGHT }, d.day === selected && { backgroundColor: H.brand }]} />
             </View>
-            <Text style={styles.dayLabel}>{d.day}</Text>
-          </View>
+            <Text style={s.day}>{d.day}</Text>
+          </Pressable>
         ))}
       </View>
     </View>
   )
 }
 
-const styles = StyleSheet.create({
-  card:      { padding: 16, borderRadius: 20, borderWidth: 1, borderColor: BG4, backgroundColor: 'white' },
-  header:    { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 16 },
-  title:     { fontSize: 13, fontWeight: '700', color: NAVY },
-  sub:       { fontSize: 11, color: NAVY, opacity: 0.45, marginTop: 2 },
-  badge:     { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 20, backgroundColor: '#EEF3FF' },
-  badgeText: { fontSize: 11, fontWeight: '600', color: BLUE },
-  chart:     { flexDirection: 'row', alignItems: 'flex-end', gap: 6 },
-  barCol:    { flex: 1, alignItems: 'center', gap: 6 },
-  barTrack:  { width: '100%', justifyContent: 'flex-end' },
-  bar:       { width: '100%', borderTopLeftRadius: 6, borderTopRightRadius: 6, backgroundColor: '#EEF3FF' },
-  dayLabel:  { fontSize: 10, fontWeight: '500', color: NAVY, opacity: 0.4 },
+const s = StyleSheet.create({
+  card: { padding: 18, borderRadius: 24, borderWidth: 1, borderColor: H.border, backgroundColor: '#FFFFFF' },
+  header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 18 },
+  title: { fontSize: 14, fontWeight: '700', color: H.navy },
+  sub: { marginTop: 2, fontSize: 12, color: H.navMuted },
+  badge: { overflow: 'hidden', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999, backgroundColor: H.blueBg, fontSize: 12, fontWeight: '600', color: H.brand },
+  chart: { flexDirection: 'row', gap: 8 },
+  column: { flex: 1, alignItems: 'center', gap: 6 },
+  track: { width: '100%', height: BAR_HEIGHT, justifyContent: 'flex-end', alignItems: 'center' },
+  bar: { width: '100%', maxWidth: 32, borderTopLeftRadius: 8, borderTopRightRadius: 8, backgroundColor: '#D5E3FF' },
+  day: { fontSize: 12, fontWeight: '500', color: H.navMuted },
 })

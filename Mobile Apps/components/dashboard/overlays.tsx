@@ -44,6 +44,8 @@ export function ConfirmModal({
   onConfirm,
   onCancel,
   destructive = true,
+  icon,
+  busy,
 }: {
   visible: boolean
   title: string
@@ -52,16 +54,25 @@ export function ConfirmModal({
   onConfirm: () => void
   onCancel: () => void
   destructive?: boolean
+  /** Optional tinted icon tile above the title (website settings modals). */
+  icon?: { name: React.ComponentProps<typeof Ionicons>['name']; color: string; bg: string }
+  /** Disables both buttons and shows a spinner on the confirm button. */
+  busy?: boolean
 }) {
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onCancel} statusBarTranslucent>
       <Pressable style={s.backdrop} onPress={onCancel}>
         <Pressable style={[s.dialog, { maxWidth: 384, padding: 24 }]} onPress={() => {}} accessibilityViewIsModal>
+          {icon ? (
+            <View style={[s.confirmIcon, { backgroundColor: icon.bg }]}>
+              <Ionicons name={icon.name} size={21} color={icon.color} />
+            </View>
+          ) : null}
           <Text style={s.confirmTitle}>{title}</Text>
           <Text style={s.confirmMessage}>{message}</Text>
           <View style={s.confirmRow}>
-            <Button label="Cancel" variant="outline" onPress={onCancel} style={{ flex: 1 }} />
-            <Button label={confirmLabel} variant={destructive ? 'danger' : 'primary'} onPress={onConfirm} style={{ flex: 1 }} />
+            <Button label="Cancel" icon={icon ? 'close' : undefined} variant="outline" disabled={busy} onPress={onCancel} style={{ flex: 1 }} />
+            <Button label={confirmLabel} variant={destructive ? 'danger' : 'primary'} loading={busy} onPress={onConfirm} style={{ flex: 1 }} />
           </View>
         </Pressable>
       </Pressable>
@@ -216,6 +227,7 @@ const s = StyleSheet.create({
   confirmTitle: { fontSize: 18, fontWeight: '800', color: H.navy, marginBottom: 6 },
   confirmMessage: { fontSize: 13.5, fontWeight: '500', color: H.navMuted, lineHeight: 20, marginBottom: 20 },
   confirmRow: { flexDirection: 'row', gap: 10 },
+  confirmIcon: { width: 42, height: 42, borderRadius: 11, alignItems: 'center', justifyContent: 'center', marginBottom: 14 },
   selectTrigger: { minHeight: 46, flexDirection: 'row', alignItems: 'center', gap: 8, borderRadius: 12, borderWidth: 1, borderColor: H.inputBorder, backgroundColor: '#FFFFFF', paddingHorizontal: 14 },
   selectText: { flex: 1, fontSize: 14, color: H.navy },
   sheetBackdrop: { flex: 1, backgroundColor: H.overlay, justifyContent: 'flex-end' },
