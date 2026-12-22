@@ -227,11 +227,6 @@ export const ui = StyleSheet.create({
   },
   inputFocused: {
     borderColor: Brand.blue,
-    shadowColor: Brand.blue,
-    shadowOffset: { width: 0, height: 0 },
-    shadowOpacity: 0.12,
-    shadowRadius: 6,
-    elevation: 2,
   },
   inputError: { borderColor: Brand.danger },
   input: { flex: 1, fontSize: 14, color: Brand.navy, paddingVertical: 0 },
