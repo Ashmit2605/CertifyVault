@@ -64,6 +64,13 @@
       "when": 1797777319761,
       "tag": "0008_add_issuer_signing_keys",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1797925369917,
+      "tag": "0009_normal_black_crow",
+      "breakpoints": true
     }
   ]
 }
