@@ -1539,6 +1539,7 @@ export async function listHolderCredentials(clerkUserId: string) {
       course: certificates.course,
       certificateType: certificates.certificateType,
       issueDate: certificates.issueDate,
+      claimedAt: credentialClaims.claimedAt,
       status: certificates.status,
       institutionName: users.institutionName,
       visibility: credentialSharingSettings.visibility,
