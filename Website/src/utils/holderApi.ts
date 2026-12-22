@@ -10,6 +10,7 @@ export interface HolderCredential {
   course: string;
   certificateType: string;
   issueDate: string | null;
+  claimedAt: string | null;
   status: string;
   institutionName: string | null;
   visibility: "public" | "unlisted" | "private" | null;
@@ -163,6 +164,7 @@ function parseCredential(value: unknown): HolderCredential {
     typeof value.certificateId !== "string" ||
     typeof value.title !== "string" ||
     typeof value.course !== "string" ||
+    (typeof value.claimedAt !== "string" && value.claimedAt !== null) ||
     typeof value.status !== "string"
   ) {
     throw new Error("The wallet returned an invalid credential.");
