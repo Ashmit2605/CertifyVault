@@ -4,7 +4,8 @@
  * tiles and segmented tabs, styled after the website's issuer pages.
  */
 import { type ReactNode } from 'react'
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native'
+import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native'
+import { Pressable } from '@/components/ui/pressable'
 import { Ionicons } from '@expo/vector-icons'
 import { H, cardShadow } from '@/constants/dashboardTheme'
 import { Button, PageTitle, StatusPill, type IconName, type Tone } from '@/components/dashboard/ui'
@@ -216,14 +217,14 @@ export const issuerStyles = StyleSheet.create({
 
 const s = StyleSheet.create({
   eyebrow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 6 },
-  eyebrowText: { fontSize: 11.5, fontWeight: '700', letterSpacing: 1.6, color: H.brand, textTransform: 'uppercase' },
+  eyebrowText: { flexShrink: 1, fontSize: 11.5, fontWeight: '700', letterSpacing: 1.6, color: H.brand, textTransform: 'uppercase' },
   searchRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   search: { flex: 1, minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, borderRadius: 12, borderWidth: 1, borderColor: H.inputBorder, backgroundColor: '#FFFFFF' },
   searchInput: { flex: 1, fontSize: 14, color: H.navy, paddingVertical: 8 },
   iconBtn: { width: 44, height: 44, borderRadius: 12, borderWidth: 1, borderColor: H.inputBorder, backgroundColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center' },
   pagination: { gap: 10 },
   paginationText: { fontSize: 12, color: H.muted2 },
-  paginationRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  paginationRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   paginationPage: { fontSize: 12, fontWeight: '500', color: H.muted },
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
   tile: { flexBasis: '47%', flexGrow: 1, flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: '#FFFFFF', borderRadius: 16, borderWidth: 1, borderColor: H.cardBorder, padding: 14, ...cardShadow },
@@ -232,7 +233,7 @@ const s = StyleSheet.create({
   tileValue: { marginTop: 4, fontSize: 22, fontWeight: '800', color: H.navy },
   tileIcon: { width: 38, height: 38, borderRadius: 11, alignItems: 'center', justifyContent: 'center' },
   segment: { gap: 4, padding: 4, borderRadius: 12, backgroundColor: H.blueBg },
-  segmentItem: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 9 },
+  segmentItem: { minHeight: 40, justifyContent: 'center', paddingHorizontal: 14, paddingVertical: 8, borderRadius: 9 },
   segmentItemActive: { backgroundColor: H.brand },
   segmentText: { fontSize: 13, fontWeight: '600', color: H.navy },
   detail: { gap: 3 },

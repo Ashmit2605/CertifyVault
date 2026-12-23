@@ -149,7 +149,7 @@ export default function Analytics() {
       </ChartCard>
 
       <ChartCard title="Blockchain Registration Health" description="All-time on-chain registration outcomes" loading={loading}>
-        <View style={{ flexDirection: 'row', gap: 8 }}>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
           <Metric icon="link-outline" label="Total" value={bcTotal.toLocaleString()} />
           <Metric icon="checkmark-circle-outline" label="Confirmed" value={bcTotal > 0 ? `${((bc.confirmed / bcTotal) * 100).toFixed(1)}%` : '—'} color={C.emerald} />
           <Metric icon="close-circle-outline" label="Failed" value={bc.failed.toLocaleString()} color={C.rose} />
@@ -225,7 +225,7 @@ function HBars({ data }: { data: { label: string; value: number; color: string }
 
 function Legend({ items }: { items: { label: string; color: string }[] }) {
   return (
-    <View style={{ flexDirection: 'row', gap: 14, justifyContent: 'center' }}>
+    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 14, justifyContent: 'center' }}>
       {items.map(i => (
         <View key={i.label} style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
           <View style={[s.dot, { backgroundColor: i.color }]} />
@@ -263,6 +263,6 @@ const s = StyleSheet.create({
   legendValue: { fontSize: 13, fontWeight: '700', color: H.navy },
   track: { height: 10, borderRadius: 5, backgroundColor: '#EEF2F9', overflow: 'hidden' },
   fill: { height: '100%', borderRadius: 5 },
-  metric: { flex: 1, backgroundColor: H.softBlue, borderRadius: 12, padding: 10, gap: 4 },
+  metric: { flexGrow: 1, flexBasis: 88, backgroundColor: H.softBlue, borderRadius: 12, padding: 10, gap: 4 },
   metricValue: { fontSize: 18, fontWeight: '800' },
 })

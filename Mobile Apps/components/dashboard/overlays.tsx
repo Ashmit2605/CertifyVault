@@ -4,7 +4,8 @@
  * and a locally drawn QR-style code.
  */
 import { useMemo, useState, type ReactNode } from 'react'
-import { Modal, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native'
+import { Modal, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native'
+import { Pressable } from '@/components/ui/pressable'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { Ionicons } from '@expo/vector-icons'
 import { H } from '@/constants/dashboardTheme'
@@ -12,25 +13,45 @@ import { Button, FieldLabel } from './ui'
 
 // ── Dialog ────────────────────────────────────────────────────────────────
 
-export function Dialog({ visible, onClose, title, subtitle, children }: { visible: boolean; onClose: () => void; title: string; subtitle?: string; children: ReactNode }) {
-  const { height } = useWindowDimensions()
+type DialogProps = { visible: boolean; onClose: () => void; title: string; subtitle?: string; children: ReactNode }
+
+export function Dialog({ visible, ...content }: DialogProps) {
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose} statusBarTranslucent>
-      <Pressable style={s.backdrop} onPress={onClose}>
-        <Pressable style={[s.dialog, { maxHeight: height * 0.86 }]} onPress={() => {}} accessibilityViewIsModal>
-          <View style={s.dialogHead}>
-            <View style={{ flex: 1 }}>
-              <Text style={s.dialogTitle}>{title}</Text>
-              {subtitle ? <Text style={s.dialogSubtitle}>{subtitle}</Text> : null}
-            </View>
-            <Pressable onPress={onClose} accessibilityRole="button" accessibilityLabel="Close" style={s.closeBtn} hitSlop={6}>
-              <Text style={s.closeText}>Close</Text>
-            </Pressable>
-          </View>
-          <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: 14 }}>{children}</ScrollView>
-        </Pressable>
-      </Pressable>
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={content.onClose} statusBarTranslucent navigationBarTranslucent>
+      <DialogContent {...content} />
     </Modal>
+  )
+}
+
+/** Separate so its state resets on close: a hidden Modal unmounts its children. */
+function DialogContent({ onClose, title, subtitle, children }: Omit<DialogProps, 'visible'>) {
+  const { height } = useWindowDimensions()
+  const insets = useSafeAreaInsets()
+  // Android gives a Modal its own window, and React Native reports keyboard
+  // events only for the main one. So while a field has focus, the dialog moves
+  // to the top half of the screen, above the keyboard, and scrolls.
+  const [editing, setEditing] = useState(false)
+  const available = height - insets.top - insets.bottom
+  return (
+    <Pressable
+      style={[s.backdrop, { paddingTop: insets.top + 20, paddingBottom: insets.bottom + 20 }, editing && { justifyContent: 'flex-start', paddingTop: insets.top + 8 }]}
+      onPress={onClose}
+      onFocus={() => setEditing(true)}
+      onBlur={() => setEditing(false)}
+    >
+      <Pressable style={[s.dialog, { maxHeight: editing ? available * 0.52 : available - 40 }]} onPress={() => {}} accessibilityViewIsModal>
+        <View style={s.dialogHead}>
+          <View style={{ flex: 1 }}>
+            <Text style={s.dialogTitle}>{title}</Text>
+            {subtitle ? <Text style={s.dialogSubtitle}>{subtitle}</Text> : null}
+          </View>
+          <Pressable onPress={onClose} accessibilityRole="button" accessibilityLabel="Close" style={s.closeBtn} hitSlop={6}>
+            <Text style={s.closeText}>Close</Text>
+          </Pressable>
+        </View>
+        <ScrollView style={{ flexGrow: 0, flexShrink: 1 }} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: 14 }}>{children}</ScrollView>
+      </Pressable>
+    </Pressable>
   )
 }
 
@@ -60,7 +81,7 @@ export function ConfirmModal({
   busy?: boolean
 }) {
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onCancel} statusBarTranslucent>
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={onCancel} statusBarTranslucent navigationBarTranslucent>
       <Pressable style={s.backdrop} onPress={onCancel}>
         <Pressable style={[s.dialog, { maxWidth: 384, padding: 24 }]} onPress={() => {}} accessibilityViewIsModal>
           {icon ? (
@@ -123,7 +144,7 @@ export function SelectField<T extends string | number>({
         <Ionicons name="chevron-down" size={17} color={H.muted2} />
       </Pressable>
 
-      <Modal visible={open} transparent animationType="slide" onRequestClose={() => setOpen(false)} statusBarTranslucent>
+      <Modal visible={open} transparent animationType="slide" onRequestClose={() => setOpen(false)} statusBarTranslucent navigationBarTranslucent>
         <Pressable style={s.sheetBackdrop} onPress={() => setOpen(false)}>
           <Pressable style={[s.sheet, { paddingBottom: insets.bottom + 12, maxHeight: height * 0.7 }]} onPress={() => {}}>
             <View style={s.sheetGrip} />
@@ -222,7 +243,7 @@ const s = StyleSheet.create({
   dialogHead: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, marginBottom: 16 },
   dialogTitle: { fontSize: 18, fontWeight: '600', color: H.navy },
   dialogSubtitle: { marginTop: 4, fontSize: 13.5, color: H.muted },
-  closeBtn: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 8 },
+  closeBtn: { minHeight: 40, justifyContent: 'center', paddingHorizontal: 10, paddingVertical: 5, borderRadius: 8 },
   closeText: { fontSize: 13.5, color: H.text2, fontWeight: '500' },
   confirmTitle: { fontSize: 18, fontWeight: '800', color: H.navy, marginBottom: 6 },
   confirmMessage: { fontSize: 13.5, fontWeight: '500', color: H.navMuted, lineHeight: 20, marginBottom: 20 },

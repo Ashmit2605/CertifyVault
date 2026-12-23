@@ -7,6 +7,7 @@
  */
 import type { Href } from 'expo-router'
 import { apiBaseUrl } from './config'
+import { withTimeout } from './timeout'
 
 export type AccountRole = 'issuer' | 'holder' | 'verifier'
 
@@ -53,6 +54,12 @@ export function isUnauthorized(error: unknown): boolean {
   return error instanceof ApiError && error.status === 401
 }
 
+const NO_RESPONSE_MESSAGE =
+  'The account service did not respond in time. Check your connection and try again.'
+const REQUEST_TIMEOUT_MS = 20_000
+/** Requests with a body include photo uploads, which need longer on mobile data. */
+const UPLOAD_TIMEOUT_MS = 60_000
+
 /**
  * Authenticated JSON request against the shared backend.
  * `path` is relative to the API base, e.g. `/auth/me`.
@@ -62,10 +69,19 @@ export async function apiRequest(
   token: string,
   options: RequestInit = {},
 ): Promise<unknown> {
+  const controller = new AbortController()
+  let timedOut = false
+  const timer = setTimeout(() => {
+    timedOut = true
+    controller.abort()
+  }, options.body ? UPLOAD_TIMEOUT_MS : REQUEST_TIMEOUT_MS)
+
   let response: Response
+  let body: unknown
   try {
     response = await fetch(`${apiBaseUrl}${path}`, {
       ...options,
+      signal: controller.signal,
       headers: {
         Authorization: `Bearer ${token}`,
         'Content-Type': 'application/json',
@@ -73,6 +89,8 @@ export async function apiRequest(
         ...options.headers,
       },
     })
+    body = await response.json().catch(() => null)
+    if (timedOut) throw new Error('Timed out while reading the response.')
   } catch (error) {
     console.error('[CertifyVault API] Network request failed:', {
       url: `${apiBaseUrl}${path}`,
@@ -80,12 +98,15 @@ export async function apiRequest(
     })
 
     throw new ApiError(
-      'Unable to reach CertifyVault. Check your internet connection and try again.',
+      timedOut
+        ? NO_RESPONSE_MESSAGE
+        : 'Unable to reach CertifyVault. Check your internet connection and try again.',
       0,
     )
+  } finally {
+    clearTimeout(timer)
   }
 
-  const body: unknown = await response.json().catch(() => null)
   if (!response.ok) {
     const message =
       typeof body === 'object' &&
@@ -168,6 +189,13 @@ export async function registerUser(
 /** GET /api/auth/me — the backend is the source of truth for role and activation. */
 export async function getCurrentUser(token: string): Promise<UserProfile> {
   return parseUserProfile(await apiRequest('/auth/me', token))
+}
+
+/** Gets the active Clerk session token and loads its profile; always settles. */
+export async function loadProfile(getToken: () => Promise<string | null>): Promise<UserProfile> {
+  const token = await withTimeout(getToken(), REQUEST_TIMEOUT_MS, NO_RESPONSE_MESSAGE)
+  if (!token) throw new Error('Unable to establish a secure session.')
+  return getCurrentUser(token)
 }
 
 /**

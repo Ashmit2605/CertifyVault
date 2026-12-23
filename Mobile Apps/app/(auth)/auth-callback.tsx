@@ -9,13 +9,14 @@ import { Redirect, useRouter } from 'expo-router'
 import { useAuth } from '@clerk/expo'
 import {
   dashboardForRole,
-  getCurrentUser,
+  ApiError,
   isAccountInactive,
   isProfileMissing,
   isUnauthorized,
+  loadProfile,
 } from '@/lib/auth/api'
-import { AuthStatusScreen, FullScreenLoader } from '@/components/auth/AuthUI'
-import { SESSION_EXPIRED_MESSAGE, signInHref, useSignOutAndExit } from '@/components/auth/RequireAuth'
+import { AuthStatusScreen, FullScreenLoader, SessionLoader } from '@/components/auth/AuthUI'
+import { signInHref, useSignOutAndExit } from '@/components/auth/RequireAuth'
 
 type Outcome =
   | { kind: 'loading' }
@@ -38,9 +39,7 @@ export default function AuthCallbackScreen() {
     let active = true
     void (async () => {
       try {
-        const token = await getToken()
-        if (!token) throw new Error('Unable to establish a secure session.')
-        const profile = await getCurrentUser(token)
+        const profile = await loadProfile(getToken)
         if (!active) return
         if (!profile.isActive) {
           setOutcome({ kind: 'inactive' })
@@ -57,7 +56,13 @@ export default function AuthCallbackScreen() {
           return
         }
         if (isUnauthorized(error)) {
-          void signOutAndExit(SESSION_EXPIRED_MESSAGE)
+          // Clerk just accepted this session, so "expired" would be misleading:
+          // usually the backend is configured for a different Clerk instance.
+          console.warn('[CertifyVault auth] /auth/me rejected the session:', error instanceof ApiError ? error.message : error)
+          setOutcome({
+            kind: 'error',
+            message: 'CertifyVault could not verify your session. Try again, or sign out and sign in once more.',
+          })
           return
         }
         if (isAccountInactive(error)) {
@@ -74,9 +79,9 @@ export default function AuthCallbackScreen() {
     return () => {
       active = false
     }
-  }, [attempt, getToken, isLoaded, isSignedIn, router, signOutAndExit])
+  }, [attempt, getToken, isLoaded, isSignedIn, router])
 
-  if (!isLoaded) return <FullScreenLoader />
+  if (!isLoaded) return <SessionLoader />
   if (!isSignedIn) return <Redirect href={signInHref()} />
 
   if (outcome.kind === 'inactive') {

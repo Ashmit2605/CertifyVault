@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
-import { Pressable, StyleSheet, Text, View } from 'react-native'
+import { StyleSheet, Text, View } from 'react-native'
+import { Pressable } from '@/components/ui/pressable'
 import { useRouter } from 'expo-router'
 import { Ionicons } from '@expo/vector-icons'
 import { H } from '@/constants/dashboardTheme'
@@ -65,15 +66,15 @@ export default function IssuesRaised() {
                 <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 8 }}>
                   <View style={{ flex: 1 }}>
                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                      <Text style={is.rowTitle} numberOfLines={1}>{issue.holder}</Text>
+                      <Text style={[is.rowTitle, { flexShrink: 1 }]} numberOfLines={1}>{issue.holder}</Text>
                       {issue.priority === 'High' ? <Text style={s.priority}>Priority</Text> : null}
                     </View>
                     <Text style={is.rowSub}>{issue.category}</Text>
                   </View>
                   <StatusPill label={issue.status} tone={statusTone[issue.status]} />
                 </View>
-                <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
-                  <Text style={is.rowMeta}>{issue.certificateId}</Text>
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 8 }}>
+                  <Text style={[is.rowMeta, { flexShrink: 1 }]}>{issue.certificateId}</Text>
                   <Text style={is.rowMeta}>{issue.submittedAt}</Text>
                 </View>
                 <Text style={is.rowSub} numberOfLines={2}>{issue.description}</Text>
@@ -130,8 +131,8 @@ function IssueDetails({ issue, onStatusChange, onClose }: { issue: CertificateIs
         <Text style={s.description}>{issue.description}</Text>
       </View>
       <View style={{ gap: 8 }}>
-        <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
-          <View>
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 8 }}>
+          <View style={{ flex: 1 }}>
             <Text style={is.rowTitle}>Supporting proof</Text>
             <Text style={is.rowMeta}>Documents provided by the certificate holder</Text>
           </View>

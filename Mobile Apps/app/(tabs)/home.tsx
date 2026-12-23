@@ -1,8 +1,9 @@
 import { useRef, useState } from 'react'
 import {
   View, Text, TouchableOpacity, StyleSheet, ScrollView,
-  Animated, Easing, Pressable, useWindowDimensions,
+  Animated, Easing, useWindowDimensions,
 } from 'react-native'
+import { Pressable } from '@/components/ui/pressable'
 import { useRouter } from 'expo-router'
 import { Ionicons } from '@expo/vector-icons'
 import { Brand } from '@/constants/theme'

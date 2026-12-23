@@ -3,9 +3,10 @@
  * auth pages: navy/blue palette, 16px rounded inputs with a blue focus ring,
  * red error banner, blue primary button with a spinner while loading.
  */
-import { useState, type ComponentRef, type ReactNode, type Ref } from 'react'
+import { useEffect, useState, type ComponentRef, type ReactNode, type Ref } from 'react'
 import {
   ActivityIndicator,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -15,6 +16,7 @@ import {
 } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { Ionicons } from '@expo/vector-icons'
+import { useRouter } from 'expo-router'
 import { Brand } from '@/constants/theme'
 
 type IoniconsName = React.ComponentProps<typeof Ionicons>['name']
@@ -177,6 +179,30 @@ export function FullScreenLoader({ message }: { message?: string }) {
   )
 }
 
+/**
+ * Shown while Clerk restores the saved session. If Clerk cannot be reached the
+ * spinner would never end, so it explains the problem and offers a way out; the
+ * parent still continues by itself once Clerk connects.
+ */
+export function SessionLoader() {
+  const router = useRouter()
+  const [slow, setSlow] = useState(false)
+  useEffect(() => {
+    const timer = setTimeout(() => setSlow(true), 15_000)
+    return () => clearTimeout(timer)
+  }, [])
+
+  if (!slow) return <FullScreenLoader />
+  return (
+    <AuthStatusScreen
+      icon="cloud-offline-outline"
+      title="Still connecting"
+      message="The sign-in service is not responding. Check your internet connection; this screen continues automatically once it connects."
+      actions={[{ label: 'Go to home', primary: true, onPress: () => router.replace('/(tabs)/home') }]}
+    />
+  )
+}
+
 /** Full-screen notice, equivalent to the website RequireAuth error card. */
 export function AuthStatusScreen({
   icon = 'alert-circle-outline',
@@ -191,6 +217,7 @@ export function AuthStatusScreen({
 }) {
   return (
     <SafeAreaView style={ui.statusSafe}>
+      <ScrollView contentContainerStyle={ui.statusScroll}>
       <View style={ui.statusCard}>
         <View style={ui.statusIcon}>
           <Ionicons name={icon} size={28} color={Brand.blue} />
@@ -207,19 +234,20 @@ export function AuthStatusScreen({
           )}
         </View>
       </View>
+      </ScrollView>
     </SafeAreaView>
   )
 }
 
 export const ui = StyleSheet.create({
   labelRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 },
-  label: { fontSize: 12, fontWeight: '600', color: Brand.navy, opacity: 0.6 },
+  label: { flexShrink: 1, fontSize: 12, fontWeight: '600', color: Brand.navy, opacity: 0.6 },
   inputWrap: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
     paddingHorizontal: 14,
-    height: 50,
+    minHeight: 50,
     borderRadius: 16,
     borderWidth: 1.5,
     borderColor: Brand.bg5,
@@ -247,11 +275,12 @@ export const ui = StyleSheet.create({
   bannerText: { flex: 1, fontSize: 12, lineHeight: 18, fontWeight: '600', color: '#B91C1C' },
 
   btn: {
+    minHeight: 48,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
-    paddingVertical: 15,
+    paddingVertical: 12,
     borderRadius: 16,
     backgroundColor: Brand.blue,
     shadowColor: Brand.blue,
@@ -261,26 +290,28 @@ export const ui = StyleSheet.create({
     elevation: 4,
   },
   btnInactive: { backgroundColor: Brand.blue4, shadowOpacity: 0, elevation: 0 },
-  btnText: { fontSize: 15, fontWeight: '700', color: 'white' },
+  btnText: { flexShrink: 1, textAlign: 'center', fontSize: 15, fontWeight: '700', color: 'white' },
 
   secondaryBtn: {
+    minHeight: 48,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 10,
-    paddingVertical: 14,
+    paddingVertical: 12,
     borderRadius: 16,
     borderWidth: 1.5,
     borderColor: Brand.bg5,
     backgroundColor: 'white',
   },
-  secondaryText: { fontSize: 14, fontWeight: '600', color: Brand.navy },
+  secondaryText: { flexShrink: 1, textAlign: 'center', fontSize: 14, fontWeight: '600', color: Brand.navy },
 
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: Brand.bg2, gap: 14 },
   loaderText: { fontSize: 13, color: Brand.navy, opacity: 0.6 },
 
-  statusSafe: { flex: 1, backgroundColor: Brand.bg2, justifyContent: 'center', padding: 24 },
-  statusCard: { backgroundColor: 'white', borderRadius: 24, padding: 28, alignItems: 'center' },
+  statusSafe: { flex: 1, backgroundColor: Brand.bg2 },
+  statusScroll: { flexGrow: 1, justifyContent: 'center', padding: 24 },
+  statusCard: { width: '100%', maxWidth: 480, alignSelf: 'center', backgroundColor: 'white', borderRadius: 24, padding: 28, alignItems: 'center' },
   statusIcon: {
     width: 60,
     height: 60,

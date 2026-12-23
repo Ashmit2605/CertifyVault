@@ -64,8 +64,8 @@ export default function VerifierReports() {
 }
 
 const s = StyleSheet.create({
-  row: { flexDirection: 'row', justifyContent: 'space-between' },
-  label: { fontSize: 14, fontWeight: '600', color: H.navy },
+  row: { flexDirection: 'row', gap: 8, justifyContent: 'space-between' },
+  label: { flexShrink: 1, fontSize: 14, fontWeight: '600', color: H.navy },
   value: { fontSize: 14, fontWeight: '700', color: H.navy },
   percent: { fontWeight: '500', color: H.navMuted },
   track: { height: 10, borderRadius: 5, backgroundColor: H.soft, overflow: 'hidden' },

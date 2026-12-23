@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Pressable, Share as NativeShare, StyleSheet, Text, View } from 'react-native'
+import { Share as NativeShare, StyleSheet, Text, View } from 'react-native'
+import { Pressable } from '@/components/ui/pressable'
 import { Ionicons } from '@expo/vector-icons'
 import { useLocalSearchParams } from 'expo-router'
 import { H } from '@/constants/dashboardTheme'
@@ -218,13 +219,13 @@ const s = StyleSheet.create({
   linkBox: { borderRadius: 12, backgroundColor: '#F7F9FF', padding: 14 },
   linkRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   linkText: { flex: 1, fontSize: 13.5, color: H.navy },
-  linkAction: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  linkAction: { minHeight: 40, flexDirection: 'row', alignItems: 'center', gap: 4 },
   linkActionText: { fontSize: 13.5, fontWeight: '500', color: H.brand },
-  qrToggle: { padding: 6, borderRadius: 8 },
+  qrToggle: { minWidth: 40, minHeight: 40, alignItems: 'center', justifyContent: 'center', borderRadius: 8 },
   tip: { marginTop: 6, fontSize: 11.5, color: H.muted3 },
   emptyLinks: { borderRadius: 12, backgroundColor: '#FFFFFF', paddingHorizontal: 16, paddingVertical: 18 },
   linkCard: { borderRadius: 16, borderWidth: 1, borderColor: H.cardBorder, backgroundColor: '#FFFFFF', padding: 18 },
   linkCreated: { fontSize: 14, fontWeight: '600', color: H.navy },
   linkMeta: { marginTop: 4, fontSize: 12, color: H.muted, lineHeight: 17 },
-  linkFoot: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 12 },
+  linkFoot: { flexDirection: 'row', gap: 10, alignItems: 'center', justifyContent: 'space-between', marginTop: 12 },
 })

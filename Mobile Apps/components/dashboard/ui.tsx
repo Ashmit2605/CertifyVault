@@ -6,9 +6,6 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   ActivityIndicator,
   Animated,
-  KeyboardAvoidingView,
-  Platform,
-  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -19,8 +16,10 @@ import {
   type TextInputProps,
   type ViewStyle,
 } from 'react-native'
+import { Pressable } from '@/components/ui/pressable'
 import { Ionicons } from '@expo/vector-icons'
 import { H, cardShadow } from '@/constants/dashboardTheme'
+import { KeyboardAwareView } from './KeyboardAwareView'
 
 export type IconName = React.ComponentProps<typeof Ionicons>['name']
 
@@ -29,16 +28,17 @@ export type IconName = React.ComponentProps<typeof Ionicons>['name']
 /** Scrollable page body under the shared Holder header (website PageContainer). */
 export function HolderScreen({ children, scrollRef }: { children: ReactNode; scrollRef?: React.Ref<ScrollViewInstance> }) {
   return (
-    <KeyboardAvoidingView style={s.screen} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <KeyboardAwareView>
       <ScrollView
         ref={scrollRef}
+        style={s.screen}
         contentContainerStyle={s.screenContent}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
         {children}
       </ScrollView>
-    </KeyboardAvoidingView>
+    </KeyboardAwareView>
   )
 }
 
@@ -80,7 +80,7 @@ export function StatCard({ label, value, icon, color, bg }: { label: string; val
       <View style={[s.statIcon, { backgroundColor: bg }]}>
         <Ionicons name={icon} size={24} color={color} />
       </View>
-      <View>
+      <View style={{ flex: 1 }}>
         <Text style={s.statLabel}>{label}</Text>
         <Text style={s.statValue}>{value}</Text>
       </View>
@@ -164,6 +164,7 @@ export function Button({
       accessibilityState={{ disabled: !!inactive }}
       disabled={inactive}
       onPress={onPress}
+      hitSlop={small ? 4 : undefined}
       style={({ pressed }) => [
         s.button,
         small && s.buttonSmall,
@@ -189,7 +190,7 @@ const buttonVariants: Record<ButtonVariant, { bg: string; fg: string; border: st
 
 export function LinkButton({ label, onPress, color = H.brand, underline = true }: { label: string; onPress: () => void; color?: string; underline?: boolean }) {
   return (
-    <Pressable accessibilityRole="link" onPress={onPress} hitSlop={6}>
+    <Pressable accessibilityRole="link" onPress={onPress} hitSlop={12}>
       <Text style={[s.link, { color }, underline && { textDecorationLine: 'underline' }]}>{label}</Text>
     </Pressable>
   )
@@ -333,17 +334,17 @@ const s = StyleSheet.create({
   statIcon: { width: 48, height: 48, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
   statLabel: { fontSize: 13, fontWeight: '500', color: H.muted },
   statValue: { fontSize: 26, fontWeight: '600', color: H.navy },
-  pill: { flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', gap: 4, paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999 },
-  pillText: { fontSize: 11.5, fontWeight: '600' },
+  pill: { flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', flexShrink: 1, maxWidth: '100%', gap: 4, paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999 },
+  pillText: { flexShrink: 1, fontSize: 11.5, fontWeight: '600' },
   banner: { borderRadius: 12, borderWidth: 1, paddingHorizontal: 14, paddingVertical: 12, gap: 8 },
   bannerText: { fontSize: 13.5, lineHeight: 19 },
   empty: { backgroundColor: '#FFFFFF', borderRadius: 16, borderWidth: 1, borderColor: H.cardBorder, paddingVertical: 40, paddingHorizontal: 20, alignItems: 'center' },
   emptyText: { fontSize: 14, color: H.muted2, textAlign: 'center' },
-  button: { minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, paddingHorizontal: 16, borderRadius: 12, borderWidth: 1 },
-  buttonSmall: { minHeight: 34, paddingHorizontal: 12, borderRadius: 9 },
-  buttonText: { fontSize: 14, fontWeight: '600' },
+  button: { minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, maxWidth: '100%', paddingHorizontal: 16, paddingVertical: 8, borderRadius: 12, borderWidth: 1 },
+  buttonSmall: { minHeight: 40, paddingHorizontal: 12, borderRadius: 9 },
+  buttonText: { flexShrink: 1, textAlign: 'center', fontSize: 14, fontWeight: '600' },
   link: { fontSize: 13.5, fontWeight: '600' },
-  chip: { paddingHorizontal: 16, paddingVertical: 8, borderRadius: 999, borderWidth: 1, borderColor: H.inputBorder, backgroundColor: '#FFFFFF' },
+  chip: { minHeight: 40, justifyContent: 'center', paddingHorizontal: 16, paddingVertical: 8, borderRadius: 999, borderWidth: 1, borderColor: H.inputBorder, backgroundColor: '#FFFFFF' },
   chipActive: { backgroundColor: H.brand, borderColor: H.brand },
   chipText: { fontSize: 13, fontWeight: '500', color: H.text2 },
   label: { fontSize: 13.5, fontWeight: '500', color: H.text2 },
@@ -354,7 +355,7 @@ const s = StyleSheet.create({
   inputDisabled: { backgroundColor: '#F7F8FB', color: H.muted },
   hint: { fontSize: 12, color: H.muted2, lineHeight: 17 },
   errorText: { fontSize: 12, color: H.red },
-  checkRow: { flexDirection: 'row', alignItems: 'center', gap: 11, paddingVertical: 4 },
+  checkRow: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 11, paddingVertical: 4 },
   checkbox: { width: 18, height: 18, borderRadius: 4, borderWidth: 1.5, borderColor: '#C9D3E8', backgroundColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center' },
   checkboxOn: { backgroundColor: H.brand, borderColor: H.brand },
   checkLabel: { flex: 1, fontSize: 14, color: H.text2, lineHeight: 19 },

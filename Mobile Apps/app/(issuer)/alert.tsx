@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
+import { ScrollView, StyleSheet, Text, View } from 'react-native'
+import { Pressable } from '@/components/ui/pressable'
 import { useRouter } from 'expo-router'
 import { Ionicons } from '@expo/vector-icons'
 import { H } from '@/constants/dashboardTheme'
@@ -110,8 +111,8 @@ export default function FraudAlerts() {
                   </View>
                   <StatusPill label={a.riskLevel} tone={riskTone[a.riskLevel]} bordered />
                 </View>
-                <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
-                  <Text style={is.mono}>{a.certificateId}</Text>
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 8 }}>
+                  <Text style={[is.mono, { flexShrink: 1 }]}>{a.certificateId}</Text>
                   <Text style={[is.rowMeta, { fontWeight: '700', color: riskColor[a.riskLevel] }]}>{a.risk}/100</Text>
                 </View>
                 <View style={s.bar}><View style={[s.barFill, { width: `${a.risk}%`, backgroundColor: riskColor[a.riskLevel] }]} /></View>
@@ -119,8 +120,8 @@ export default function FraudAlerts() {
                   {a.flags.slice(0, 2).map(f => <Flag key={f.text} kind={f.kind} text={f.text.length > 26 ? `${f.text.slice(0, 26)}…` : f.text} />)}
                   {a.flags.length > 2 ? <Text style={is.rowMeta}>+{a.flags.length - 2}</Text> : null}
                 </View>
-                <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
-                  <Text style={is.rowMeta}>Issued {formatDate(a.issuedAt ?? a.issueDate)}</Text>
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 8 }}>
+                  <Text style={[is.rowMeta, { flexShrink: 1 }]}>Issued {formatDate(a.issuedAt ?? a.issueDate)}</Text>
                   <StatusPill label={a.alertStatus} tone={a.alertStatus === 'Resolved' ? 'green' : 'amber'} />
                 </View>
               </Pressable>
@@ -246,8 +247,8 @@ const s = StyleSheet.create({
   bar: { height: 6, borderRadius: 3, backgroundColor: H.divider, overflow: 'hidden' },
   barFill: { height: '100%', borderRadius: 3 },
   flags: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
-  flag: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 999 },
-  flagText: { fontSize: 11, fontWeight: '600' },
+  flag: { maxWidth: '100%', flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 999 },
+  flagText: { flexShrink: 1, fontSize: 11, fontWeight: '600' },
   sectionTitle: { fontSize: 13.5, fontWeight: '700', color: H.navy },
   score: { fontSize: 22, fontWeight: '800' },
   label: { fontSize: 11, fontWeight: '700', letterSpacing: 0.8, color: H.muted3 },

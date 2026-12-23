@@ -47,13 +47,13 @@ export default function Students() {
             {paginate(rows, page, PAGE_SIZE).map((r, index) => (
               <View key={r.id} style={[is.listRow, index === 0 && { borderTopWidth: 0 }]}>
                 <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 8 }}>
-                  <Text style={is.rowTitle}>{r.recipientName}</Text>
+                  <Text style={[is.rowTitle, { flex: 1 }]}>{r.recipientName}</Text>
                   <Text style={is.rowMeta}>Added {formatDate(r.createdAt)}</Text>
                 </View>
                 {r.email ? (
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                     <Ionicons name="mail-outline" size={13} color={H.muted3} />
-                    <Text style={is.rowSub}>{r.email}</Text>
+                    <Text style={[is.rowSub, { flexShrink: 1 }]}>{r.email}</Text>
                     {r.emailVerifiedAt
                       ? <Text style={{ fontSize: 12, fontWeight: '600', color: H.green }}>✓ Verified</Text>
                       : <Text style={is.rowMeta}>Unverified</Text>}

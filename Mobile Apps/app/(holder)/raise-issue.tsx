@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react'
-import { Pressable, StyleSheet, Text, View, type ScrollViewInstance } from 'react-native'
+import { StyleSheet, Text, View, type ScrollViewInstance } from 'react-native'
+import { Pressable } from '@/components/ui/pressable'
 import { Ionicons } from '@expo/vector-icons'
 import * as DocumentPicker from 'expo-document-picker'
 import { H, cardShadow } from '@/constants/dashboardTheme'

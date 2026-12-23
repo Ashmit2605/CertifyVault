@@ -1,8 +1,9 @@
 import { useRef, useState } from 'react'
 import {
   View, Text, TouchableOpacity, StyleSheet, ScrollView,
-  Animated, Easing, Pressable, useWindowDimensions,
+  Animated, Easing, useWindowDimensions,
 } from 'react-native'
+import { Pressable } from '@/components/ui/pressable'
 import { useRouter } from 'expo-router'
 import { Ionicons } from '@expo/vector-icons'
 import { Brand } from '@/constants/theme'
@@ -50,7 +51,8 @@ const roles: { icon: IoniconsName; role: string; title: string; desc: string; fe
   },
 ]
 
-// Height needed to fit the full CTA without clipping
+// Starting height of the full CTA; replaced by its measured height, which
+// depends on the screen width and the system font size
 const COLLAPSED_BASE = 245
 
 export default function HomeScreen() {
@@ -58,7 +60,9 @@ export default function HomeScreen() {
   const insets = useSafeAreaInsets()
   const { height: winH } = useWindowDimensions()
 
-  const collapsedH = COLLAPSED_BASE + insets.bottom
+  const [ctaHeight, setCtaHeight] = useState(0)
+  // 18 top and 16 bottom padding of the sheet layer
+  const collapsedH = Math.max(COLLAPSED_BASE, ctaHeight + 34) + insets.bottom
   const expandedH  = Math.max(430, winH * 0.6) + insets.bottom
 
   const progress = useRef(new Animated.Value(0)).current
@@ -318,6 +322,7 @@ export default function HomeScreen() {
             },
           ]}
         >
+          <View onLayout={e => setCtaHeight(Math.ceil(e.nativeEvent.layout.height))}>
           <View style={s.brandRow}>
             <View style={s.brandIcon}>
               <Ionicons name="shield-checkmark" size={16} color="white" />
@@ -334,6 +339,7 @@ export default function HomeScreen() {
             <Text style={s.btnPrimaryText}>Get Started</Text>
             <Ionicons name="arrow-forward" size={15} color="white" />
           </TouchableOpacity>
+          </View>
         </Animated.View>
 
         {/* ── COMPACT CTA (fades in on scroll, replaces full CTA) ── */}
@@ -342,6 +348,7 @@ export default function HomeScreen() {
           style={[
             s.compactCta,
             {
+              bottom: insets.bottom + 8,
               opacity: Animated.multiply(
                 collapsedOpacity,
                 compactCtaOpacity
@@ -404,7 +411,7 @@ export default function HomeScreen() {
             </TouchableOpacity>
             <TouchableOpacity
               style={[s.socialBtn, s.socialGoogle]}
-              onPress={() => { /* TODO: Google sign-in */ }}
+              onPress={goToLogin}
               activeOpacity={0.85}
             >
               <Ionicons name="logo-google" size={16} color={Brand.navy} />
