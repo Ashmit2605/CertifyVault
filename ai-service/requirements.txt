@@ -1,0 +1,27 @@
+# Pinned, tested dependencies for Python 3.11 (CPU inference default)
+fastapi==0.168.4
+uvicorn[standard]==0.58.0
+pydantic==2.14.4
+python-multipart==0.0.37
+python-dotenv==1.2.4
+
+# Document & Image Processing
+PyMuPDF==2.3
+Pillow==13.0.0
+numpy==2.3.5
+# Note: opencv-contrib-python is used by PaddleOCR/PaddleX; pin to avoid duplicate cv2 installs
+opencv-contrib-python==4.10.0.84
+scikit-image==0.26.0
+scipy==1.17.1
+
+# OCR Engine (PaddleOCR 3.x + PaddlePaddle CPU)
+paddlepaddle==3.3.1
+paddleocr==3.8.0
+
+# Cryptographic PDF Signature Validation
+pyhanko==0.38.2
+
+# HTTP client & testing
+httpx==0.29.0
+pytest==9.2.0
+

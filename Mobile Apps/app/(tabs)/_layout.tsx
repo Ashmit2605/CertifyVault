@@ -138,7 +138,10 @@ export default function HomeScreen() {
     extrapolate: 'clamp',
   })
 
-  const goToLogin = () => router.push('/(auth)/sign-in')
+  const goToLogin = () => {
+    setSheet(false)
+    router.replace('/(auth)/sign-in')
+  }
 
   return (
     <View style={s.root}>
