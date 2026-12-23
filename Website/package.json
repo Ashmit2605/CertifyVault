@@ -18,6 +18,7 @@
     "@simplewebauthn/browser": "^14.0.0",
     "@tailwindcss/vite": "^4.3.3",
     "axios": "^1.19.0",
+    "buffer": "^6.0.3",
     "fabric": "^7.4.0",
     "framer-motion": "^13.1.0",
     "lucide-react": "^1.31.0",

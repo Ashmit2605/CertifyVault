@@ -1,11 +1,7 @@
-import { lazy, Suspense, useState } from "react";
+import { lazy, Suspense } from "react";
 import { Routes, Route, Navigate } from "react-router-dom";
 import PageLoader from "./Components/layout/PageLoader";
 import RequireAuth from "./Components/auth/RequireAuth";
-import {
-  getPublicCredential,
-  type PublicCredentialPageData,
-} from "./utils/certificateApi";
 import {
   MOCK_CHART_DATA,
   MOCK_HISTORY,
@@ -39,8 +35,7 @@ const VerifierDashLayout = lazy(() => import("./Pages/VerifierDashLayout/Verifie
 const VerifierStatsBar = lazy(() => import("./Components/VerifierDashComponents/StatsBar"));
 const VerifierActivityChart = lazy(() => import("./Components/VerifierDashComponents/ActivityChart"));
 const VerifierRecentVerifications = lazy(() => import("./Components/VerifierDashComponents/RecentVerifications"));
-const VerifierInput = lazy(() => import("./Components/VerifierDashComponents/VerificationInput"));
-const VerifierResult = lazy(() => import("./Components/VerifierDashComponents/VerificationResult"));
+const VerifierVerifyPage = lazy(() => import("./Components/VerifierDashComponents/VerifyCertificatePage"));
 const VerifierBulkPage = lazy(() => import("./Components/VerifierDashComponents/BulkVerificationPage"));
 const VerifierReportsPage = lazy(() => import("./Components/VerifierDashComponents/VerifierReportsPage"));
 const VerifierSavedPage = lazy(() => import("./Components/VerifierDashComponents/VerifierSavedPage"));
@@ -135,25 +130,6 @@ function ComingSoon({ label }: { label: string }) {
 }
 
 export default function App() {
-  const [verifierLoading, setVerifierLoading] = useState(false);
-  const [verifierResult, setVerifierResult] = useState<PublicCredentialPageData | null>(null);
-  const [verifierError, setVerifierError] = useState("");
-
-  const handleVerifierCheck = async (certificateId: string, shareToken?: string) => {
-    setVerifierLoading(true);
-    setVerifierError("");
-    setVerifierResult(null);
-    try {
-      setVerifierResult(await getPublicCredential(certificateId, shareToken));
-    } catch (error) {
-      setVerifierError(
-        error instanceof Error ? error.message : "The credential could not be verified.",
-      );
-    } finally {
-      setVerifierLoading(false);
-    }
-  };
-
   return (
     <Suspense fallback={<PageLoader />}>
     <Routes>
@@ -200,34 +176,7 @@ export default function App() {
             </div>
           </div>
         } />
-        <Route path="verify" element={
-          verifierResult
-            ? <VerifierResult result={verifierResult} onReset={() => {
-                setVerifierResult(null);
-                setVerifierError("");
-              }} />
-            : <div className="mx-auto max-w-3xl">
-                <div className="mb-6">
-                  <p className="text-xs font-bold uppercase tracking-[0.16em] text-brand">Credential integrity</p>
-                  <h1 className="mt-2 text-2xl font-extrabold text-navy">Verify a certificate</h1>
-                  <p className="mt-1 text-sm text-[#6B7BA6]">
-                    Check the issuer-signed proof, current credential status, and blockchain integrity.
-                  </p>
-                </div>
-                <div className="rounded-3xl border border-[#E2E6F0] bg-white p-5 shadow-sm sm:p-7">
-                  <VerifierInput onVerify={handleVerifierCheck} loading={verifierLoading} />
-                  {verifierError && (
-                    <p role="alert" className="mt-4 rounded-xl bg-rose-50 px-4 py-3 text-sm text-rose-700">
-                      {verifierError}
-                    </p>
-                  )}
-                  <p className="mt-5 border-t border-[#E2E6F0] pt-4 text-xs leading-relaxed text-[#6B7BA6]">
-                    Results use the credential issuer proof and configured registry check. OCR, document-image
-                    analysis, AI-generation detection, and risk scoring are not part of this check.
-                  </p>
-                </div>
-              </div>
-        } />
+        <Route path="verify" element={<VerifierVerifyPage />} />
         <Route path="bulk" element={<VerifierBulkPage />} />
         <Route path="history" element={
           <div>

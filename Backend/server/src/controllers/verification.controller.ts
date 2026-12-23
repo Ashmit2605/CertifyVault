@@ -1,7 +1,19 @@
 import type { Request, Response, NextFunction } from "express";
 import { BlockchainServiceError } from "../services/blockchain.service.js";
 import { CertificateServiceError } from "../services/certificate.service.js";
+import {
+  detectVerificationDocumentType,
+  verifyUploadedDocumentWorkflow,
+} from "../services/document-verification.service.js";
+import {
+  checkOcrServiceHealth,
+  OcrServiceError,
+} from "../services/ocr.service.js";
 import { verifyCertificate as verifyCertificateService } from "../services/verification.service.js";
+import {
+  getOriginalCertificatePdfForVerifier,
+  verifyByReference,
+} from "../services/verifier-reference.service.js";
 
 async function verify(
   certificateId: string,
@@ -75,4 +87,174 @@ export async function verifyCertificateQr(
     next,
     requestedUrl.toString(),
   );
+}
+
+function parseOptionalPositiveInt(value: unknown): number | null {
+  if (typeof value !== "string" && typeof value !== "number") return null;
+  const parsed = Number(value);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
+}
+
+function parseOptionalTrimmedString(
+  value: unknown,
+  maxLength = 120,
+): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > maxLength) return null;
+  return trimmed;
+}
+
+export async function getOcrHealth(
+  _req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  try {
+    const health = await checkOcrServiceHealth();
+    res.json({
+      success: health.status === "ok",
+      data: health,
+    });
+  } catch (error) {
+    if (error instanceof OcrServiceError) {
+      res.status(error.statusCode).json({
+        success: false,
+        code: error.code,
+        message: error.message,
+      });
+      return;
+    }
+    next(error);
+  }
+}
+
+export async function verifyUploadedDocument(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  const file = req.file;
+  if (!file || !file.buffer || file.buffer.length === 0) {
+    res.status(400).json({
+      success: false,
+      message: "Upload a PDF, PNG, JPG, or JPEG certificate document in the 'file' field.",
+    });
+    return;
+  }
+
+  const detected = detectVerificationDocumentType(file.buffer);
+  if (!detected) {
+    res.status(415).json({
+      success: false,
+      message:
+        "Unsupported or corrupted file format. Only PDF, PNG, JPG, and JPEG documents are allowed.",
+    });
+    return;
+  }
+
+  const includeDiffMap =
+    String(req.body?.includeDiffMap ?? "").toLowerCase() === "true";
+  const langHint = parseOptionalTrimmedString(req.body?.lang, 16) ?? undefined;
+
+  try {
+    const report = await verifyUploadedDocumentWorkflow({
+      fileBuffer: file.buffer,
+      filename: file.originalname || `certificate.${detected.extension}`,
+      declaredMimeType: file.mimetype,
+      includeDiffMap,
+      ...(langHint ? { langHint } : {}),
+      hints: {
+        institutionId: parseOptionalPositiveInt(req.body?.institutionId),
+        certificateId: parseOptionalTrimmedString(req.body?.certificateId, 100),
+        certificateNumber: parseOptionalTrimmedString(
+          req.body?.certificateNumber,
+          100,
+        ),
+        prn: parseOptionalTrimmedString(req.body?.prn, 100),
+      },
+    });
+
+    const httpStatus =
+      report.status === "PROCESSING_FAILED" ? 502 : 200;
+
+    res.status(httpStatus).json({
+      success: report.status === "VERIFIED_MATCH",
+      data: report,
+    });
+  } catch (error) {
+    if (error instanceof OcrServiceError) {
+      res.status(error.statusCode).json({
+        success: false,
+        code: error.code,
+        message: error.message,
+      });
+      return;
+    }
+    next(error);
+  }
+}
+
+export async function verifyCertificateReference(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  const reference = String(req.body?.reference ?? "");
+  const token = typeof req.body?.token === "string" ? req.body.token : null;
+  if (!reference.trim()) {
+    res.status(400).json({
+      success: false,
+      message: "Enter a certificate ID or verification link.",
+    });
+    return;
+  }
+
+  try {
+    const report = await verifyByReference(reference, token);
+    res.set("Cache-Control", "no-store").json({
+      success: report.valid,
+      data: report,
+    });
+  } catch (error) {
+    if (
+      error instanceof BlockchainServiceError ||
+      error instanceof CertificateServiceError
+    ) {
+      res.status(error.statusCode).json({
+        success: false,
+        message: error.message,
+      });
+      return;
+    }
+    next(error);
+  }
+}
+
+export async function viewOriginalCertificatePdf(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  const certificateId = String(req.params.certificateId ?? "");
+  try {
+    const { certificateId: id, pdf } =
+      await getOriginalCertificatePdfForVerifier(certificateId);
+    res
+      .status(200)
+      .set("Cache-Control", "no-store")
+      .set("Referrer-Policy", "no-referrer")
+      .set("Content-Disposition", `inline; filename="${id}.pdf"`)
+      .type("application/pdf")
+      .send(pdf);
+  } catch (error) {
+    if (error instanceof CertificateServiceError) {
+      res.status(error.statusCode).json({
+        success: false,
+        message: error.message,
+      });
+      return;
+    }
+    next(error);
+  }
 }
