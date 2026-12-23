@@ -4,6 +4,11 @@ import tailwindcss from "@tailwindcss/vite";
 import { visualizer } from "rollup-plugin-visualizer";
 
 export default defineConfig({
+  resolve: {
+    alias: {
+      buffer: "buffer/",
+    },
+  },
   plugins: [
     react(),
     tailwindcss(),

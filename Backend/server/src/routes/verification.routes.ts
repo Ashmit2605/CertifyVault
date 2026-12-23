@@ -1,11 +1,98 @@
 import { Router } from "express";
+import type { NextFunction, Request, Response } from "express";
+import multer from "multer";
 import {
+  getOcrHealth,
   verifyCertificate,
   verifyCertificateQr,
+  verifyCertificateReference,
+  verifyUploadedDocument,
+  viewOriginalCertificatePdf,
 } from "../controllers/verification.controller.js";
+import { authMiddleware } from "../middleware/auth.middleware.js";
+import { requireRole } from "../middleware/requireRole.middleware.js";
+
+const MAX_VERIFICATION_FILE_SIZE = 15 * 1024 * 1024;
+const ALLOWED_UPLOAD_MIMES = new Set([
+  "application/pdf",
+  "image/png",
+  "image/jpeg",
+  "image/jpg",
+  "application/octet-stream",
+]);
+
+const uploadVerificationDocument = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: MAX_VERIFICATION_FILE_SIZE, files: 1 },
+  fileFilter: (_req, file, callback) => {
+    const normalizedMime = file.mimetype.split(";")[0]?.trim().toLowerCase() ?? "";
+    if (ALLOWED_UPLOAD_MIMES.has(normalizedMime)) {
+      callback(null, true);
+      return;
+    }
+    callback(new Error("Upload a PDF, PNG, JPG, or JPEG certificate file."));
+  },
+});
+
+function handleVerificationUpload(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  uploadVerificationDocument.single("file")(req, res, (error: unknown) => {
+    if (!error) {
+      next();
+      return;
+    }
+    if (error instanceof multer.MulterError && error.code === "LIMIT_FILE_SIZE") {
+      res.status(413).json({
+        success: false,
+        message: "Uploaded certificates must be 15 MB or smaller.",
+      });
+      return;
+    }
+    res.status(400).json({
+      success: false,
+      message:
+        error instanceof Error
+          ? error.message
+          : "The certificate document could not be uploaded.",
+    });
+  });
+}
 
 const router = Router();
 
+// Authenticated verifier reference check (no OCR) & inline original PDF view
+router.post(
+  "/reference",
+  authMiddleware,
+  requireRole("verifier", "issuer", "admin"),
+  verifyCertificateReference,
+);
+router.get(
+  "/original/:certificateId/pdf",
+  authMiddleware,
+  requireRole("verifier", "issuer", "admin"),
+  viewOriginalCertificatePdf,
+);
+
+// Authenticated document-to-original verification workflow (Phase 1)
+router.get(
+  "/ocr/health",
+  authMiddleware,
+  requireRole("verifier", "issuer", "admin"),
+  getOcrHealth,
+);
+router.post(
+  "/document",
+  authMiddleware,
+  requireRole("verifier", "issuer", "admin"),
+  handleVerificationUpload,
+  verifyUploadedDocument,
+);
+
+// Existing QR / cryptographic verification endpoints (preserved intact)
 router.post("/", verifyCertificate);
 router.get("/:certificateId", verifyCertificateQr);
 

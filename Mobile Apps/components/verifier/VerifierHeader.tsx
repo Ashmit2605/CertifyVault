@@ -8,7 +8,7 @@ export const VERIFIER_NAV: NavEntry[] = [
   { title: 'History', path: '/history', href: '/(verifier)/history', icon: 'time-outline', activeIcon: 'time' },
   { title: 'Saved', path: '/saved', href: '/(verifier)/saved', icon: 'bookmark-outline', activeIcon: 'bookmark' },
   { title: 'Reports', path: '/reports', href: '/(verifier)/reports', icon: 'document-text-outline', activeIcon: 'document-text' },
-  { title: 'Profile', path: '/profile', href: '/(verifier)/profile', icon: 'person-circle-outline', activeIcon: 'person-circle' },
+  { title: 'Settings', path: '/profile', href: '/(verifier)/profile', icon: 'settings-outline', activeIcon: 'settings' },
 ]
 
 export function VerifierHeader() {

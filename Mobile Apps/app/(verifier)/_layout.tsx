@@ -14,7 +14,7 @@ const tabs: { name: string; title: string; icon: IconName; active: IconName }[] 
   { name: 'verify', title: 'Verify', icon: 'shield-checkmark-outline', active: 'shield-checkmark' },
   { name: 'history', title: 'History', icon: 'time-outline', active: 'time' },
   { name: 'saved', title: 'Saved', icon: 'bookmark-outline', active: 'bookmark' },
-  { name: 'profile', title: 'Profile', icon: 'person-circle-outline', active: 'person-circle' },
+  { name: 'profile', title: 'Settings', icon: 'settings-outline', active: 'settings' },
 ]
 
 /** Routes reachable from the drawer only. */
