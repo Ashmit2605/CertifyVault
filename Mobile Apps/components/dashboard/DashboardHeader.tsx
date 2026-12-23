@@ -4,12 +4,8 @@
  * navigation drawer, plus the logout confirmation dialog.
  */
 import { useState } from 'react'
-<<<<<<< HEAD
-import { Animated, Image, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native'
-=======
-import { Animated, Image, Modal, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native'
+import { Animated, Image, Modal, Platform, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native'
 import { Pressable } from '@/components/ui/pressable'
->>>>>>> 15053e5a838a8cf13e7f161280b83a04b8b6d601
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { Ionicons } from '@expo/vector-icons'
 import { usePathname, useRouter, type Href } from 'expo-router'
