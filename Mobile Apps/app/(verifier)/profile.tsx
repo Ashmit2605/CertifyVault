@@ -4,7 +4,8 @@
  * from the signed-in account that RequireAuth already loaded.
  */
 import { useEffect, useRef, useState } from 'react'
-import { Image, Pressable, StyleSheet, Text, View } from 'react-native'
+import { Image, StyleSheet, Text, View } from 'react-native'
+import { Pressable } from '@/components/ui/pressable'
 import { Ionicons } from '@expo/vector-icons'
 import * as ImagePicker from 'expo-image-picker'
 import { LinearGradient } from 'expo-linear-gradient'
@@ -185,14 +186,14 @@ const s = StyleSheet.create({
   card: { overflow: 'hidden', borderRadius: 24, borderWidth: 1, borderColor: H.border, backgroundColor: '#FFFFFF' },
   cover: { height: 96 },
   cardBody: { paddingHorizontal: 18, paddingBottom: 20, gap: 14 },
-  identity: { marginTop: -36, flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between' },
+  identity: { marginTop: -36, gap: 12, flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between' },
   avatar: { width: 72, height: 72, borderRadius: 16, borderWidth: 4, borderColor: '#FFFFFF', backgroundColor: H.soft, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' },
   photo: { width: '100%', height: '100%' },
   initials: { fontSize: 20, fontWeight: '800', color: H.brand },
-  badge: { flexDirection: 'row', alignItems: 'center', gap: 6, borderRadius: 999, backgroundColor: '#ECFDF5', paddingHorizontal: 12, paddingVertical: 6 },
+  badge: { flexShrink: 1, flexDirection: 'row', alignItems: 'center', gap: 6, borderRadius: 999, backgroundColor: '#ECFDF5', paddingHorizontal: 12, paddingVertical: 6 },
   email: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  actions: { flexDirection: 'row', gap: 8 },
-  action: { flex: 1, paddingHorizontal: 8 },
+  actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  action: { flexGrow: 1, flexBasis: 88, paddingHorizontal: 8 },
   fact: { gap: 4, borderRadius: 16, backgroundColor: H.page, padding: 14 },
   factLabel: { fontSize: 11.5, fontWeight: '600', letterSpacing: 0.5, textTransform: 'uppercase', color: H.navMuted },
   factValue: { fontSize: 15, fontWeight: '700', color: H.navy },

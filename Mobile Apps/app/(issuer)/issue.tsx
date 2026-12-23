@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { Pressable, Share, StyleSheet, Text, View } from 'react-native'
+import { Share, StyleSheet, Text, View } from 'react-native'
+import { Pressable } from '@/components/ui/pressable'
 import { useRouter } from 'expo-router'
 import * as DocumentPicker from 'expo-document-picker'
 import * as ImagePicker from 'expo-image-picker'
@@ -399,7 +400,7 @@ function BulkUpload({ template }: { template?: CertificateTemplate }) {
             {rows.map((row, index) => (
               <View key={row.line} style={[is.listRow, index === 0 && { borderTopWidth: 0 }]}>
                 <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 8 }}>
-                  <Text style={is.rowTitle}>Row {row.line}: {row.studentName || 'Unnamed student'}</Text>
+                  <Text style={[is.rowTitle, { flex: 1 }]}>Row {row.line}: {row.studentName || 'Unnamed student'}</Text>
                   <Text style={[s.rowState, { color: row.error || row.resultStatus === 'failed' ? H.red : row.resultStatus === 'created' ? H.green : H.muted2 }]}>
                     {row.error ? 'Invalid' : row.resultStatus === 'created' ? 'Created' : row.resultStatus === 'failed' ? 'Failed' : processing ? 'Waiting…' : 'Ready'}
                   </Text>
@@ -456,7 +457,7 @@ function Count({ label, value, color }: { label: string; value: number; color: s
 const s = StyleSheet.create({
   hint: { fontSize: 12.5, color: H.muted2, lineHeight: 18 },
   error: { fontSize: 12, color: H.red, marginTop: 4 },
-  groupTitle: { fontSize: 14.5, fontWeight: '600', color: H.navy },
+  groupTitle: { flexShrink: 1, fontSize: 14.5, fontWeight: '600', color: H.navy },
   preview: { backgroundColor: '#FFFFFF', borderRadius: 16, borderWidth: 6, borderColor: H.blueBg, padding: 22, alignItems: 'center', gap: 6 },
   previewEyebrow: { fontSize: 11, fontWeight: '700', letterSpacing: 1.4, color: H.muted2, textTransform: 'uppercase' },
   previewTitle: { fontSize: 20, fontWeight: '800', color: H.navy, textAlign: 'center' },
@@ -468,8 +469,8 @@ const s = StyleSheet.create({
   dropTitle: { fontSize: 14, fontWeight: '600', color: H.navy, textAlign: 'center' },
   dropHint: { fontSize: 12, color: H.muted, textAlign: 'center', lineHeight: 17 },
   rowState: { fontSize: 12.5, fontWeight: '700' },
-  counts: { flexDirection: 'row', gap: 8 },
-  count: { flex: 1, backgroundColor: H.softBlue, borderRadius: 12, padding: 12, alignItems: 'center' },
+  counts: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  count: { flexGrow: 1, flexBasis: 80, backgroundColor: H.softBlue, borderRadius: 12, padding: 12, alignItems: 'center' },
   countValue: { fontSize: 22, fontWeight: '800' },
   countLabel: { fontSize: 12, color: H.muted, marginTop: 2 },
   summaryRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: H.divider },

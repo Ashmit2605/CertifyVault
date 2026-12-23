@@ -2,6 +2,7 @@ import { Tabs } from 'expo-router'
 import { RequireAuth } from '@/components/auth/RequireAuth'
 import { Ionicons } from '@expo/vector-icons'
 import { H } from '@/constants/dashboardTheme'
+import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { HolderHeader } from '@/components/holder/HolderHeader'
 import { HolderStoreProvider } from '@/components/holder/HolderStore'
 
@@ -23,6 +24,8 @@ const tabs: { name: string; title: string; icon: IconName; active: IconName }[] 
 const hiddenRoutes = ['verification', 'raise-issue', 'activity']
 
 function HolderLayoutTabs() {
+  const insets = useSafeAreaInsets()
+
   return (
     <Tabs
       screenOptions={{
@@ -30,7 +33,16 @@ function HolderLayoutTabs() {
         sceneStyle: { backgroundColor: H.page },
         tabBarActiveTintColor: H.brand,
         tabBarInactiveTintColor: H.navMuted,
-        tabBarStyle: { backgroundColor: 'white', borderTopColor: H.border, height: 64, paddingBottom: 10, paddingTop: 8 },
+        tabBarHideOnKeyboard: true,
+        // Fixed-height bar: large system fonts would clip the labels.
+        tabBarAllowFontScaling: false,
+        tabBarStyle: {
+          backgroundColor: 'white',
+          borderTopColor: H.border,
+          height: 64 + insets.bottom,
+          paddingBottom: Math.max(10, insets.bottom),
+          paddingTop: 8,
+        },
         tabBarLabelStyle: { fontSize: 10.5, fontWeight: '600' },
       }}
     >

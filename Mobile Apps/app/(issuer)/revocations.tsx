@@ -45,7 +45,7 @@ export default function Revocations() {
           {paginate(rows, page, PAGE_SIZE).map((r, index) => (
             <View key={r.id} style={[is.listRow, index === 0 && { borderTopWidth: 0 }]}>
               <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 8 }}>
-                <Text style={is.rowTitle}>{r.certificateId}</Text>
+                <Text style={[is.rowTitle, { flex: 1 }]}>{r.certificateId}</Text>
                 {r.status === 'revoked' ? <StatusPill label="Revoked" tone="red" icon="ban" />
                   : r.status === 'revocation_pending' ? <StatusPill label="Revocation pending" tone="amber" />
                   : <StatusPill label="Issued" tone="green" />}

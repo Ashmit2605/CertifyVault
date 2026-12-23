@@ -12,13 +12,14 @@ import { Redirect, useRouter, type Href } from 'expo-router'
 import { useAuth } from '@clerk/expo'
 import {
   dashboardForRole,
-  getCurrentUser,
   isAccountInactive,
   isProfileMissing,
   isUnauthorized,
+  loadProfile,
   type UserProfile,
 } from '@/lib/auth/api'
-import { AuthStatusScreen, FullScreenLoader } from './AuthUI'
+import { withTimeout } from '@/lib/auth/timeout'
+import { AuthStatusScreen, FullScreenLoader, SessionLoader } from './AuthUI'
 
 export const SESSION_EXPIRED_MESSAGE = 'Your session has expired. Please sign in again.'
 
@@ -44,7 +45,9 @@ export function useSignOutAndExit() {
   return useCallback(
     async (authError?: string) => {
       try {
-        await signOut()
+        await withTimeout(signOut(), 10_000, 'Signing out took too long.')
+      } catch (error) {
+        console.warn('[CertifyVault auth] Sign-out did not complete:', error)
       } finally {
         router.replace(signInHref(authError))
       }
@@ -73,9 +76,7 @@ export function RequireAuth({ role, children }: { role: UserProfile['role']; chi
     let active = true
     void (async () => {
       try {
-        const token = await getToken()
-        if (!token) throw new Error('Unable to establish a secure session.')
-        const profile = await getCurrentUser(token)
+        const profile = await loadProfile(getToken)
         if (!profile.isActive) {
           if (active) setState({ kind: 'inactive' })
           return
@@ -103,7 +104,7 @@ export function RequireAuth({ role, children }: { role: UserProfile['role']; chi
     }
   }, [attempt, getToken, isLoaded, isSignedIn, signOutAndExit])
 
-  if (!isLoaded) return <FullScreenLoader />
+  if (!isLoaded) return <SessionLoader />
   if (!isSignedIn) return <Redirect href={signInHref()} />
 
   if (state.kind === 'missing') {

@@ -7,6 +7,7 @@ export default function AuthLayout() {
       <Stack.Screen name="sign-in" />
       <Stack.Screen name="create_one_free" />
       <Stack.Screen name="forgot-password" />
+      <Stack.Screen name="sso-callback" options={{ gestureEnabled: false }} />
       <Stack.Screen name="auth-callback" options={{ gestureEnabled: false }} />
     </Stack>
   )

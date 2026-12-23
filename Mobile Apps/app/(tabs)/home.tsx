@@ -1,8 +1,9 @@
 import { useRef, useState } from 'react'
 import {
   View, Text, TouchableOpacity, StyleSheet, ScrollView,
-  Animated, Easing, Pressable, useWindowDimensions,
+  Animated, Easing, useWindowDimensions,
 } from 'react-native'
+import { Pressable } from '@/components/ui/pressable'
 import { useRouter } from 'expo-router'
 import { Ionicons } from '@expo/vector-icons'
 import { Brand } from '@/constants/theme'
@@ -132,7 +133,10 @@ export default function HomeScreen() {
     extrapolate: 'clamp',
   })
 
-  const goToLogin = () => router.push('/(auth)/sign-in')
+  const goToLogin = () => {
+    setSheet(false)
+    router.replace('/(auth)/sign-in')
+  }
 
   return (
     <View style={s.root}>

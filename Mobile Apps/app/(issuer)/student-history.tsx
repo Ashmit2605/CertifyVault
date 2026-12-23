@@ -40,7 +40,7 @@ export default function StudentCertificateHistory() {
           {recipient.email ? (
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
               <Ionicons name="mail-outline" size={14} color={H.brand} />
-              <Text style={{ fontSize: 14, color: H.navy }}>{recipient.email}</Text>
+              <Text style={{ flexShrink: 1, fontSize: 14, color: H.navy }}>{recipient.email}</Text>
               {recipient.emailVerifiedAt
                 ? <Text style={{ fontSize: 12, fontWeight: '600', color: H.green }}>✓ Verified</Text>
                 : <Text style={is.rowMeta}>Unverified</Text>}

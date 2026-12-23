@@ -365,7 +365,7 @@ export default function ClaimCredentials() {
             {emailCerts.map(certificate => (
               <View key={certificate.certificateId} style={s.innerBox}>
                 <Text style={s.certTitle}>{certificate.title}</Text>
-                <Text style={s.certSub}>{certificate.institutionName ?? 'Issuing institution'}</Text>
+                <Text style={[s.certSub, { flexShrink: 1 }]}>{certificate.institutionName ?? 'Issuing institution'}</Text>
                 <Text style={s.certId}>Certificate ID: {certificate.certificateId}</Text>
                 <Button
                   label="Claim certificate"
@@ -456,7 +456,7 @@ export default function ClaimCredentials() {
                   <View style={s.awardIcon}><Ionicons name="ribbon-outline" size={20} color={H.brand} /></View>
                   <View style={{ flex: 1 }}>
                     <Text style={s.certTitle}>{certificate.title}</Text>
-                    <View style={s.inline}><Ionicons name="business-outline" size={15} color={H.muted} /><Text style={s.certSub}>{certificate.institutionName ?? 'Issuing institution'}</Text></View>
+                    <View style={s.inline}><Ionicons name="business-outline" size={15} color={H.muted} /><Text style={[s.certSub, { flexShrink: 1 }]}>{certificate.institutionName ?? 'Issuing institution'}</Text></View>
                   </View>
                 </View>
                 <Text style={[s.certId, { marginTop: 14 }]}>Certificate ID: {certificate.certificateId}</Text>

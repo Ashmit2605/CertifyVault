@@ -5,7 +5,8 @@
  * its value in the centre, in place of the website's hover tooltip.
  */
 import { memo, useMemo } from 'react'
-import { Pressable, StyleSheet, Text, View, type GestureResponderEvent } from 'react-native'
+import { StyleSheet, Text, View, type GestureResponderEvent } from 'react-native'
+import { Pressable } from '@/components/ui/pressable'
 import { H } from '@/constants/dashboardTheme'
 
 export type DonutSegment = { name: string; value: number; color: string }

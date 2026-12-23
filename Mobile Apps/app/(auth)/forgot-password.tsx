@@ -6,7 +6,6 @@
 import { useState } from 'react'
 import {
   KeyboardAvoidingView,
-  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -140,7 +139,7 @@ export default function ForgotPasswordScreen() {
 
   return (
     <SafeAreaView style={s.safe}>
-      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={{ flex: 1 }}>
+      <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
         <View style={s.header}>
           <TouchableOpacity onPress={backToSignIn} style={s.backRow} accessibilityRole="button">
             <Ionicons name="arrow-back" size={18} color={Brand.navy} />
