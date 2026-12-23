@@ -30,7 +30,8 @@ export default function RootLayout() {
         <Stack.Screen name="modal" options={{ presentation: 'modal', title: 'Modal' }} />
       </Stack>
 
-      <StatusBar style="auto" />
+      {/* Every screen has a light design, also when the phone is in dark mode. */}
+      <StatusBar style="dark" />
     </ClerkProvider>
   );
 }

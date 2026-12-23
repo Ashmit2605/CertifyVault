@@ -1,6 +1,7 @@
 /** Weekly bar chart. Tapping a bar highlights it and shows its count (hover on the website). */
 import { useState } from 'react'
-import { Pressable, StyleSheet, Text, View } from 'react-native'
+import { StyleSheet, Text, View } from 'react-native'
+import { Pressable } from '@/components/ui/pressable'
 import { H } from '@/constants/dashboardTheme'
 
 const BAR_HEIGHT = 84
@@ -14,7 +15,7 @@ export default function ActivityChart({ data }: { data: { day: string; count: nu
   return (
     <View style={s.card}>
       <View style={s.header}>
-        <View>
+        <View style={{ flex: 1 }}>
           <Text style={s.title}>Verification Activity</Text>
           <Text style={s.sub}>This week</Text>
         </View>
@@ -43,7 +44,7 @@ export default function ActivityChart({ data }: { data: { day: string; count: nu
 
 const s = StyleSheet.create({
   card: { padding: 18, borderRadius: 24, borderWidth: 1, borderColor: H.border, backgroundColor: '#FFFFFF' },
-  header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 18 },
+  header: { flexDirection: 'row', gap: 8, justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 18 },
   title: { fontSize: 14, fontWeight: '700', color: H.navy },
   sub: { marginTop: 2, fontSize: 12, color: H.navMuted },
   badge: { overflow: 'hidden', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999, backgroundColor: H.blueBg, fontSize: 12, fontWeight: '600', color: H.brand },

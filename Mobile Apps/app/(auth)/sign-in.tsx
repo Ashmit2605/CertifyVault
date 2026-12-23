@@ -8,7 +8,7 @@
 import { useRef, useState, type ComponentRef } from 'react'
 import {
   KeyboardAvoidingView,
-  Platform,
+  Linking,
   ScrollView,
   StyleSheet,
   Text,
@@ -19,10 +19,12 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { Ionicons } from '@expo/vector-icons'
 import { Redirect, useLocalSearchParams, useRouter } from 'expo-router'
+import * as AuthSession from 'expo-auth-session'
 import { useAuth, useSignIn, useSSO } from '@clerk/expo'
 import { Brand } from '@/constants/theme'
 import { AuthField, ErrorBanner, PrimaryButton, SecondaryButton } from '@/components/auth/AuthUI'
 import { authErrorMessage, EMAIL_PATTERN } from '@/lib/auth/errors'
+import { isSsoCallbackUrl, setWaitingForSsoCallback, SSO_CALLBACK_PATH } from '@/lib/auth/sso'
 
 type SecondFactor = 'email_code' | 'phone_code' | 'totp' | 'backup_code'
 
@@ -47,6 +49,8 @@ export default function SignInScreen() {
   const [error, setError] = useState(typeof params.authError === 'string' ? params.authError : '')
   const [submitting, setSubmitting] = useState(false)
   const [ssoLoading, setSsoLoading] = useState(false)
+  // True once Google has returned to the app and the session is being created.
+  const [ssoReturned, setSsoReturned] = useState(false)
 
   const passwordRef = useRef<ComponentRef<typeof TextInput>>(null)
   // Set synchronously so a second tap (or Enter + tap) that lands before the
@@ -187,15 +191,62 @@ export default function SignInScreen() {
     setError('')
   }
 
+  /** Clerk's browser flow: opens Google, waits for the return link, activates the session. */
+  const signInWithGoogle = async () => {
+    const redirectUrl = AuthSession.makeRedirectUri({ scheme: 'certifyvault', path: SSO_CALLBACK_PATH })
+    const { createdSessionId, setActive, authSessionResult } = await startSSOFlow({
+      strategy: 'oauth_google',
+      redirectUrl,
+    })
+
+    if (!authSessionResult) {
+      throw new Error('Clerk could not start Google sign-in. Please wait a moment and try again.')
+    }
+    if (authSessionResult.type === 'cancel' || authSessionResult.type === 'dismiss') return
+    if (authSessionResult.type !== 'success') {
+      throw new Error('Google sign-in did not complete. Please try again.')
+    }
+    if (!createdSessionId || !setActive) {
+      if (!authSessionResult.url.includes('rotating_token_nonce=')) {
+        // Clerk omits the nonce when the return URL is not on its allowlist.
+        console.warn(`[CertifyVault auth] Clerk returned no nonce. Add ${redirectUrl} to the allowed redirect URLs in the Clerk Dashboard.`)
+      }
+      throw new Error('Google sign-in returned without a session. Please try again.')
+    }
+
+    // The signed-in redirect above takes over after Clerk activates this session.
+    await setActive({ session: createdSessionId })
+  }
+
   const handleGoogle = async () => {
     if (inFlight.current) return
     setError('')
     await runExclusive(
       async () => {
-        const { createdSessionId, setActive } = await startSSOFlow({ strategy: 'oauth_google' })
-        // With a session, the <Redirect> above navigates once this finishes.
-        // No session and no error: the user closed the browser. Stay here quietly.
-        if (createdSessionId && setActive) await setActive({ session: createdSessionId })
+        // The user may take any time in the browser, so the limit only starts
+        // when Google returns to the app and only network calls remain.
+        let timer: ReturnType<typeof setTimeout> | undefined
+        let subscription: { remove: () => void } | undefined
+        const stalled = new Promise<never>((_, reject) => {
+          subscription = Linking.addEventListener('url', ({ url }) => {
+            if (!isSsoCallbackUrl(url)) return
+            setSsoReturned(true)
+            clearTimeout(timer)
+            timer = setTimeout(
+              () => reject(new Error('Google sign-in is taking too long. Check your connection and try again.')),
+              30_000,
+            )
+          })
+        })
+        setWaitingForSsoCallback(true)
+        try {
+          await Promise.race([signInWithGoogle(), stalled])
+        } finally {
+          setWaitingForSsoCallback(false)
+          subscription?.remove()
+          clearTimeout(timer)
+          setSsoReturned(false)
+        }
       },
       setSsoLoading,
       'Google sign-in failed. Please try again.',
@@ -204,7 +255,7 @@ export default function SignInScreen() {
 
   return (
     <SafeAreaView style={s.safe}>
-      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
         <ScrollView
           contentContainerStyle={s.scroll}
           keyboardShouldPersistTaps="handled"
@@ -346,7 +397,7 @@ export default function SignInScreen() {
                 </View>
 
                 <SecondaryButton
-                  label={ssoLoading ? 'Opening Google...' : 'Continue with Google'}
+                  label={ssoReturned ? 'Signing you in...' : ssoLoading ? 'Opening Google...' : 'Continue with Google'}
                   onPress={() => void handleGoogle()}
                   disabled={busy}
                 >

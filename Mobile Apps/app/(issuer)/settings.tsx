@@ -13,7 +13,8 @@
  * Clerk's hosted account page, the mobile stand-in for openUserProfile().
  */
 import { useEffect, useRef, useState } from 'react'
-import { Image, Pressable, StyleSheet, Text, View } from 'react-native'
+import { Image, StyleSheet, Text, View } from 'react-native'
+import { Pressable } from '@/components/ui/pressable'
 import { Ionicons } from '@expo/vector-icons'
 import * as ImagePicker from 'expo-image-picker'
 import { useUser } from '@clerk/expo'

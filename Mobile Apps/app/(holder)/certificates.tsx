@@ -141,11 +141,11 @@ function Detail({ label, value, capitalize }: { label: string; value: string; ca
 }
 
 const s = StyleSheet.create({
-  search: { flexDirection: 'row', alignItems: 'center', gap: 8, height: 46, paddingHorizontal: 14, borderRadius: 12, borderWidth: 1, borderColor: H.inputBorder, backgroundColor: '#FFFFFF' },
+  search: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 46, paddingHorizontal: 14, borderRadius: 12, borderWidth: 1, borderColor: H.inputBorder, backgroundColor: '#FFFFFF' },
   searchInput: { flex: 1, fontSize: 14, color: H.navy, paddingVertical: 0 },
   filters: { gap: 8, paddingHorizontal: 16 },
   card: { backgroundColor: '#FFFFFF', borderRadius: 16, borderWidth: 1, borderColor: H.cardBorder, padding: 20, ...cardShadow },
-  cardTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 14 },
+  cardTop: { flexDirection: 'row', gap: 12, justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 14 },
   certIcon: { width: 48, height: 48, borderRadius: 12, backgroundColor: H.blueBg, alignItems: 'center', justifyContent: 'center' },
   title: { fontSize: 15.5, fontWeight: '600', color: H.navy, lineHeight: 21 },
   issuer: { marginTop: 2, fontSize: 13.5, color: H.muted },

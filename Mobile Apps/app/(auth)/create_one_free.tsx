@@ -11,9 +11,10 @@
 import { useEffect, useRef, useState } from 'react'
 import {
   View, Text, TouchableOpacity, StyleSheet, ScrollView,
-  Animated, Easing, KeyboardAvoidingView, Platform, useWindowDimensions,
+  Animated, Easing, KeyboardAvoidingView, useWindowDimensions,
 } from 'react-native'
 import { useRouter } from 'expo-router'
+import { StatusBar } from 'expo-status-bar'
 import { Ionicons } from '@expo/vector-icons'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useAuth, useSignUp, useUser } from '@clerk/expo'
@@ -22,9 +23,9 @@ import { AuthField, ErrorBanner, PrimaryButton } from '@/components/auth/AuthUI'
 import { useSignOutAndExit } from '@/components/auth/RequireAuth'
 import {
   dashboardForRole,
-  getCurrentUser,
   isAccountInactive,
   isProfileMissing,
+  loadProfile,
   registerUser,
   type AccountRole,
 } from '@/lib/auth/api'
@@ -79,9 +80,7 @@ export default function SignUpScreen() {
     let active = true
     void (async () => {
       try {
-        const token = await getToken()
-        if (!token) throw new Error('Unable to verify your signed-in account.')
-        const profile = await getCurrentUser(token)
+        const profile = await loadProfile(getToken)
         if (!active || flowStarted) return
         const target = dashboardForRole(profile.role)
         router.replace(target ?? '/(auth)/auth-callback')
@@ -273,7 +272,8 @@ export default function SignUpScreen() {
 
   return (
     <View style={s.root}>
-      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
+      <StatusBar style="light" />
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
 
         {/* Top bar */}
         <View style={[s.top, { paddingTop: insets.top + 12 }]}>

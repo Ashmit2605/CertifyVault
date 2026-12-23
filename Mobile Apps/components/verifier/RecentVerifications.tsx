@@ -1,6 +1,7 @@
 /** Verification record list (Dashboard and History). Tapping a record opens its details. */
 import { useState } from 'react'
-import { Pressable, StyleSheet, Text, View } from 'react-native'
+import { StyleSheet, Text, View } from 'react-native'
+import { Pressable } from '@/components/ui/pressable'
 import { Ionicons } from '@expo/vector-icons'
 import { H } from '@/constants/dashboardTheme'
 import { Dialog } from '@/components/dashboard/overlays'

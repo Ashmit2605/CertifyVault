@@ -101,7 +101,7 @@ export default function TemplateEditor() {
           <Text style={s.sub}>Add a QR code element in the designer before activating; it is populated automatically during issuance.</Text>
           <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
             <StatusPill label={savedStatus} tone={savedStatus === 'Saved' ? 'green' : 'amber'} />
-            <Text style={s.sub}>{draft.pageSize} · {draft.orientation} · {draft.pageWidth}×{draft.pageHeight} pt</Text>
+            <Text style={[s.sub, { flexShrink: 1 }]}>{draft.pageSize} · {draft.orientation} · {draft.pageWidth}×{draft.pageHeight} pt</Text>
           </View>
         </View>
 
@@ -147,7 +147,7 @@ export default function TemplateEditor() {
             </View>
             {f.type === 'qrcode'
               ? <Text style={s.fieldMeta}>System-filled QR</Text>
-              : <View style={{ width: 120 }}><Checkbox checked={f.readOnly} onChange={readOnly => updateField(f.id, { readOnly })} label={f.readOnly ? 'Static' : 'Dynamic'} /></View>}
+              : <View style={{ minWidth: 120, flexShrink: 1 }}><Checkbox checked={f.readOnly} onChange={readOnly => updateField(f.id, { readOnly })} label={f.readOnly ? 'Static' : 'Dynamic'} /></View>}
           </View>
         ))}
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>

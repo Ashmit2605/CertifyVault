@@ -15,7 +15,8 @@
  * as the website does in browsers without WebAuthn.
  */
 import { useEffect, useRef, useState } from 'react'
-import { ActivityIndicator, Image, Pressable, StyleSheet, Text, View } from 'react-native'
+import { ActivityIndicator, Image, StyleSheet, Text, View } from 'react-native'
+import { Pressable } from '@/components/ui/pressable'
 import { Ionicons } from '@expo/vector-icons'
 import * as ImagePicker from 'expo-image-picker'
 import { LinearGradient } from 'expo-linear-gradient'
@@ -345,7 +346,7 @@ function SecuritySection({ onManageAccount }: { onManageAccount: () => void }) {
       </Text>
 
       <View style={s.dangerBox}>
-        <View style={{ flexDirection: 'row', gap: 12, alignItems: 'center', flex: 1 }}>
+        <View style={{ flexDirection: 'row', gap: 12, alignItems: 'center', flexGrow: 1, flexShrink: 1, flexBasis: 200 }}>
           <View style={[s.rowIcon, { borderColor: '#FECDD3' }]}><Ionicons name="log-out-outline" size={16} color="#E11D48" /></View>
           <View style={{ flex: 1 }}>
             <Text style={[s.rowTitle, { color: H.roseDark }]}>Log out of all devices</Text>
@@ -390,9 +391,9 @@ const s = StyleSheet.create({
   avatar: { width: 64, height: 64, borderRadius: 32, backgroundColor: H.brand, alignItems: 'center', justifyContent: 'center', overflow: 'hidden', elevation: 3, shadowColor: H.brand, shadowOpacity: 0.35, shadowRadius: 8, shadowOffset: { width: 0, height: 4 } },
   avatarImg: { width: '100%', height: '100%' },
   avatarText: { fontSize: 20, fontWeight: '700', color: '#FFFFFF' },
-  uploadBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, borderRadius: 8, borderWidth: 1, borderColor: SKY[200], backgroundColor: SKY[50], paddingHorizontal: 12, paddingVertical: 8 },
+  uploadBtn: { minHeight: 40, flexDirection: 'row', alignItems: 'center', gap: 6, borderRadius: 8, borderWidth: 1, borderColor: SKY[200], backgroundColor: SKY[50], paddingHorizontal: 12, paddingVertical: 8 },
   uploadText: { fontSize: 13, fontWeight: '600', color: SKY[700] },
-  removeBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 6, paddingVertical: 8 },
+  removeBtn: { minHeight: 40, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 6, paddingVertical: 8 },
   removeText: { fontSize: 13, fontWeight: '600', color: SLATE[500] },
   tiny: { fontSize: 12, color: SLATE[400], lineHeight: 17 },
   inlineLink: { fontWeight: '600', color: SKY[700] },
