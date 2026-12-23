@@ -284,9 +284,9 @@ export function useToast(): [ReactNode, (message: string) => void] {
   const show = useCallback((text: string) => {
     if (timer.current) clearTimeout(timer.current)
     setMessage(text)
-    Animated.timing(opacity, { toValue: 1, duration: 160, useNativeDriver: true }).start()
+    Animated.timing(opacity, { toValue: 1, duration: 160, useNativeDriver: Platform.OS !== 'web' }).start()
     timer.current = setTimeout(() => {
-      Animated.timing(opacity, { toValue: 0, duration: 200, useNativeDriver: true }).start(() => setMessage(null))
+      Animated.timing(opacity, { toValue: 0, duration: 200, useNativeDriver: Platform.OS !== 'web' }).start(() => setMessage(null))
     }, 2600)
   }, [opacity])
 
@@ -307,8 +307,8 @@ export function Skeleton({ style }: { style?: StyleProp<ViewStyle> }) {
   const [opacity] = useState(() => new Animated.Value(1))
   useEffect(() => {
     const loop = Animated.loop(Animated.sequence([
-      Animated.timing(opacity, { toValue: 0.45, duration: 700, useNativeDriver: true }),
-      Animated.timing(opacity, { toValue: 1, duration: 700, useNativeDriver: true }),
+      Animated.timing(opacity, { toValue: 0.45, duration: 700, useNativeDriver: Platform.OS !== 'web' }),
+      Animated.timing(opacity, { toValue: 1, duration: 700, useNativeDriver: Platform.OS !== 'web' }),
     ]))
     loop.start()
     return () => loop.stop()

@@ -4,7 +4,7 @@
  * navigation drawer, plus the logout confirmation dialog.
  */
 import { useState } from 'react'
-import { Animated, Image, Modal, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native'
+import { Animated, Image, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { Ionicons } from '@expo/vector-icons'
 import { usePathname, useRouter, type Href } from 'expo-router'
@@ -61,9 +61,9 @@ export function DashboardHeader({ subtitle, nav, mark, logoutMessage }: Dashboar
     progress.setValue(0)
     setMounted(true)
   }
-  const animateIn = () => Animated.timing(progress, { toValue: 1, duration: 260, useNativeDriver: true }).start()
+  const animateIn = () => Animated.timing(progress, { toValue: 1, duration: 260, useNativeDriver: Platform.OS !== 'web' }).start()
   const closeDrawer = (after?: () => void) => {
-    Animated.timing(progress, { toValue: 0, duration: 220, useNativeDriver: true }).start(() => {
+    Animated.timing(progress, { toValue: 0, duration: 220, useNativeDriver: Platform.OS !== 'web' }).start(() => {
       setMounted(false)
       after?.()
     })
