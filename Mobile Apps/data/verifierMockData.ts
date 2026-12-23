@@ -46,11 +46,6 @@ export interface CredentialCheckResult {
   }
 }
 
-export interface VerifierPreferences {
-  verificationAlerts: boolean
-  emailUpdates: boolean
-}
-
 // ─── History, stats and chart ─────────────────────────────────────────────
 
 export const MOCK_HISTORY: VerificationHistoryItem[] = [
@@ -95,7 +90,3 @@ export const SAMPLE_CREDENTIAL_IDS = [
   { label: 'Failed', certificateId: 'CV-2025-008812' },
   { label: 'Not found', certificateId: 'CV-2026-000404' },
 ]
-
-// ─── Profile ──────────────────────────────────────────────────────────────
-
-export const DEFAULT_PREFERENCES: VerifierPreferences = { verificationAlerts: true, emailUpdates: true }

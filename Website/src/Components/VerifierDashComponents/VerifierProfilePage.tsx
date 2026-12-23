@@ -1,10 +1,8 @@
 import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import { useAuth, useClerk } from "@clerk/clerk-react";
 import {
-  Bell,
   CheckCircle,
   Loader2,
-  Mail,
   Save,
   Settings as SettingsIcon,
   ShieldCheck,
@@ -97,7 +95,7 @@ export default function VerifierProfilePage() {
   const { openUserProfile } = useClerk();
   const [preferenceState, setPreferenceState] = useState<PreferenceState>(readPreferences);
   const [profileSaved, setProfileSaved] = useState(false);
-  const [preferencesSaved, setPreferencesSaved] = useState(false);
+  
   const [storageError, setStorageError] = useState(preferenceState.error);
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
@@ -355,45 +353,6 @@ export default function VerifierProfilePage() {
               <p className="mt-2 font-semibold text-slate-900">Secure account</p>
             </div>
           </div>
-        </section>
-
-        <section className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm shadow-slate-200/50 lg:col-span-5">
-          <div className="mb-4 flex items-center justify-between gap-3">
-            <div>
-              <h2 className="text-base font-semibold text-slate-900">Notifications</h2>
-              <p className="mt-0.5 text-sm text-slate-500">Choose which updates appear in this dashboard.</p>
-            </div>
-            {preferencesSaved && (
-              <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700">
-                <CheckCircle className="h-3.5 w-3.5" />
-                Saved
-              </span>
-            )}
-          </div>
-          <div className="grid gap-3 md:grid-cols-2">
-            <PreferenceToggle
-              title="Verification alerts"
-              description="Show updates about certificates you verify."
-              checked={preferences.verificationAlerts}
-              onChange={() => updatePreference("verificationAlerts")}
-            />
-            <PreferenceToggle
-              title="Product updates"
-              description="Receive occasional updates about CertifyVault."
-              checked={preferences.emailUpdates}
-              onChange={() => updatePreference("emailUpdates")}
-            />
-          </div>
-          <div className="mt-4 flex items-start gap-2 rounded-xl bg-blue-50 p-3 text-xs leading-relaxed text-blue-800">
-            <Bell className="mt-0.5 h-4 w-4 shrink-0" />
-            <span>
-              These controls update local dashboard preferences only; they do not change your account or contact the server.
-            </span>
-          </div>
-          <p className="mt-3 flex items-center gap-2 text-xs text-slate-400">
-            <Mail className="h-3.5 w-3.5" />
-            Account email: {email || "Loading…"}
-          </p>
         </section>
       </div>
     </div>
