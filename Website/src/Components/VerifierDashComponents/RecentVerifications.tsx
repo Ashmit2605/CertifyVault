@@ -5,6 +5,7 @@ import type { VerificationHistoryItem } from '../../types/verifier'
 interface Props {
   items: VerificationHistoryItem[]
   limit?: number
+  onView?: (item: VerificationHistoryItem) => void
 }
 
 const statusConfig = {
@@ -20,8 +21,17 @@ const methodIcon = {
   id:     <Hash    size={12} strokeWidth={2} />,
 }
 
-export default function RecentVerifications({ items, limit = 6 }: Props) {
+export default function RecentVerifications({ items, limit = 6, onView }: Props) {
   const displayed = items.slice(0, limit)
+
+  if (displayed.length === 0) {
+    return (
+      <div className="rounded-2xl border border-[#E2E6F0] bg-white px-5 py-10 text-center">
+        <p className="text-sm font-semibold text-navy">No saved verification reports yet</p>
+        <p className="mt-1 text-xs text-[#6B7BA6]">Verify a certificate and save or share the report to see it here.</p>
+      </div>
+    )
+  }
 
   return (
     <div className="flex flex-col gap-2">
@@ -70,13 +80,17 @@ export default function RecentVerifications({ items, limit = 6 }: Props) {
             </div>
 
             {/* View button */}
-            <button
-              className="w-7 h-7 rounded-xl flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity shrink-0"
-              style={{ background: 'var(--light-blue)', color: 'var(--blue)' }}
-              aria-label="View"
-            >
-              <Eye size={13} strokeWidth={2} />
-            </button>
+            {onView && (
+              <button
+                type="button"
+                onClick={() => onView(item)}
+                className="w-7 h-7 rounded-xl flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity shrink-0"
+                style={{ background: 'var(--light-blue)', color: 'var(--blue)' }}
+                aria-label="View report"
+              >
+                <Eye size={13} strokeWidth={2} />
+              </button>
+            )}
           </motion.div>
         )
       })}

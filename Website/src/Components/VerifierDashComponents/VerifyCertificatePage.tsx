@@ -37,6 +37,7 @@ import {
   type FieldMatchStatus,
   type ReferenceVerificationReport,
 } from "../../utils/documentVerificationApi";
+import SendReportCard from "./SendReportCard";
 
 type VerifyMode = "reference" | "upload";
 
@@ -389,6 +390,31 @@ function ReferenceResultView({
           />
         </div>
       )}
+
+      <SendReportCard
+        verificationMode={report.qrTokenValid !== null ? "qr_signed" : "reference_lookup"}
+        certificateId={report.certificate?.certificateId ?? report.certificateId}
+        status={report.status}
+        overallOutcome={
+          report.valid
+            ? "VERIFIED_AUTHENTIC"
+            : ["revoked", "integrity_mismatch", "qr_invalid"].includes(report.status)
+              ? "VERIFIED_TAMPERED"
+              : report.found
+                ? "SUSPICIOUS"
+                : "UNVERIFIED"
+        }
+        authenticityScore={
+          report.valid ? 100 : ["revoked", "integrity_mismatch", "qr_invalid"].includes(report.status) ? 15 : null
+        }
+        riskScore={
+          report.valid ? 0 : ["revoked", "integrity_mismatch", "qr_invalid"].includes(report.status) ? 85 : null
+        }
+        studentName={report.certificate?.studentName ?? null}
+        certificateTitle={report.certificate?.title ?? null}
+        institutionName={report.certificate?.institutionName ?? null}
+        reportJson={report as unknown as Record<string, unknown>}
+      />
     </div>
   );
 }
@@ -1242,6 +1268,37 @@ function DocumentReportView({
           )}
         </div>
       )}
+
+      <SendReportCard
+        verificationMode="ocr_document"
+        certificateId={report.originalRecord?.certificateId ?? null}
+        status={report.status}
+        overallOutcome={
+          report.authenticityAssessment?.overallOutcome ??
+          (report.status === "VERIFIED_MATCH"
+            ? "VERIFIED_AUTHENTIC"
+            : report.status === "MISMATCH"
+              ? "VERIFIED_TAMPERED"
+              : report.status === "ORIGINAL_NOT_FOUND"
+                ? "UNVERIFIED"
+                : "SUSPICIOUS")
+        }
+        authenticityScore={report.authenticityAssessment?.authenticityScore ?? null}
+        riskScore={report.authenticityAssessment?.riskScore ?? null}
+        studentName={
+          typeof report.uploadedDocument?.extraction.student_name.value === "string"
+            ? report.uploadedDocument.extraction.student_name.value
+            : null
+        }
+        certificateTitle={report.originalRecord?.certificateType ?? null}
+        institutionName={
+          report.originalRecord?.institutionName ??
+          (typeof report.uploadedDocument?.extraction.institution_name.value === "string"
+            ? report.uploadedDocument.extraction.institution_name.value
+            : null)
+        }
+        reportJson={report as unknown as Record<string, unknown>}
+      />
 
       <p className="text-xs leading-relaxed text-[#8993B4]">
         {report.disclaimer} Processed in {report.audit.processingMs} ms

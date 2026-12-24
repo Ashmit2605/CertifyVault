@@ -43,6 +43,10 @@ import {
   getIssuerIssues,
   patchIssuerIssueStatus,
 } from "../controllers/issues.controller.js";
+import {
+  getIssuerVerifierAlerts,
+  patchIssuerVerifierAlertStatus,
+} from "../controllers/verification-report.controller.js";
 
 const router = Router();
 
@@ -50,6 +54,8 @@ router.use(authMiddleware, requireRole("issuer"));
 router.get("/dashboard/stats", getIssuerStats);
 router.get("/analytics", getAnalytics);
 router.get("/audit-logs", getIssuerAuditLogs);
+router.get("/verifier-alerts", getIssuerVerifierAlerts);
+router.patch("/verifier-alerts/:reportId/status", patchIssuerVerifierAlertStatus);
 router.get("/issues", getIssuerIssues);
 router.get("/issues/:issueId", getIssuerIssue);
 router.patch("/issues/:issueId/status", patchIssuerIssueStatus);

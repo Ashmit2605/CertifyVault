@@ -552,3 +552,222 @@ export async function fetchOriginalCertificatePdfBlob(
   return response.blob();
 }
 
+export type ReportRecipient = "none" | "holder" | "issuer" | "both";
+export type IssuerAlertStatus = "open" | "reviewed" | "resolved";
+
+export interface SavedVerificationReportSummary {
+  id: number;
+  reportRef: string;
+  certificateId: string | null;
+  verificationMode: "ocr_document" | "reference_lookup" | "qr_signed";
+  status: string;
+  uiStatus: "verified" | "review" | "failed";
+  overallOutcome: string;
+  authenticityScore: number | null;
+  riskScore: number | null;
+  studentName: string | null;
+  certificateTitle: string | null;
+  institutionName: string | null;
+  verifierNote: string | null;
+  sentTo: ReportRecipient;
+  sentToHolderAt: string | null;
+  sentToIssuerAt: string | null;
+  issuerStatus: IssuerAlertStatus;
+  isSaved: boolean;
+  createdAt: string;
+  verifierName?: string;
+  verifierEmail?: string;
+}
+
+export interface SavedVerificationReportDetail extends SavedVerificationReportSummary {
+  verifierName: string;
+  verifierEmail: string;
+  reportJson: Record<string, unknown>;
+}
+
+export interface VerifierDashboardResponse {
+  stats: {
+    total: number;
+    verified: number;
+    review: number;
+    failed: number;
+  };
+  activity: Array<{ day: string; count: number }>;
+  recent: SavedVerificationReportSummary[];
+}
+
+export async function saveVerificationReportApi(
+  token: string,
+  payload: {
+    verificationMode: "ocr_document" | "reference_lookup" | "qr_signed";
+    certificateId?: string | null;
+    status: string;
+    overallOutcome: string;
+    authenticityScore?: number | null;
+    riskScore?: number | null;
+    studentName?: string | null;
+    certificateTitle?: string | null;
+    institutionName?: string | null;
+    verifierNote?: string | null;
+    reportJson: Record<string, unknown>;
+    sendTo: ReportRecipient;
+    isSaved?: boolean;
+  },
+): Promise<{
+  report: SavedVerificationReportSummary;
+  delivery: { issuerLinked: boolean; holderLinked: boolean };
+}> {
+  const response = await fetch(`${apiBaseUrl}/verification/reports`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) {
+    throw new Error(
+      await readErrorMessage(response, "Could not save and send the verification report."),
+    );
+  }
+  const body = (await response.json()) as {
+    data: {
+      report: SavedVerificationReportSummary;
+      delivery: { issuerLinked: boolean; holderLinked: boolean };
+    };
+  };
+  return body.data;
+}
+
+export async function listVerifierReportsApi(
+  token: string,
+  options?: {
+    search?: string;
+    status?: string;
+    savedOnly?: boolean;
+    page?: number;
+    pageSize?: number;
+  },
+): Promise<{
+  reports: SavedVerificationReportSummary[];
+  pagination: { page: number; pageSize: number; total: number };
+}> {
+  const params = new URLSearchParams();
+  if (options?.search) params.set("search", options.search);
+  if (options?.status && options.status !== "all") params.set("status", options.status);
+  if (options?.savedOnly) params.set("savedOnly", "true");
+  if (options?.page) params.set("page", String(options.page));
+  if (options?.pageSize) params.set("pageSize", String(options.pageSize));
+  const qs = params.toString();
+  const response = await fetch(`${apiBaseUrl}/verification/reports${qs ? `?${qs}` : ""}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!response.ok) {
+    throw new Error(await readErrorMessage(response, "Could not load verification reports."));
+  }
+  const body = (await response.json()) as {
+    data: {
+      reports: SavedVerificationReportSummary[];
+      pagination: { page: number; pageSize: number; total: number };
+    };
+  };
+  return body.data;
+}
+
+export async function getVerifierDashboardApi(
+  token: string,
+): Promise<VerifierDashboardResponse> {
+  const response = await fetch(`${apiBaseUrl}/verification/reports/dashboard`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!response.ok) {
+    throw new Error(await readErrorMessage(response, "Could not load verifier dashboard."));
+  }
+  const body = (await response.json()) as { data: VerifierDashboardResponse };
+  return body.data;
+}
+
+export async function toggleSaveReportApi(
+  token: string,
+  reportId: number,
+  isSaved: boolean,
+): Promise<SavedVerificationReportSummary> {
+  const response = await fetch(`${apiBaseUrl}/verification/reports/${reportId}/save`, {
+    method: "PATCH",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ isSaved }),
+  });
+  if (!response.ok) {
+    throw new Error(await readErrorMessage(response, "Could not update saved state."));
+  }
+  const body = (await response.json()) as { data: { report: SavedVerificationReportSummary } };
+  return body.data.report;
+}
+
+export async function getVerificationReportDetailApi(
+  token: string,
+  reportId: number,
+): Promise<SavedVerificationReportDetail> {
+  const response = await fetch(`${apiBaseUrl}/verification/reports/${reportId}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!response.ok) {
+    throw new Error(await readErrorMessage(response, "Could not load report details."));
+  }
+  const body = (await response.json()) as { data: { report: SavedVerificationReportDetail } };
+  return body.data.report;
+}
+
+export async function listIssuerVerifierAlertsApi(
+  token: string,
+): Promise<SavedVerificationReportSummary[]> {
+  const response = await fetch(`${apiBaseUrl}/issuer/verifier-alerts`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!response.ok) {
+    throw new Error(await readErrorMessage(response, "Could not load verifier alerts."));
+  }
+  const body = (await response.json()) as {
+    data: { alerts: SavedVerificationReportSummary[] };
+  };
+  return body.data.alerts;
+}
+
+export async function updateIssuerVerifierAlertStatusApi(
+  token: string,
+  reportId: number,
+  issuerStatus: IssuerAlertStatus,
+): Promise<SavedVerificationReportSummary> {
+  const response = await fetch(`${apiBaseUrl}/issuer/verifier-alerts/${reportId}/status`, {
+    method: "PATCH",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ issuerStatus }),
+  });
+  if (!response.ok) {
+    throw new Error(await readErrorMessage(response, "Could not update alert status."));
+  }
+  const body = (await response.json()) as { data: { report: SavedVerificationReportSummary } };
+  return body.data.report;
+}
+
+export async function listHolderVerificationReportsApi(
+  token: string,
+): Promise<SavedVerificationReportSummary[]> {
+  const response = await fetch(`${apiBaseUrl}/holder/verification-reports`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!response.ok) {
+    throw new Error(await readErrorMessage(response, "Could not load verification reports."));
+  }
+  const body = (await response.json()) as {
+    data: { reports: SavedVerificationReportSummary[] };
+  };
+  return body.data.reports;
+}
+

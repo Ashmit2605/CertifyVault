@@ -16,6 +16,13 @@ import {
   verifyUploadedDocument,
   viewOriginalCertificatePdf,
 } from "../controllers/verification.controller.js";
+import {
+  getSingleVerificationReport,
+  getVerifierDashboard,
+  getVerifierReports,
+  patchSaveVerificationReport,
+  postSaveVerificationReport,
+} from "../controllers/verification-report.controller.js";
 import { authMiddleware } from "../middleware/auth.middleware.js";
 import { requireRole } from "../middleware/requireRole.middleware.js";
 
@@ -149,6 +156,37 @@ router.get(
   authMiddleware,
   requireRole("verifier", "admin"),
   downloadBulkVerificationPdf,
+);
+
+// Saved & shared verification reports (history, dashboard, saved, send to holder/issuer)
+router.get(
+  "/reports/dashboard",
+  authMiddleware,
+  requireRole("verifier", "issuer", "admin"),
+  getVerifierDashboard,
+);
+router.get(
+  "/reports",
+  authMiddleware,
+  requireRole("verifier", "issuer", "admin"),
+  getVerifierReports,
+);
+router.post(
+  "/reports",
+  authMiddleware,
+  requireRole("verifier", "issuer", "admin"),
+  postSaveVerificationReport,
+);
+router.get(
+  "/reports/:reportId",
+  authMiddleware,
+  getSingleVerificationReport,
+);
+router.patch(
+  "/reports/:reportId/save",
+  authMiddleware,
+  requireRole("verifier", "issuer", "admin"),
+  patchSaveVerificationReport,
 );
 
 // Authenticated verifier reference check (no OCR) & inline original PDF view

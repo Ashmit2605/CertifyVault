@@ -31,11 +31,13 @@ import {
   startPasskeyAuthentication,
   startPasskeyRegistration,
 } from "../controllers/passkey.controller.js";
+import { getHolderVerifierReports } from "../controllers/verification-report.controller.js";
 
 const router = Router();
 router.use(authMiddleware, requireRole("holder"));
 
 router.get("/credentials", holderCredentials);
+router.get("/verification-reports", getHolderVerifierReports);
 router.get("/credential-invitations", holderInvitations);
 router.get("/certificate-discovery", holderDiscoverableCertificates);
 router.get("/certificate-discovery/institutions", activeIssuerInstitutionsController);

@@ -716,3 +716,42 @@ export const certificateAuditLogs = pgTable("certificate_audit_logs", {
     table.createdAt,
   ),
 ]);
+
+export const verificationReports = pgTable("verification_reports", {
+  id: serial("id").primaryKey(),
+  reportRef: varchar("report_ref", { length: 32 }).notNull().unique(),
+  verifierId: integer("verifier_id")
+    .notNull()
+    .references(() => users.id),
+  certificateRowId: integer("certificate_row_id").references(() => certificates.id),
+  certificateId: varchar("certificate_id", { length: 100 }),
+  issuerId: integer("issuer_id").references(() => users.id),
+  holderId: integer("holder_id").references(() => users.id),
+  verificationMode: varchar("verification_mode", { length: 24 }).notNull(),
+  status: varchar("status", { length: 40 }).notNull(),
+  overallOutcome: varchar("overall_outcome", { length: 32 }).notNull(),
+  authenticityScore: integer("authenticity_score"),
+  riskScore: integer("risk_score"),
+  studentName: varchar("student_name", { length: 255 }),
+  certificateTitle: varchar("certificate_title", { length: 255 }),
+  institutionName: varchar("institution_name", { length: 255 }),
+  verifierNote: text("verifier_note"),
+  reportJson: jsonb("report_json").$type<Record<string, unknown>>().notNull(),
+  sentTo: varchar("sent_to", { length: 16 }).notNull().default("none"),
+  sentToHolderAt: timestamp("sent_to_holder_at", { withTimezone: true }),
+  sentToIssuerAt: timestamp("sent_to_issuer_at", { withTimezone: true }),
+  issuerStatus: varchar("issuer_status", { length: 24 }).notNull().default("open"),
+  isSaved: boolean("is_saved").notNull().default(false),
+  createdAt: timestamp("created_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+}, (table) => [
+  index("verification_reports_verifier_created_idx").on(table.verifierId, table.createdAt),
+  index("verification_reports_verifier_saved_idx").on(table.verifierId, table.isSaved),
+  index("verification_reports_issuer_sent_idx").on(table.issuerId, table.sentToIssuerAt),
+  index("verification_reports_holder_sent_idx").on(table.holderId, table.sentToHolderAt),
+  index("verification_reports_certificate_idx").on(table.certificateRowId),
+]);

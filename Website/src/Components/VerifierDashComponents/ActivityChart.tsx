@@ -5,17 +5,18 @@ interface Props {
 }
 
 export default function ActivityChart({ data }: Props) {
-  const max = Math.max(...data.map(d => d.count))
+  const max = Math.max(1, ...data.map(d => d.count))
+  const total = data.reduce((sum, d) => sum + d.count, 0)
 
   return (
     <div className="p-5 rounded-3xl border" style={{ background: 'white', borderColor: 'var(--bg-4)' }}>
       <div className="flex items-center justify-between mb-5">
         <div>
           <p className="font-bold text-sm" style={{ color: 'var(--navy)' }}>Verification Activity</p>
-          <p className="text-xs mt-0.5" style={{ color: 'var(--navy)', opacity: 0.45 }}>This week</p>
+          <p className="text-xs mt-0.5" style={{ color: 'var(--navy)', opacity: 0.45 }}>Last 7 days</p>
         </div>
         <span className="text-xs font-semibold px-2.5 py-1 rounded-full" style={{ background: 'var(--light-blue)', color: 'var(--blue)' }}>
-          106 total
+          {total} total
         </span>
       </div>
 

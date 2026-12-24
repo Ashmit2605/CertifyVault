@@ -4,22 +4,38 @@ import {
   ShieldAlert, AlertTriangle, ShieldCheck, Link as LinkIcon,
   FileWarning, ShieldOff, RefreshCw, Loader2, Search,
   Ban, Activity, ChevronLeft, ChevronRight,
-  ArrowUpRight, ExternalLink,
+  ArrowUpRight, ExternalLink, Eye,
   Clock3, CheckCircle2, XCircle, X,
 } from "lucide-react";
 import { Link } from "react-router-dom";
 import { listCertificates, type CertificateRecord } from "../../../utils/certificateApi";
+import DetailedReportModal from "../../VerifierDashComponents/DetailedReportModal";
+import {
+  getVerificationReportDetailApi,
+  listIssuerVerifierAlertsApi,
+  updateIssuerVerifierAlertStatusApi,
+  type IssuerAlertStatus,
+  type SavedVerificationReportDetail,
+  type SavedVerificationReportSummary,
+} from "../../../utils/documentVerificationApi";
 
 /* ── types ── */
 type RiskLevel = "High" | "Medium" | "Low";
 type AlertStatus = "Needs Review" | "Resolved";
-type FlagKind = "blockchain" | "revoked" | "failed" | "warning";
+type FlagKind = "blockchain" | "revoked" | "failed" | "warning" | "verifier";
 
 
 interface FraudFlag { kind: FlagKind; text: string }
 
 interface FraudAlert {
   id: string;
+  source: "system" | "verifier";
+  reportId?: number;
+  reportRef?: string;
+  verifierName?: string;
+  verifierNote?: string | null;
+  overallOutcome?: string;
+  issuerStatus?: IssuerAlertStatus;
   certificateId: string;
   studentName: string;
   title: string;
@@ -72,7 +88,8 @@ function toAlert(cert: CertificateRecord): FraudAlert {
   const status: AlertStatus =
     cert.status === "revoked" && cert.revocationStatus === "confirmed" ? "Resolved" : "Needs Review";
   return {
-    id: String(cert.id),
+    id: `cert:${cert.id}`,
+    source: "system",
     certificateId: cert.certificateId,
     studentName: cert.studentName,
     title: cert.title,
@@ -88,6 +105,53 @@ function toAlert(cert: CertificateRecord): FraudAlert {
     blockchainTxHash: cert.blockchainTxHash,
     blockchainNetwork: typeof (cert as any).blockchainNetwork === "string" ? (cert as any).blockchainNetwork : null,
     blockchainBlockNumber: typeof (cert as any).blockchainBlockNumber === "string" ? (cert as any).blockchainBlockNumber : null,
+  };
+}
+
+function verifierReportToAlert(report: SavedVerificationReportSummary): FraudAlert {
+  const risk =
+    typeof report.riskScore === "number"
+      ? report.riskScore
+      : report.overallOutcome === "VERIFIED_TAMPERED"
+        ? 85
+        : report.overallOutcome === "VERIFIED_AUTHENTIC"
+          ? 0
+          : 50;
+  const riskLevel: RiskLevel = risk >= 65 ? "High" : risk >= 35 ? "Medium" : "Low";
+  const status: AlertStatus = report.issuerStatus === "resolved" ? "Resolved" : "Needs Review";
+  const flags: FraudFlag[] = [
+    {
+      kind: "verifier",
+      text: report.overallOutcome.replaceAll("_", " "),
+    },
+  ];
+  if (report.verifierNote?.trim()) {
+    flags.push({ kind: "warning", text: report.verifierNote.trim() });
+  }
+  return {
+    id: `report:${report.id}`,
+    source: "verifier",
+    reportId: report.id,
+    reportRef: report.reportRef,
+    verifierName: report.verifierName ?? "Verifier",
+    verifierNote: report.verifierNote,
+    overallOutcome: report.overallOutcome,
+    issuerStatus: report.issuerStatus,
+    certificateId: report.certificateId ?? report.reportRef,
+    studentName: report.studentName ?? "Unknown holder",
+    title: report.certificateTitle ?? "Verifier-submitted report",
+    course: report.verifierName ? `Sent by ${report.verifierName}` : "Verifier report",
+    risk,
+    riskLevel,
+    status,
+    flags,
+    issuedAt: report.sentToIssuerAt ?? report.createdAt,
+    registrationStatus: "confirmed",
+    revocationStatus: "not_submitted",
+    revocationReason: null,
+    blockchainTxHash: null,
+    blockchainNetwork: null,
+    blockchainBlockNumber: null,
   };
 }
 
@@ -128,6 +192,7 @@ function FlagIcon({ kind }: { kind: FlagKind }) {
   if (kind === "blockchain") return <LinkIcon size={12} className="shrink-0 text-rose-500" />;
   if (kind === "revoked") return <ShieldOff size={12} className="shrink-0 text-rose-500" />;
   if (kind === "failed") return <Ban size={12} className="shrink-0 text-amber-500" />;
+  if (kind === "verifier") return <ShieldAlert size={12} className="shrink-0 text-brand" />;
   return <FileWarning size={12} className="shrink-0 text-amber-500" />;
 }
 
@@ -426,7 +491,19 @@ function AlertDetail({ alert, onClose, onPrev, onNext, hasPrev, hasNext }: {
 }
 
 /* ── table row ── */
-function TableRow({ alert, selected, onClick }: { alert: FraudAlert; selected: boolean; onClick: () => void }) {
+function TableRow({
+  alert,
+  selected,
+  onClick,
+  onStatusChange,
+  onViewReport,
+}: {
+  alert: FraudAlert;
+  selected: boolean;
+  onClick: () => void;
+  onStatusChange?: (reportId: number, status: IssuerAlertStatus) => void;
+  onViewReport?: (reportId: number) => void;
+}) {
   return (
     <tr
       onClick={onClick}
@@ -435,10 +512,22 @@ function TableRow({ alert, selected, onClick }: { alert: FraudAlert; selected: b
       }`}
     >
       <td className="px-5 py-3">
-        <p className="font-semibold text-navy text-sm leading-tight">{alert.studentName}</p>
-        <p className="text-xs text-slate-500 mt-0.5 truncate max-w-[180px]">{alert.title}</p>
+        <div className="flex items-center gap-1.5">
+          <p className="font-semibold text-navy text-sm leading-tight">{alert.studentName}</p>
+          {alert.source === "verifier" && (
+            <span className="rounded-full bg-[#EAF1FF] px-2 py-0.5 text-[9px] font-bold uppercase tracking-wide text-brand">
+              Verifier
+            </span>
+          )}
+        </div>
+        <p className="text-xs text-slate-500 mt-0.5 truncate max-w-[190px]">{alert.title}</p>
       </td>
-      <td className="px-5 py-3 font-mono text-xs text-slate-600 whitespace-nowrap">{alert.certificateId}</td>
+      <td className="px-5 py-3">
+        <p className="font-mono text-xs text-slate-600 whitespace-nowrap">{alert.certificateId}</p>
+        {alert.reportRef && (
+          <p className="font-mono text-[10px] text-slate-400 whitespace-nowrap">{alert.reportRef}</p>
+        )}
+      </td>
       <td className="px-5 py-3 text-xs text-slate-500 whitespace-nowrap">{alert.course}</td>
       <td className="px-5 py-3">
         <span className={`rounded-full border px-2.5 py-0.5 text-[10px] font-bold whitespace-nowrap ${riskBg(alert.riskLevel)}`}>
@@ -458,7 +547,7 @@ function TableRow({ alert, selected, onClick }: { alert: FraudAlert; selected: b
           {alert.flags.slice(0, 2).map((f, i) => (
             <span key={i} className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-600 whitespace-nowrap">
               <FlagIcon kind={f.kind} />
-              {f.text.length > 20 ? f.text.slice(0, 20) + "…" : f.text}
+              {f.text.length > 22 ? f.text.slice(0, 22) + "…" : f.text}
             </span>
           ))}
           {alert.flags.length > 2 && (
@@ -470,58 +559,44 @@ function TableRow({ alert, selected, onClick }: { alert: FraudAlert; selected: b
         </div>
       </td>
       <td className="px-5 py-3 text-xs text-slate-500 whitespace-nowrap">{fmtDate(alert.issuedAt)}</td>
-      <td className="px-5 py-3">
-        <span className={`rounded-full border px-2.5 py-0.5 text-[10px] font-bold whitespace-nowrap ${
-          alert.status === "Resolved"
-            ? "bg-emerald-50 text-emerald-700 border-emerald-100"
-            : "bg-amber-50 text-amber-700 border-amber-100"
-        }`}>
-          {alert.status}
-        </span>
+      <td className="px-5 py-3" onClick={(e) => { if (alert.source === "verifier") e.stopPropagation(); }}>
+        {alert.source === "verifier" && alert.reportId && onStatusChange ? (
+          <select
+            value={alert.issuerStatus ?? "open"}
+            onChange={(e) => onStatusChange(alert.reportId!, e.target.value as IssuerAlertStatus)}
+            className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-navy outline-none focus:border-brand"
+          >
+            <option value="open">Open</option>
+            <option value="reviewed">Reviewed</option>
+            <option value="resolved">Resolved</option>
+          </select>
+        ) : (
+          <span className={`rounded-full border px-2.5 py-0.5 text-[10px] font-bold whitespace-nowrap ${
+            alert.status === "Resolved"
+              ? "bg-emerald-50 text-emerald-700 border-emerald-100"
+              : "bg-amber-50 text-amber-700 border-amber-100"
+          }`}>
+            {alert.status}
+          </span>
+        )}
+      </td>
+      <td className="px-5 py-3 text-right">
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            if (alert.source === "verifier" && alert.reportId && onViewReport) {
+              onViewReport(alert.reportId);
+            } else {
+              onClick();
+            }
+          }}
+          className="inline-flex items-center gap-1 rounded-lg bg-[#EAF1FF] px-2.5 py-1.5 text-[11px] font-bold text-brand hover:bg-blue-100"
+        >
+          <Eye size={13} /> View
+        </button>
       </td>
     </tr>
-  );
-}
-
-/* ── split list row ── */
-function SplitRow({ alert, selected, onClick }: { alert: FraudAlert; selected: boolean; onClick: () => void }) {
-  return (
-    <button type="button" onClick={onClick}
-      className={`w-full border-t border-slate-100 px-4 py-3.5 text-left transition-colors ${
-        selected ? "bg-[#EAF1FF]/60 shadow-[inset_3px_0_0_#0050F5]" : "hover:bg-slate-50/80"
-      }`}>
-      <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0">
-          <p className="truncate text-sm font-bold text-navy">{alert.studentName}</p>
-          <p className="mt-0.5 truncate text-xs text-slate-500">{alert.title}</p>
-        </div>
-        <span className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-bold ${riskBg(alert.riskLevel)}`}>
-          {alert.riskLevel}
-        </span>
-      </div>
-      <div className="mt-2 flex items-center justify-between gap-2 text-[11px] text-slate-400">
-        <span className="truncate font-mono font-medium text-slate-500">{alert.certificateId}</span>
-        <span className="shrink-0 font-semibold tabular-nums">{alert.risk}/100</span>
-      </div>
-      <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
-        <div className={`h-full rounded-full ${riskBar(alert.riskLevel)}`} style={{ width: `${alert.risk}%` }} />
-      </div>
-      {alert.flags.length > 0 && (
-        <div className="mt-2 flex flex-wrap gap-1">
-          {alert.flags.slice(0, 2).map((f, i) => (
-            <span key={i} className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-600">
-              <FlagIcon kind={f.kind} />
-              {f.text.length > 26 ? f.text.slice(0, 26) + "…" : f.text}
-            </span>
-          ))}
-          {alert.flags.length > 2 && (
-            <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-500">
-              +{alert.flags.length - 2}
-            </span>
-          )}
-        </div>
-      )}
-    </button>
   );
 }
 
@@ -539,6 +614,8 @@ export default function FraudAlerts() {
   const [page, setPage] = useState(1);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
+  const [reportDetail, setReportDetail] = useState<SavedVerificationReportDetail | null>(null);
+  const [reportDetailLoading, setReportDetailLoading] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -546,27 +623,64 @@ export default function FraudAlerts() {
     try {
       const token = await getToken();
       if (!token) throw new Error("Your secure session is unavailable.");
-      const [failed, revoked, pending] = await Promise.all([
+      const [failed, revoked, pending, incomingReports] = await Promise.all([
         listCertificates(token, { search: "", status: "registration_failed", page: 1, pageSize: 500 }),
         listCertificates(token, { search: "", status: "revoked", page: 1, pageSize: 500 }),
         listCertificates(token, { search: "", status: "revocation_pending", page: 1, pageSize: 500 }),
+        listIssuerVerifierAlertsApi(token).catch(() => [] as SavedVerificationReportSummary[]),
       ]);
       const seen = new Set<string>();
-      const all: CertificateRecord[] = [];
+      const certAlerts: FraudAlert[] = [];
       for (const cert of [...failed.certificates, ...revoked.certificates, ...pending.certificates]) {
         if (!seen.has(cert.certificateId) && isFlagged(cert)) {
           seen.add(cert.certificateId);
-          all.push(cert);
+          certAlerts.push(toAlert(cert));
         }
       }
-      const sorted = all.map(toAlert).sort((a, b) => b.risk - a.risk);
-      setAlerts(sorted);
+      const reportAlerts = incomingReports.map(verifierReportToAlert);
+      const merged = [...reportAlerts, ...certAlerts].sort((a, b) => b.risk - a.risk);
+      setAlerts(merged);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not load fraud alerts.");
     } finally {
       setLoading(false);
     }
   }, [getToken]);
+
+  const changeVerifierAlertStatus = async (reportId: number, status: IssuerAlertStatus) => {
+    try {
+      const token = await getToken();
+      if (!token) return;
+      const updated = await updateIssuerVerifierAlertStatusApi(token, reportId, status);
+      setAlerts((prev) =>
+        prev.map((item) =>
+          item.source === "verifier" && item.reportId === reportId
+            ? {
+                ...item,
+                issuerStatus: updated.issuerStatus,
+                status: updated.issuerStatus === "resolved" ? "Resolved" : "Needs Review",
+              }
+            : item,
+        ),
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not update verifier alert status.");
+    }
+  };
+
+  const openReportDetail = async (reportId: number) => {
+    setReportDetailLoading(true);
+    setReportDetail(null);
+    try {
+      const token = await getToken();
+      if (!token) return;
+      setReportDetail(await getVerificationReportDetailApi(token, reportId));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not load detailed verification report.");
+    } finally {
+      setReportDetailLoading(false);
+    }
+  };
 
   useEffect(() => {
     const t = window.setTimeout(() => void load(), 0);
@@ -584,6 +698,9 @@ export default function FraudAlerts() {
         a.riskLevel === "Low";
       const matchesSearch = !q ||
         a.certificateId.toLowerCase().includes(q) ||
+        (a.reportRef?.toLowerCase().includes(q) ?? false) ||
+        (a.verifierName?.toLowerCase().includes(q) ?? false) ||
+        (a.verifierNote?.toLowerCase().includes(q) ?? false) ||
         a.studentName.toLowerCase().includes(q) ||
         a.title.toLowerCase().includes(q) ||
         a.course.toLowerCase().includes(q);
@@ -605,7 +722,15 @@ export default function FraudAlerts() {
   }), [alerts]);
 
   function handleTabClick(t: Tab) { setTab(t); setPage(1); }
-  function handleSelectAlert(id: string) { setSelectedId(id); setModalOpen(true); }
+  function handleSelectAlert(id: string) {
+    const target = alerts.find((a) => a.id === id);
+    if (target?.source === "verifier" && target.reportId) {
+      void openReportDetail(target.reportId);
+      return;
+    }
+    setSelectedId(id);
+    setModalOpen(true);
+  }
 
   const selectedIndex = filtered.findIndex((a) => a.id === selectedId);
   function handlePrev() {
@@ -719,13 +844,21 @@ export default function FraudAlerts() {
                   <th className="px-5 py-3 text-xs font-semibold text-navy">Risk Level</th>
                   <th className="px-5 py-3 text-xs font-semibold text-navy">Score</th>
                   <th className="px-5 py-3 text-xs font-semibold text-navy">Flags</th>
-                  <th className="px-5 py-3 text-xs font-semibold text-navy">Issued</th>
+                  <th className="px-5 py-3 text-xs font-semibold text-navy">Date</th>
                   <th className="px-5 py-3 text-xs font-semibold text-navy">Status</th>
+                  <th className="px-5 py-3 text-xs font-semibold text-navy text-right">Action</th>
                 </tr>
               </thead>
               <tbody>
                 {visible.map((a) => (
-                  <TableRow key={a.id} alert={a} selected={selectedId === a.id} onClick={() => handleSelectAlert(a.id)} />
+                  <TableRow
+                    key={a.id}
+                    alert={a}
+                    selected={selectedId === a.id}
+                    onClick={() => handleSelectAlert(a.id)}
+                    onStatusChange={(reportId, status) => void changeVerifierAlertStatus(reportId, status)}
+                    onViewReport={(reportId) => void openReportDetail(reportId)}
+                  />
                 ))}
               </tbody>
             </table>
@@ -734,8 +867,8 @@ export default function FraudAlerts() {
         {renderPagination()}
       </div>
 
-      {/* modal */}
-      {modalOpen && selectedAlert && (
+      {/* modal for system certificate alerts */}
+      {modalOpen && selectedAlert && selectedAlert.source === "system" && (
         <AlertModal
           alert={selectedAlert}
           onClose={() => { setModalOpen(false); setSelectedId(null); }}
@@ -746,8 +879,18 @@ export default function FraudAlerts() {
         />
       )}
 
+      {/* detailed report modal for verifier-submitted reports */}
+      <DetailedReportModal
+        detail={reportDetail}
+        loading={reportDetailLoading}
+        onClose={() => {
+          setReportDetail(null);
+          setReportDetailLoading(false);
+        }}
+      />
+
       <p className="text-center text-xs text-slate-400">
-        Alerts are derived from blockchain registration failures, revocations, and integrity anomalies in your issued certificates.
+        Unified view of blockchain registration failures, revocations, integrity anomalies, and verification reports sent by verifiers.
       </p>
     </div>
   );

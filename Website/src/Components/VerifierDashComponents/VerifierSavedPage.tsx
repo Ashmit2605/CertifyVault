@@ -1,107 +1,92 @@
-import { useEffect, useMemo, useState } from "react";
-import { Bookmark, BookmarkCheck, Search } from "lucide-react";
-import type { VerificationHistoryItem } from "../../types/verifier";
-import { MOCK_HISTORY } from "../../data/verifierMockData";
+import { useCallback, useEffect, useState } from "react";
+import { useAuth } from "@clerk/clerk-react";
+import { Bookmark, BookmarkCheck, Loader2, RefreshCw, Search } from "lucide-react";
+import {
+  listVerifierReportsApi,
+  toggleSaveReportApi,
+  type SavedVerificationReportSummary,
+} from "../../utils/documentVerificationApi";
 
-const STORAGE_KEY = "certifyvault:verifier:saved";
-
-function SavedRecord({ item, onRemove }: { item: VerificationHistoryItem; onRemove: () => void }) {
-  const statusColor =
-    item.status === "verified" ? "#16A34A" :
-    item.status === "review" ? "#D97706" :
-    item.status === "failed" ? "#DC2626" : "#0050F5";
-
-  return (
-    <article className="flex flex-wrap items-center gap-4 rounded-2xl border border-[#E2E6F0] bg-white p-4">
-      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#F0F2F8] text-brand">
-        <BookmarkCheck size={18} />
-      </div>
-      <div className="min-w-0 flex-1">
-        <h3 className="truncate text-sm font-bold text-navy">{item.certificateType}</h3>
-        <p className="mt-1 truncate font-mono text-xs text-[#6B7BA6]">{item.certificateId}</p>
-        <p className="mt-1 truncate text-xs text-[#6B7BA6]">{item.holderName} · {item.institution}</p>
-      </div>
-      <div className="flex items-center gap-3">
-        <span className="rounded-full px-2.5 py-1 text-xs font-bold capitalize" style={{ color: statusColor, background: `${statusColor}14` }}>
-          {item.status}
-        </span>
-        <button
-          type="button"
-          onClick={onRemove}
-          aria-label={`Remove ${item.certificateId} from saved`}
-          className="rounded-lg px-3 py-2 text-xs font-bold text-[#6B7BA6] transition-colors hover:bg-rose-50 hover:text-rose-600"
-        >
-          Remove
-        </button>
-      </div>
-    </article>
-  );
+function statusBadgeClasses(uiStatus: SavedVerificationReportSummary["uiStatus"]): string {
+  if (uiStatus === "verified") return "bg-emerald-50 text-emerald-700 border-emerald-200";
+  if (uiStatus === "failed") return "bg-rose-50 text-rose-700 border-rose-200";
+  return "bg-amber-50 text-amber-800 border-amber-200";
 }
 
 export default function VerifierSavedPage() {
-  const [savedIds, setSavedIds] = useState<string[]>([]);
+  const { getToken } = useAuth();
+  const [reports, setReports] = useState<SavedVerificationReportSummary[]>([]);
   const [search, setSearch] = useState("");
-  const [storageReady, setStorageReady] = useState(false);
-  const [storageError, setStorageError] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError("");
+    try {
+      const token = await getToken();
+      if (!token) throw new Error("Your session expired. Please sign in again.");
+      const data = await listVerifierReportsApi(token, { pageSize: 100 });
+      setReports(data.reports);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not load saved verification reports.");
+    } finally {
+      setLoading(false);
+    }
+  }, [getToken]);
 
   useEffect(() => {
-    try {
-      const stored = localStorage.getItem(STORAGE_KEY);
-      if (stored) {
-        const parsed: unknown = JSON.parse(stored);
-        if (!Array.isArray(parsed) || !parsed.every((id) => typeof id === "string")) {
-          throw new Error("Saved certificate data has an invalid format.");
-        }
-        setSavedIds(parsed);
-      }
-      setStorageReady(true);
-    } catch (error) {
-      setStorageError(error instanceof Error ? error.message : "Could not load saved certificates.");
-      setStorageReady(true);
-    }
-  }, []);
+    void load();
+  }, [load]);
 
-  const savedRecords = useMemo(
-    () => MOCK_HISTORY.filter((item) => savedIds.includes(item.id)),
-    [savedIds],
-  );
-  const availableRecords = useMemo(
-    () => MOCK_HISTORY.filter((item) => !savedIds.includes(item.id)),
-    [savedIds],
-  );
-  const filteredSaved = savedRecords.filter((item) =>
-    `${item.certificateId} ${item.certificateType} ${item.holderName} ${item.institution}`
-      .toLowerCase()
-      .includes(search.toLowerCase()),
-  );
-
-  const updateSaved = (id: string, shouldSave: boolean) => {
-    const next = shouldSave
-      ? [...savedIds, id]
-      : savedIds.filter((savedId) => savedId !== id);
+  const updateSaved = async (reportId: number, shouldSave: boolean) => {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-      setSavedIds(next);
-      setStorageError("");
-    } catch (error) {
-      setStorageError(error instanceof Error ? error.message : "Could not update saved certificates.");
+      const token = await getToken();
+      if (!token) return;
+      const updated = await toggleSaveReportApi(token, reportId, shouldSave);
+      setReports((prev) => prev.map((r) => (r.id === reportId ? updated : r)));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not update saved state.");
     }
   };
 
+  const q = search.trim().toLowerCase();
+  const savedRecords = reports.filter((r) => r.isSaved);
+  const availableRecords = reports.filter((r) => !r.isSaved);
+  const filteredSaved = savedRecords.filter((item) =>
+    !q ||
+    `${item.reportRef} ${item.certificateId ?? ""} ${item.certificateTitle ?? ""} ${item.studentName ?? ""} ${item.institutionName ?? ""}`
+      .toLowerCase()
+      .includes(q),
+  );
+
   return (
     <div className="space-y-6">
-      <header>
-        <div className="mb-2 flex items-center gap-2 text-brand">
-          <Bookmark size={18} />
-          <span className="text-xs font-bold uppercase tracking-[0.16em]">Saved</span>
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <div className="mb-2 flex items-center gap-2 text-brand">
+            <Bookmark size={18} />
+            <span className="text-xs font-bold uppercase tracking-[0.16em]">Saved</span>
+          </div>
+          <h1 className="text-2xl font-extrabold text-navy">Saved certificates</h1>
+          <p className="mt-1 text-sm text-[#6B7BA6]">
+            Bookmarked verification reports stored in your CertifyVault account.
+          </p>
         </div>
-        <h1 className="text-2xl font-extrabold text-navy">Saved certificates</h1>
-        <p className="mt-1 text-sm text-[#6B7BA6]">Keep useful verification records easy to find.</p>
+        <button
+          type="button"
+          onClick={() => void load()}
+          disabled={loading}
+          className="inline-flex items-center gap-2 rounded-xl border border-[#DCE3F0] bg-white px-3.5 py-2 text-xs font-bold text-navy hover:bg-[#F5F8FF]"
+        >
+          <RefreshCw size={14} className={loading ? "animate-spin" : ""} />
+          Refresh
+        </button>
       </header>
 
-      {storageError && (
+      {error && (
         <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
-          {storageError}
+          {error}
         </p>
       )}
 
@@ -124,52 +109,97 @@ export default function VerifierSavedPage() {
             </label>
           )}
         </div>
-        {!storageReady ? (
-          <p className="py-8 text-center text-sm text-[#6B7BA6]">Loading saved certificates…</p>
+        {loading ? (
+          <div className="flex justify-center py-10">
+            <Loader2 className="h-6 w-6 animate-spin text-brand" />
+          </div>
         ) : filteredSaved.length ? (
           <div className="space-y-3">
             {filteredSaved.map((item) => (
-              <SavedRecord key={item.id} item={item} onRemove={() => updateSaved(item.id, false)} />
+              <article
+                key={item.id}
+                className="flex flex-wrap items-center gap-4 rounded-2xl border border-[#E2E6F0] bg-white p-4"
+              >
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#F0F2F8] text-brand">
+                  <BookmarkCheck size={18} />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <h3 className="truncate text-sm font-bold text-navy">
+                    {item.certificateTitle ?? "Certificate verification"}
+                  </h3>
+                  <p className="mt-0.5 truncate font-mono text-xs text-[#6B7BA6]">
+                    {item.reportRef} · {item.certificateId ?? "No certificate ID"}
+                  </p>
+                  <p className="mt-0.5 truncate text-xs text-[#6B7BA6]">
+                    {item.studentName ?? "—"} · {item.institutionName ?? "—"}
+                  </p>
+                </div>
+                <div className="flex items-center gap-3">
+                  <span
+                    className={`rounded-full border px-2.5 py-1 text-xs font-bold capitalize ${statusBadgeClasses(item.uiStatus)}`}
+                  >
+                    {item.overallOutcome.replaceAll("_", " ")}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void updateSaved(item.id, false)}
+                    className="rounded-lg px-3 py-2 text-xs font-bold text-[#6B7BA6] transition-colors hover:bg-rose-50 hover:text-rose-600"
+                  >
+                    Remove
+                  </button>
+                </div>
+              </article>
             ))}
           </div>
         ) : (
           <div className="rounded-2xl bg-[#F7F8FC] px-5 py-8 text-center">
             <Bookmark size={24} className="mx-auto mb-3 text-[#9AA6C4]" />
-            <p className="font-semibold text-navy">{savedRecords.length ? "No matching records" : "No saved certificates yet"}</p>
+            <p className="font-semibold text-navy">
+              {savedRecords.length ? "No matching records" : "No saved certificates yet"}
+            </p>
             <p className="mt-1 text-sm text-[#6B7BA6]">
-              {savedRecords.length ? "Try another search." : "Save a record below to keep it handy."}
+              {savedRecords.length
+                ? "Try another search."
+                : "Bookmark a verification report below or from the Verify page."}
             </p>
           </div>
         )}
       </section>
 
-      <section className="space-y-3">
-        <div>
-          <h2 className="font-bold text-navy">Recent verifications</h2>
-          <p className="mt-1 text-sm text-[#6B7BA6]">Save a record to add it to your collection.</p>
-        </div>
-        {availableRecords.length ? availableRecords.map((item) => (
-          <article key={item.id} className="flex flex-wrap items-center gap-4 rounded-2xl border border-[#E2E6F0] bg-white p-4">
-            <div className="min-w-0 flex-1">
-              <h3 className="truncate text-sm font-bold text-navy">{item.certificateType}</h3>
-              <p className="mt-1 truncate font-mono text-xs text-[#6B7BA6]">{item.certificateId}</p>
-              <p className="mt-1 truncate text-xs text-[#6B7BA6]">{item.holderName} · {item.institution}</p>
-            </div>
-            <button
-              type="button"
-              onClick={() => updateSaved(item.id, true)}
-              className="inline-flex items-center gap-2 rounded-xl border border-[#E2E6F0] px-3 py-2 text-xs font-bold text-brand transition-colors hover:bg-[#F0F2F8]"
+      {!loading && availableRecords.length > 0 && (
+        <section className="space-y-3">
+          <div>
+            <h2 className="font-bold text-navy">Other recent reports</h2>
+            <p className="mt-1 text-sm text-[#6B7BA6]">Save a record to keep it pinned above.</p>
+          </div>
+          {availableRecords.map((item) => (
+            <article
+              key={item.id}
+              className="flex flex-wrap items-center gap-4 rounded-2xl border border-[#E2E6F0] bg-white p-4"
             >
-              <Bookmark size={14} />
-              Save
-            </button>
-          </article>
-        )) : (
-          <p className="rounded-2xl border border-[#E2E6F0] bg-white p-4 text-sm text-[#6B7BA6]">
-            All available sample records are saved.
-          </p>
-        )}
-      </section>
+              <div className="min-w-0 flex-1">
+                <h3 className="truncate text-sm font-bold text-navy">
+                  {item.certificateTitle ?? "Certificate verification"}
+                </h3>
+                <p className="mt-0.5 truncate font-mono text-xs text-[#6B7BA6]">
+                  {item.reportRef} · {item.certificateId ?? "—"}
+                </p>
+                <p className="mt-0.5 truncate text-xs text-[#6B7BA6]">
+                  {item.studentName ?? "—"} · {item.institutionName ?? "—"}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void updateSaved(item.id, true)}
+                className="inline-flex items-center gap-2 rounded-xl border border-[#E2E6F0] px-3 py-2 text-xs font-bold text-brand transition-colors hover:bg-[#F0F2F8]"
+              >
+                <Bookmark size={14} />
+                Save
+              </button>
+            </article>
+          ))}
+        </section>
+      )}
     </div>
   );
 }

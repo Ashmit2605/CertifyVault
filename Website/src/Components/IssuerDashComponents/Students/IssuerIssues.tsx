@@ -13,12 +13,14 @@ import {
   Clock3,
   FileImage,
   FileText,
+  Loader2,
   MessageSquareText,
   Search,
   ShieldCheck,
   UserRound,
   X,
 } from "lucide-react";
+import { downloadCertificate } from "../../../utils/certificateApi";
 import {
   downloadIssueAttachment,
   getIssueTypeOptions,
@@ -181,6 +183,10 @@ export default function IssuerIssues() {
   const [refreshKey, setRefreshKey] = useState(0);
   const [detailRefreshKey, setDetailRefreshKey] = useState(0);
   const [downloadError, setDownloadError] = useState("");
+  const [certificatePreviewUrl, setCertificatePreviewUrl] = useState<string | null>(null);
+  const [certificatePreviewBusy, setCertificatePreviewBusy] = useState(false);
+  const [certificatePreviewError, setCertificatePreviewError] = useState("");
+  const certificatePreviewUrlRef = useRef<string | null>(null);
 
   const navigateToLogin = useCallback(() => {
     navigate("/app/login", {
@@ -188,6 +194,42 @@ export default function IssuerIssues() {
       state: { from: `${location.pathname}${location.search}` },
     });
   }, [location.pathname, location.search, navigate]);
+
+  const clearCertificatePreview = useCallback(() => {
+    if (certificatePreviewUrlRef.current) {
+      URL.revokeObjectURL(certificatePreviewUrlRef.current);
+      certificatePreviewUrlRef.current = null;
+    }
+    setCertificatePreviewUrl(null);
+    setCertificatePreviewError("");
+  }, []);
+
+  useEffect(() => () => clearCertificatePreview(), [clearCertificatePreview]);
+
+  const handleViewCertificate = useCallback(async (certificateId: string) => {
+    setCertificatePreviewBusy(true);
+    setCertificatePreviewError("");
+    try {
+      const token = await getToken();
+      if (!token) {
+        navigateToLogin();
+        return;
+      }
+      const pdf = await downloadCertificate(token, certificateId);
+      if (certificatePreviewUrlRef.current) {
+        URL.revokeObjectURL(certificatePreviewUrlRef.current);
+      }
+      const url = URL.createObjectURL(pdf);
+      certificatePreviewUrlRef.current = url;
+      setCertificatePreviewUrl(url);
+    } catch (error) {
+      setCertificatePreviewError(
+        error instanceof Error ? error.message : "Unable to load certificate PDF.",
+      );
+    } finally {
+      setCertificatePreviewBusy(false);
+    }
+  }, [getToken, navigateToLogin]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => setDebouncedSearch(search), 300);
@@ -345,13 +387,17 @@ export default function IssuerIssues() {
     }
   };
 
-  const handleClose = useCallback(() => setOpenId(null), []);
+  const handleClose = useCallback(() => {
+    clearCertificatePreview();
+    setOpenId(null);
+  }, [clearCertificatePreview]);
   const handleOpen = useCallback((id: number) => {
+    clearCertificatePreview();
     setDetailError("");
     setActionError("");
     setDownloadError("");
     setOpenId(id);
-  }, []);
+  }, [clearCertificatePreview]);
   const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const currentPage = Math.min(page, pageCount);
   const openSummary = issues.find((issue) => issue.id === openId) ?? null;
@@ -626,6 +672,11 @@ export default function IssuerIssues() {
           downloadError={downloadError}
           onStatusChange={(status, note) => updateStatus(openIssue.id, status, note)}
           onDownload={(attachment) => downloadAttachment(openIssue.id, attachment)}
+          certificatePreviewUrl={certificatePreviewUrl}
+          certificatePreviewBusy={certificatePreviewBusy}
+          certificatePreviewError={certificatePreviewError}
+          onViewCertificate={() => { void handleViewCertificate(openIssue.certificateId); }}
+          onHideCertificatePreview={clearCertificatePreview}
         />
       )}
     </div>
@@ -674,6 +725,11 @@ function IssueModal({
   isUpdating,
   downloadError,
   onDownload,
+  certificatePreviewUrl,
+  certificatePreviewBusy,
+  certificatePreviewError,
+  onViewCertificate,
+  onHideCertificatePreview,
 }: {
   issue: CertificateIssue;
   onClose: () => void;
@@ -685,6 +741,11 @@ function IssueModal({
   isUpdating: boolean;
   downloadError: string;
   onDownload: (attachment: IssueAttachment) => Promise<void>;
+  certificatePreviewUrl: string | null;
+  certificatePreviewBusy: boolean;
+  certificatePreviewError: string;
+  onViewCertificate: () => void;
+  onHideCertificatePreview: () => void;
 }) {
   const [note, setNote] = useState("");
   const closeRef = useRef<HTMLButtonElement>(null);
@@ -799,10 +860,55 @@ function IssueModal({
                   <p className="mt-1 font-mono text-xs font-semibold text-brand">{issue.certificateId}</p>
                 </div>
               </div>
-              <button type="button" className="inline-flex items-center gap-1 text-xs font-bold text-brand hover:underline">
-                View certificate <ArrowUpRight size={13} />
-              </button>
+              {certificatePreviewUrl ? (
+                <div className="flex items-center gap-3">
+                  <a
+                    href={certificatePreviewUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 text-xs font-bold text-brand hover:underline"
+                  >
+                    Open in new tab <ArrowUpRight size={13} />
+                  </a>
+                  <button
+                    type="button"
+                    onClick={onHideCertificatePreview}
+                    className="text-xs font-semibold text-slate-500 hover:text-navy"
+                  >
+                    Hide preview
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  disabled={certificatePreviewBusy}
+                  onClick={onViewCertificate}
+                  className="inline-flex items-center gap-1 text-xs font-bold text-brand hover:underline disabled:opacity-60"
+                >
+                  {certificatePreviewBusy ? (
+                    <>
+                      <Loader2 size={13} className="animate-spin" /> Loading…
+                    </>
+                  ) : (
+                    <>
+                      View certificate <ArrowUpRight size={13} />
+                    </>
+                  )}
+                </button>
+              )}
             </div>
+            {certificatePreviewError && (
+              <p role="alert" className="mt-3 rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-700">
+                {certificatePreviewError}
+              </p>
+            )}
+            {certificatePreviewUrl && (
+              <iframe
+                src={certificatePreviewUrl}
+                title={`Certificate ${issue.certificateId}`}
+                className="mt-3 h-[420px] w-full rounded-lg border border-[#DCE7FF] bg-white"
+              />
+            )}
           </section>
 
           <section>

@@ -2,11 +2,6 @@ import { lazy, Suspense } from "react";
 import { Routes, Route, Navigate } from "react-router-dom";
 import PageLoader from "./Components/layout/PageLoader";
 import RequireAuth from "./Components/auth/RequireAuth";
-import {
-  MOCK_CHART_DATA,
-  MOCK_HISTORY,
-  MOCK_STATS,
-} from "./data/verifierMockData";
 
 const Layout = lazy(() => import("./Components/layout/Layout"));
 const Home = lazy(() => import("./Pages/Home"));
@@ -32,9 +27,8 @@ const Privacy = lazy(() => import("./Pages/Privacy"));
 
 // Verifier dashboard
 const VerifierDashLayout = lazy(() => import("./Pages/VerifierDashLayout/VerifierDashLayout"));
-const VerifierStatsBar = lazy(() => import("./Components/VerifierDashComponents/StatsBar"));
-const VerifierActivityChart = lazy(() => import("./Components/VerifierDashComponents/ActivityChart"));
-const VerifierRecentVerifications = lazy(() => import("./Components/VerifierDashComponents/RecentVerifications"));
+const VerifierDashboardPage = lazy(() => import("./Components/VerifierDashComponents/VerifierDashboardPage"));
+const VerifierHistoryPage = lazy(() => import("./Components/VerifierDashComponents/VerifierHistoryPage"));
 const VerifierVerifyPage = lazy(() => import("./Components/VerifierDashComponents/VerifyCertificatePage"));
 const VerifierBulkPage = lazy(() => import("./Components/VerifierDashComponents/BulkVerificationPage"));
 const VerifierReportsPage = lazy(() => import("./Components/VerifierDashComponents/VerifierReportsPage"));
@@ -163,27 +157,10 @@ export default function App() {
 
       {/* ── Verifier Dashboard ── */}
       <Route path="/verifierdashboard" element={<RequireAuth role="verifier"><VerifierDashLayout /></RequireAuth>}>
-        <Route index element={
-          <div className="space-y-6">
-            <div>
-              <h1 className="text-2xl font-extrabold text-navy">Verifier Dashboard</h1>
-              <p className="mt-1 text-sm text-[#6B7BA6]">Review your certificate verification activity.</p>
-            </div>
-            <VerifierStatsBar stats={MOCK_STATS} />
-            <div className="grid gap-6 xl:grid-cols-2">
-              <VerifierActivityChart data={MOCK_CHART_DATA} />
-              <VerifierRecentVerifications items={MOCK_HISTORY} limit={4} />
-            </div>
-          </div>
-        } />
+        <Route index element={<VerifierDashboardPage />} />
         <Route path="verify" element={<VerifierVerifyPage />} />
         <Route path="bulk" element={<VerifierBulkPage />} />
-        <Route path="history" element={
-          <div>
-            <h1 className="mb-6 text-2xl font-extrabold text-navy">Verification history</h1>
-            <VerifierRecentVerifications items={MOCK_HISTORY} />
-          </div>
-        } />
+        <Route path="history" element={<VerifierHistoryPage />} />
         <Route path="saved" element={<VerifierSavedPage />} />
         <Route path="reports" element={<VerifierReportsPage />} />
         <Route path="settings" element={<VerifierProfilePage />} />
