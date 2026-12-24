@@ -69,6 +69,8 @@ export async function apiRequest(
   token: string,
   options: RequestInit = {},
 ): Promise<unknown> {
+  const method = (options.method ?? 'GET').toUpperCase()
+  const endpoint = path.split(/[?#]/, 1)[0] || '/'
   const controller = new AbortController()
   let timedOut = false
   const timer = setTimeout(() => {
@@ -79,22 +81,25 @@ export async function apiRequest(
   let response: Response
   let body: unknown
   try {
+    const isMultipartBody =
+      typeof FormData !== 'undefined' && options.body instanceof FormData
     response = await fetch(`${apiBaseUrl}${path}`, {
       ...options,
       signal: controller.signal,
       headers: {
         Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json',
+        ...(!isMultipartBody ? { 'Content-Type': 'application/json' } : {}),
         Accept: 'application/json',
         ...options.headers,
       },
     })
     body = await response.json().catch(() => null)
     if (timedOut) throw new Error('Timed out while reading the response.')
-  } catch (error) {
+  } catch {
     console.error('[CertifyVault API] Network request failed:', {
-      url: `${apiBaseUrl}${path}`,
-      error,
+      method,
+      endpoint,
+      error: timedOut ? 'Request timed out' : 'Network request failed',
     })
 
     throw new ApiError(
@@ -108,6 +113,12 @@ export async function apiRequest(
   }
 
   if (!response.ok) {
+    console.warn('[CertifyVault API] HTTP request failed:', {
+      method,
+      endpoint,
+      status: response.status,
+      error: 'HTTP request failed',
+    })
     const message =
       typeof body === 'object' &&
         body !== null &&

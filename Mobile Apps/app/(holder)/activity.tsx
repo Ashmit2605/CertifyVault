@@ -1,13 +1,145 @@
-import { useState } from 'react'
-import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native'
-import { SafeAreaView } from 'react-native-safe-area-context'
+import { ActivityIndicator, RefreshControl, StyleSheet, Text, View } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
-import { Brand } from '@/constants/theme'
-import { HOLDER_ACTIVITY, VERIFICATION_REQUESTS } from '@/data/holderMockData'
+import { Banner, Button, Card, EmptyState, HolderScreen, PageTitle, StatusPill, type IconName, type Tone } from '@/components/dashboard/ui'
+import { H } from '@/constants/dashboardTheme'
+import { getHolderActivity, type HolderActivityEvent } from '@/lib/api/activity'
+import { useApiQuery } from '@/lib/api/useApiQuery'
 
-export default function ActivityScreen() {
-  const [tab, setTab] = useState<'activity' | 'verifications'>('activity')
-  return <SafeAreaView style={s.safe}><ScrollView contentContainerStyle={s.content}><Text style={s.title}>Activity</Text><Text style={s.subtitle}>Track what's happening with your credentials.</Text><View style={s.tabs}>{[['activity', 'Activity'], ['verifications', 'My Verifications']].map(([id, label]) => <TouchableOpacity key={id} onPress={() => setTab(id as 'activity' | 'verifications')} style={[s.tab, tab === id && s.tabActive]}><Text style={[s.tabText, tab === id && s.tabTextActive]}>{label}</Text></TouchableOpacity>)}</View>{tab === 'activity' ? <View style={s.card}>{HOLDER_ACTIVITY.map(item => <View key={item.text + item.detail} style={s.row}><View style={[s.icon, { backgroundColor: item.bg }]}><Ionicons name={item.icon} size={17} color={item.color} /></View><View style={{ flex: 1 }}><Text style={s.name}>{item.text}</Text><Text style={s.muted}>{item.detail}</Text></View><Text style={s.date}>{item.date}</Text></View>)}</View> : <><View style={s.stats}>{[['Total', '12'], ['Successful', '11'], ['Failed', '1']].map(item => <View key={item[0]} style={s.stat}><Text style={s.muted}>{item[0]}</Text><Text style={s.value}>{item[1]}</Text></View>)}</View><View style={s.card}>{VERIFICATION_REQUESTS.map(item => <View key={item.id} style={s.verification}><View style={{ flex: 1 }}><Text style={s.name}>{item.certificate}</Text><Text style={s.muted}>{item.verifier}</Text></View><Text style={[s.result, { color: item.status === 'Failed' ? Brand.danger : Brand.success }]}>{item.status === 'Failed' ? 'Failed' : 'Success'}</Text></View>)}</View></>}</ScrollView></SafeAreaView>
+const categoryMeta: Record<HolderActivityEvent['category'], { label: string; icon: IconName; color: string; background: string }> = {
+  credential: { label: 'Credential', icon: 'document-text-outline', color: H.green, background: H.greenBg },
+  verification: { label: 'Verification', icon: 'shield-checkmark-outline', color: H.brand, background: H.blueBg },
+  issue: { label: 'Issue', icon: 'chatbox-ellipses-outline', color: H.amber, background: H.amberBg },
+  claim: { label: 'Claim', icon: 'document-attach-outline', color: H.brand, background: H.blueBg },
 }
 
-const s = StyleSheet.create({ safe: { flex: 1, backgroundColor: Brand.bg2 }, content: { padding: 20, gap: 12, paddingBottom: 32 }, title: { fontSize: 24, fontWeight: '800', color: Brand.navy }, subtitle: { fontSize: 13, color: Brand.navy, opacity: 0.55 }, tabs: { flexDirection: 'row', alignSelf: 'flex-start', padding: 4, gap: 4, borderRadius: 13, backgroundColor: Brand.bg3 }, tab: { paddingHorizontal: 13, paddingVertical: 9, borderRadius: 9 }, tabActive: { backgroundColor: Brand.blue }, tabText: { fontSize: 12, fontWeight: '600', color: '#4A5578' }, tabTextActive: { color: 'white' }, card: { padding: 16, borderRadius: 17, backgroundColor: 'white', borderWidth: 1, borderColor: Brand.lightBlue2 }, row: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 13, borderBottomWidth: 1, borderBottomColor: '#F0F3FC' }, icon: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center' }, name: { fontSize: 13, fontWeight: '600', color: Brand.navy }, muted: { fontSize: 11.5, color: Brand.navy, opacity: 0.5, marginTop: 2 }, date: { fontSize: 10.5, color: '#9AA3C2' }, stats: { flexDirection: 'row', gap: 8 }, stat: { flex: 1, padding: 14, borderRadius: 14, backgroundColor: 'white', borderWidth: 1, borderColor: Brand.lightBlue2 }, value: { fontSize: 24, fontWeight: '800', color: Brand.navy, marginTop: 4 }, verification: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 13, borderBottomWidth: 1, borderBottomColor: '#F0F3FC' }, result: { fontSize: 11, fontWeight: '700' } })
+function formatDateTime(value: string) {
+  const date = new Date(value)
+  return date.toLocaleString('en-GB', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  })
+}
+
+function statusTone(event: HolderActivityEvent): Tone {
+  const status = (event.statusLabel ?? '').toUpperCase()
+  if (event.category === 'verification') {
+    if (status === 'VERIFIED AUTHENTIC') return 'green'
+    if (status === 'VERIFIED TAMPERED') return 'red'
+    return 'amber'
+  }
+  if (event.category === 'issue') {
+    if (status.endsWith('RESOLVED')) return 'green'
+    if (status.endsWith('DECLINED')) return 'red'
+    if (status.endsWith('UNDER REVIEW')) return 'amber'
+  }
+  if (event.category === 'claim') {
+    if (status.endsWith('CLAIMED')) return 'green'
+    if (status.endsWith('REJECTED') || status.endsWith('DECLINED')) return 'red'
+    if (status.endsWith('PENDING') || status.endsWith('REQUESTED')) return 'amber'
+  }
+  return 'blue'
+}
+
+export default function ActivityScreen() {
+  const { data, loading, error, reload } = useApiQuery(
+    getHolderActivity,
+    'Unable to load activity history.',
+  )
+  const events = data?.events ?? []
+  const sourceErrors = data?.sourceErrors ?? []
+
+  return (
+    <View style={{ flex: 1 }}>
+      <HolderScreen
+        refreshControl={
+          <RefreshControl
+            refreshing={loading && data !== null}
+            onRefresh={() => void reload()}
+            tintColor={H.brand}
+            colors={[H.brand]}
+          />
+        }
+      >
+        <PageTitle title="Activity" subtitle="Dated events available from your wallet and holder services" />
+
+        {error ? (
+          <Banner tone="error" action={<Button label="Retry" small variant="ghost" onPress={() => void reload()} />}>
+            {error}
+          </Banner>
+        ) : null}
+
+        {sourceErrors.length > 0 ? (
+          <Banner tone="warning" action={<Button label="Retry" small variant="ghost" onPress={() => void reload()} />}>
+            Some activity sources could not be loaded: {sourceErrors.map(item => `${item.source}: ${item.message}`).join(' ')}
+          </Banner>
+        ) : null}
+
+        {loading && data === null ? (
+          <View style={s.loading}>
+            <ActivityIndicator color={H.brand} />
+            <Text style={s.muted}>Loading activity…</Text>
+          </View>
+        ) : events.length === 0 ? (
+          !error ? (
+            <EmptyState>
+              {sourceErrors.length
+                ? 'No dated events were returned by the activity sources that loaded.'
+                : 'No dated credential claims, claim requests, verification reports, or issue submissions are available yet.'}
+            </EmptyState>
+          ) : null
+        ) : (
+          <View style={s.list}>
+            {events.map(event => {
+              const meta = categoryMeta[event.category]
+              return (
+                <Card key={event.id} style={s.eventCard}>
+                  <View style={s.eventRow}>
+                    <View style={[s.icon, { backgroundColor: meta.background }]}>
+                      <Ionicons name={meta.icon} size={18} color={meta.color} />
+                    </View>
+                    <View style={s.eventContent}>
+                      <View style={s.eventHeading}>
+                      <View style={{ flex: 1, gap: 3 }}>
+                        <Text style={s.category}>{meta.label}</Text>
+                        <Text style={s.eventTitle}>{event.title}</Text>
+                      </View>
+                      {event.statusLabel ? <StatusPill label={event.statusLabel} tone={statusTone(event)} bordered /> : null}
+                      </View>
+                      <Text style={s.detail}>{event.detail}</Text>
+                      {event.certificateId ? <Text selectable style={s.certificateId}>{event.certificateId}</Text> : null}
+                      <Text style={s.date}>{formatDateTime(event.occurredAt)}</Text>
+                    </View>
+                  </View>
+                </Card>
+              )
+            })}
+          </View>
+        )}
+
+        <Text style={s.note}>
+          Claim and issue statuses are current states, not dated status-change events. Share-link history and certificate status changes are not included because no holder-wide history endpoint exposes them.
+        </Text>
+      </HolderScreen>
+    </View>
+  )
+}
+
+const s = StyleSheet.create({
+  loading: { minHeight: 140, alignItems: 'center', justifyContent: 'center', gap: 12 },
+  muted: { color: H.muted, fontSize: 13 },
+  list: { gap: 12 },
+  eventCard: { padding: 16 },
+  eventRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 12 },
+  icon: { width: 38, height: 38, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
+  eventContent: { flex: 1, gap: 5 },
+  eventHeading: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8 },
+  category: { color: H.muted2, fontSize: 10, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 0.4 },
+  eventTitle: { flex: 1, color: H.navy, fontSize: 14, fontWeight: '700' },
+  detail: { color: H.text2, fontSize: 13, lineHeight: 18 },
+  certificateId: { color: H.muted2, fontSize: 11, lineHeight: 16 },
+  date: { color: H.muted, fontSize: 12, marginTop: 2 },
+  note: { color: H.muted2, fontSize: 11.5, lineHeight: 17 },
+})

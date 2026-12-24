@@ -9,8 +9,8 @@ import { HolderStoreProvider } from '@/components/holder/HolderStore'
 type IconName = React.ComponentProps<typeof Ionicons>['name']
 
 /**
- * Bottom tabs hold the five most-used website nav items; every website nav
- * item (including Verification and Raise Issue) is in the header drawer.
+ * Bottom tabs hold the five most-used website nav items; less-used Holder
+ * screens, including Activity, are available from the header drawer.
  */
 const tabs: { name: string; title: string; icon: IconName; active: IconName }[] = [
   { name: 'index', title: 'Home', icon: 'home-outline', active: 'home' },
@@ -20,7 +20,7 @@ const tabs: { name: string; title: string; icon: IconName; active: IconName }[] 
   { name: 'profile', title: 'Settings', icon: 'settings-outline', active: 'settings' },
 ]
 
-/** Routes reachable from the drawer only. `activity` has no website counterpart and is hidden. */
+/** Routes reachable from the drawer only and hidden from the bottom tab bar. */
 const hiddenRoutes = ['verification', 'raise-issue', 'activity']
 
 function HolderLayoutTabs() {

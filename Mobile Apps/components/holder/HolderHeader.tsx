@@ -8,6 +8,7 @@ export const HOLDER_NAV: NavEntry[] = [
   { title: 'Verification', path: '/verification', href: '/(holder)/verification', icon: 'scan-outline', activeIcon: 'scan' },
   { title: 'Share', path: '/share', href: '/(holder)/share', icon: 'share-social-outline', activeIcon: 'share-social' },
   { title: 'Raise Issue', path: '/raise-issue', href: '/(holder)/raise-issue', icon: 'alert-circle-outline', activeIcon: 'alert-circle' },
+  { title: 'Activity', path: '/activity', href: '/(holder)/activity', icon: 'time-outline', activeIcon: 'time' },
   { title: 'Settings', path: '/profile', href: '/(holder)/profile', icon: 'settings-outline', activeIcon: 'settings' },
 ]
 

@@ -20,6 +20,14 @@ if (isProductionBuild && parsedApiUrl.protocol !== 'https:') {
   )
 }
 
+const allowCleartextTraffic =
+  !isProductionBuild && parsedApiUrl.protocol === 'http:'
+
 module.exports = ({ config }) => ({
   ...config,
+  plugins: [
+    ...(config.plugins ?? []),
+    ['expo-build-properties', { android: { usesCleartextTraffic: allowCleartextTraffic } }],
+    'expo-sharing',
+  ],
 })

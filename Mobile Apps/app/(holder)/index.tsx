@@ -1,12 +1,12 @@
 /**
  * Holder Overview (website: Components/HolderDashComponents/home.tsx).
- * Sections, in website order: greeting, three stat cards (Total / Verified /
+ * Sections, in website order: greeting, three stat cards (Total / Issued /
  * Revoked), the featured Recent Certificate with View and Share, and Recent
  * Activity.
  *
  * Wallet data comes from GET /holder/credentials, the endpoint the website's
- * My Certificates page uses (newest claim first). Status rules match that
- * page: anything containing "revok" is revoked; "issued" counts as verified.
+ * My Certificates page uses (newest claim first). The endpoint provides
+ * certificate lifecycle status, not an independent blockchain verdict.
  * The backend has no holder activity feed yet, so Recent Activity says so
  * instead of showing sample entries.
  */
@@ -25,7 +25,36 @@ function greeting() {
   return 'Good evening'
 }
 
-const isRevoked = (status: string) => status.toLowerCase().includes('revok')
+type CertificateStatusView = {
+  label: string
+  tone: 'green' | 'amber' | 'red' | 'gray'
+  icon: 'checkmark-circle-outline' | 'time-outline' | 'shield-half-outline' | 'alert-circle-outline'
+}
+
+function certificateStatusView(status: string): CertificateStatusView {
+  switch (status.trim().toLowerCase()) {
+    case 'issued':
+      return { label: 'Issued', tone: 'green', icon: 'checkmark-circle-outline' }
+    case 'pending_registration':
+      return { label: 'Pending registration', tone: 'amber', icon: 'time-outline' }
+    case 'registration_failed':
+      return { label: 'Registration failed', tone: 'red', icon: 'alert-circle-outline' }
+    case 'revocation_pending':
+      return { label: 'Revocation pending', tone: 'amber', icon: 'time-outline' }
+    case 'revoked':
+      return { label: 'Revoked', tone: 'red', icon: 'shield-half-outline' }
+    case 'rejected':
+      return { label: 'Rejected', tone: 'red', icon: 'alert-circle-outline' }
+    case 'expired':
+      return { label: 'Expired', tone: 'gray', icon: 'time-outline' }
+    default: {
+      const label = status.trim()
+        ? status.trim().replace(/[_-]+/g, ' ').replace(/\b\w/g, value => value.toUpperCase())
+        : 'Status unavailable'
+      return { label, tone: 'gray', icon: 'alert-circle-outline' }
+    }
+  }
+}
 
 /** "15 June 2026", as on the website. */
 function formatIssueDate(value: string | null) {
@@ -42,24 +71,25 @@ export default function HolderHome() {
   const list = credentials ?? []
   const ready = !!credentials
   const count = (value: number) => (ready ? String(value) : '—')
-  const revoked = list.filter(item => isRevoked(item.status)).length
-  const verified = list.filter(item => item.status.toLowerCase() === 'issued').length
+  const revoked = list.filter(item => item.status.toLowerCase() === 'revoked').length
+  const issued = list.filter(item => item.status.toLowerCase() === 'issued').length
   const recent = list[0]
+  const recentStatus = recent ? certificateStatusView(recent.status) : null
 
   return (
     <HolderScreen>
       <View>
         <Text style={s.greeting}>{greeting()}, {profile.firstName || 'there'} 👋</Text>
-        <Text style={s.subtitle}>Your credentials are safe and verified.</Text>
+        <Text style={s.subtitle}>Your credentials and their latest issuer-reported status.</Text>
       </View>
 
-      {error && !ready ? (
+      {error ? (
         <Banner tone="error" action={<LinkButton label="Try again" color="#BE123C" onPress={() => void reload()} />}>{error}</Banner>
       ) : null}
 
       <View style={{ gap: 14 }}>
         <StatCard label="Total Certificates" value={count(list.length)} icon="document-text-outline" color={H.brand} bg={H.blueBg} />
-        <StatCard label="Verified" value={count(verified)} icon="shield-checkmark-outline" color={H.green} bg={H.greenBg} />
+        <StatCard label="Issued" value={count(issued)} icon="shield-checkmark-outline" color={H.green} bg={H.greenBg} />
         <StatCard label="Revoked" value={count(revoked)} icon="shield-half-outline" color={H.red} bg={H.redBg} />
       </View>
 
@@ -82,9 +112,9 @@ export default function HolderHome() {
                 <Text style={s.certIssuer}>{recent.institutionName ?? 'Issuing institution'}</Text>
                 <Text style={s.certDate}>Issued: {formatIssueDate(recent.issueDate)}</Text>
                 <View style={{ marginTop: 8 }}>
-                  {isRevoked(recent.status)
-                    ? <StatusPill label="Revoked" tone="red" icon="shield-half-outline" />
-                    : <StatusPill label="Verified" tone="green" icon="shield-checkmark-outline" />}
+                  {recentStatus ? (
+                    <StatusPill label={recentStatus.label} tone={recentStatus.tone} icon={recentStatus.icon} />
+                  ) : null}
                 </View>
               </View>
             </View>
