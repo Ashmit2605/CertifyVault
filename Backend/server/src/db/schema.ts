@@ -79,6 +79,38 @@ export const bulkDocumentStatus = pgEnum("bulk_document_status", [
   "manual_review",
 ]);
 
+export const bulkConsolidationStatus = pgEnum("bulk_consolidation_status", [
+  "pending",
+  "processing",
+  "completed",
+  "failed",
+]);
+
+export const bulkVerificationStatus = pgEnum("bulk_verification_status", [
+  "queued",
+  "processing",
+  "completed",
+  "completed_with_errors",
+  "failed",
+]);
+
+export const bulkVerificationItemStatus = pgEnum("bulk_verification_item_status", [
+  "queued",
+  "processing",
+  "completed",
+  "failed",
+]);
+
+export const bulkVerificationFinalStatus = pgEnum("bulk_verification_final_status", [
+  "VERIFIED",
+  "INVALID",
+  "INCONCLUSIVE",
+  "MANUAL_REVIEW",
+  "NOT_FOUND",
+  "REVOKED",
+  "EXPIRED",
+]);
+
 export const documentTemplateStatus = pgEnum("document_template_status", [
   "draft",
   "active",
@@ -470,6 +502,19 @@ export const bulkImportJobs = pgTable("bulk_import_jobs", {
   totalDocuments: integer("total_documents").notNull().default(0),
   completedDocuments: integer("completed_documents").notNull().default(0),
   failedDocuments: integer("failed_documents").notNull().default(0),
+  consolidationStatus: bulkConsolidationStatus("consolidation_status")
+    .notNull()
+    .default("pending"),
+  consolidatedStorageKey: text("consolidated_storage_key"),
+  consolidatedFilename: varchar("consolidated_filename", { length: 255 }),
+  consolidatedHash: varchar("consolidated_hash", { length: 64 }),
+  consolidatedSize: integer("consolidated_size"),
+  consolidatedPageCount: integer("consolidated_page_count"),
+  consolidationError: text("consolidation_error"),
+  consolidationStartedAt: timestamp("consolidation_started_at", {
+    withTimezone: true,
+  }),
+  consolidatedAt: timestamp("consolidated_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true })
     .notNull()
     .defaultNow(),
@@ -482,6 +527,10 @@ export const bulkImportJobs = pgTable("bulk_import_jobs", {
     table.idempotencyKey,
   ),
   index("bulk_import_jobs_issuer_status_idx").on(table.issuerId, table.status),
+  index("bulk_import_jobs_consolidation_status_idx").on(
+    table.status,
+    table.consolidationStatus,
+  ),
 ]);
 
 export const bulkImportDocuments = pgTable("bulk_import_documents", {
@@ -503,6 +552,67 @@ export const bulkImportDocuments = pgTable("bulk_import_documents", {
 }, (table) => [
   uniqueIndex("bulk_import_documents_job_row_unique").on(table.jobId, table.rowNumber),
   index("bulk_import_documents_job_status_idx").on(table.jobId, table.status),
+]);
+
+export const bulkVerificationJobs = pgTable("bulk_verification_jobs", {
+  id: serial("id").primaryKey(),
+  verifierId: integer("verifier_id")
+    .notNull()
+    .references(() => users.id),
+  idempotencyKey: varchar("idempotency_key", { length: 128 }).notNull(),
+  originalStorageKey: text("original_storage_key").notNull(),
+  originalFilename: varchar("original_filename", { length: 255 }).notNull(),
+  originalHash: varchar("original_hash", { length: 64 }).notNull(),
+  originalSize: integer("original_size").notNull(),
+  totalCount: integer("total_count").notNull().default(0),
+  processedCount: integer("processed_count").notNull().default(0),
+  verifiedCount: integer("verified_count").notNull().default(0),
+  invalidCount: integer("invalid_count").notNull().default(0),
+  inconclusiveCount: integer("inconclusive_count").notNull().default(0),
+  manualReviewCount: integer("manual_review_count").notNull().default(0),
+  notFoundCount: integer("not_found_count").notNull().default(0),
+  revokedCount: integer("revoked_count").notNull().default(0),
+  expiredCount: integer("expired_count").notNull().default(0),
+  status: bulkVerificationStatus("status").notNull().default("queued"),
+  failureMessage: text("failure_message"),
+  processingStartedAt: timestamp("processing_started_at", { withTimezone: true }),
+  completedAt: timestamp("completed_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  uniqueIndex("bulk_verification_jobs_verifier_idempotency_unique").on(
+    table.verifierId,
+    table.idempotencyKey,
+  ),
+  index("bulk_verification_jobs_verifier_status_idx").on(table.verifierId, table.status),
+]);
+
+export const bulkVerificationItems = pgTable("bulk_verification_items", {
+  id: serial("id").primaryKey(),
+  jobId: integer("job_id")
+    .notNull()
+    .references(() => bulkVerificationJobs.id),
+  pageNumber: integer("page_number").notNull(),
+  status: bulkVerificationItemStatus("status").notNull().default("queued"),
+  finalStatus: bulkVerificationFinalStatus("final_status"),
+  holderName: varchar("holder_name", { length: 255 }),
+  certificateNumber: varchar("certificate_number", { length: 255 }),
+  issuerName: varchar("issuer_name", { length: 255 }),
+  extracted: jsonb("extracted").$type<Record<string, unknown>>().notNull().default({}),
+  ocrStatus: varchar("ocr_status", { length: 32 }).notNull().default("pending"),
+  ocrConfidence: text("ocr_confidence"),
+  databaseResult: varchar("database_result", { length: 32 }),
+  blockchainResult: varchar("blockchain_result", { length: 32 }),
+  reason: text("reason"),
+  error: text("error"),
+  processingStartedAt: timestamp("processing_started_at", { withTimezone: true }),
+  processedAt: timestamp("processed_at", { withTimezone: true }),
+  processingDurationMs: integer("processing_duration_ms"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  uniqueIndex("bulk_verification_items_job_page_unique").on(table.jobId, table.pageNumber),
+  index("bulk_verification_items_job_status_idx").on(table.jobId, table.status),
 ]);
 
 export const holderAuthenticators = pgTable("holder_authenticators", {

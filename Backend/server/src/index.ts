@@ -19,6 +19,7 @@ import {
   startInvitationOutboxWorker,
 } from "./services/credential-lifecycle.service.js";
 import { startCertificateRegistrationWorker } from "./services/certificate.service.js";
+import { startBulkVerificationWorker } from "./services/bulk-verification.service.js";
 import { pool } from "./db/index.js";
 
 const app = express();
@@ -58,7 +59,9 @@ const limiter = rateLimit({
   limit: 120,
   standardHeaders: "draft-8",
   legacyHeaders: false,
-  skip: (req) => req.method === "OPTIONS",
+  skip: (req) =>
+    req.method === "OPTIONS" ||
+    /^\/api\/(?:issuer|holder|admin|certificates|settings|issues|verification)(?:\/|$)/.test(req.originalUrl),
 });
 
 // Authenticated dashboard routes get a much more generous limit because
@@ -78,6 +81,7 @@ app.use("/api/admin", dashboardLimiter);
 app.use("/api/certificates", dashboardLimiter);
 app.use("/api/settings", dashboardLimiter);
 app.use("/api/issues", dashboardLimiter);
+app.use("/api/verification", dashboardLimiter);
 app.get("/api/health", async (_req, res) => {
   try {
     await pool.query("SELECT 1");
@@ -141,5 +145,6 @@ app.listen(PORT, () => {
   console.log(`✅ Backend connected successfully `);
   startInvitationOutboxWorker();
   startBulkImportWorker();
+  startBulkVerificationWorker();
   startCertificateRegistrationWorker();
 });

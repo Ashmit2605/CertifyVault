@@ -73,12 +73,36 @@ export interface BulkImportDocument {
   certificateId: string | null;
 }
 
+export type BulkConsolidationStatus =
+  | "pending"
+  | "processing"
+  | "completed"
+  | "failed";
+
+export interface BatchConsolidationSummary {
+  jobId: number;
+  batchStatus: "queued" | "processing" | "completed" | "completed_with_errors" | "failed";
+  totalDocuments: number;
+  completedDocuments: number;
+  failedDocuments: number;
+  consolidationStatus: BulkConsolidationStatus;
+  filename: string | null;
+  fileSize: number | null;
+  pageCount: number | null;
+  error: string | null;
+  createdAt: string;
+  consolidatedAt: string | null;
+  canDownload: boolean;
+  canRetry: boolean;
+}
+
 export interface BulkImportJob {
   id: number;
   status: "queued" | "processing" | "completed" | "completed_with_errors" | "failed";
   totalDocuments: number;
   completedDocuments: number;
   failedDocuments: number;
+  consolidation?: BatchConsolidationSummary;
   documents: BulkImportDocument[];
 }
 
@@ -342,6 +366,119 @@ export async function getBulkImportJob(
   return parseBulkImportJob(data.job);
 }
 
+function parseBatchConsolidationSummary(
+  value: unknown,
+): BatchConsolidationSummary {
+  if (
+    typeof value !== "object" ||
+    value === null ||
+    !("jobId" in value) ||
+    typeof value.jobId !== "number" ||
+    !("batchStatus" in value) ||
+    !["queued", "processing", "completed", "completed_with_errors", "failed"].includes(
+      String(value.batchStatus),
+    ) ||
+    !("totalDocuments" in value) ||
+    typeof value.totalDocuments !== "number" ||
+    !("completedDocuments" in value) ||
+    typeof value.completedDocuments !== "number" ||
+    !("failedDocuments" in value) ||
+    typeof value.failedDocuments !== "number" ||
+    !("consolidationStatus" in value) ||
+    !["pending", "processing", "completed", "failed"].includes(
+      String(value.consolidationStatus),
+    ) ||
+    !("createdAt" in value) ||
+    typeof value.createdAt !== "string" ||
+    !("canDownload" in value) ||
+    typeof value.canDownload !== "boolean" ||
+    !("canRetry" in value) ||
+    typeof value.canRetry !== "boolean"
+  ) {
+    throw new Error("The issuer service returned invalid consolidation details.");
+  }
+
+  const record = value as Record<string, unknown>;
+  const nullableString = (key: string) => {
+    const item = key in record ? record[key] : null;
+    return typeof item === "string" ? item : null;
+  };
+  const nullableNumber = (key: string) => {
+    const item = key in record ? record[key] : null;
+    return typeof item === "number" ? item : null;
+  };
+
+  return {
+    jobId: value.jobId,
+    batchStatus: value.batchStatus as BatchConsolidationSummary["batchStatus"],
+    totalDocuments: value.totalDocuments,
+    completedDocuments: value.completedDocuments,
+    failedDocuments: value.failedDocuments,
+    consolidationStatus: value.consolidationStatus as BulkConsolidationStatus,
+    filename: nullableString("filename"),
+    fileSize: nullableNumber("fileSize"),
+    pageCount: nullableNumber("pageCount"),
+    error: nullableString("error"),
+    createdAt: value.createdAt,
+    consolidatedAt: nullableString("consolidatedAt"),
+    canDownload: value.canDownload,
+    canRetry: value.canRetry,
+  };
+}
+
+export async function listBulkImportHistory(
+  token: string,
+  limit = 20,
+): Promise<BatchConsolidationSummary[]> {
+  const data = getData(
+    await certificateRequest(`/issuer/import-jobs/history?limit=${limit}`, token),
+  );
+  if (!Array.isArray(data.batches)) {
+    throw new Error("The issuer service returned an invalid batch history.");
+  }
+  return data.batches.map(parseBatchConsolidationSummary);
+}
+
+export async function getBulkConsolidationStatus(
+  token: string,
+  jobId: number,
+): Promise<BatchConsolidationSummary> {
+  const data = getData(
+    await certificateRequest(`/issuer/import-jobs/${jobId}/consolidation`, token),
+  );
+  return parseBatchConsolidationSummary(data.consolidation);
+}
+
+export async function downloadConsolidatedBatchPdf(
+  token: string,
+  jobId: number,
+): Promise<Blob> {
+  const response = await fetch(
+    `${apiBaseUrl}/issuer/import-jobs/${jobId}/consolidated/download`,
+    { headers: { Authorization: `Bearer ${token}` } },
+  );
+  if (!response.ok) {
+    await parseResponse(response);
+    throw new Error("Consolidated PDF download failed.");
+  }
+  return response.blob();
+}
+
+export async function retryBulkConsolidation(
+  token: string,
+  jobId: number,
+): Promise<{ alreadyCompleted: boolean; consolidation: BatchConsolidationSummary }> {
+  const data = getData(
+    await certificateRequest(`/issuer/import-jobs/${jobId}/consolidation/retry`, token, {
+      method: "POST",
+    }),
+  );
+  return {
+    alreadyCompleted: Boolean(data.alreadyCompleted),
+    consolidation: parseBatchConsolidationSummary(data.consolidation),
+  };
+}
+
 function parseBulkImportJob(value: unknown): BulkImportJob {
   if (
     typeof value !== "object" ||
@@ -386,12 +523,17 @@ function parseBulkImportJob(value: unknown): BulkImportJob {
       certificateId: document.certificateId,
     };
   });
+  const consolidation =
+    "consolidation" in value && value.consolidation !== undefined && value.consolidation !== null
+      ? parseBatchConsolidationSummary(value.consolidation)
+      : undefined;
   return {
     id: value.id,
     status: value.status as BulkImportJob["status"],
     totalDocuments: value.totalDocuments,
     completedDocuments: value.completedDocuments,
     failedDocuments: value.failedDocuments,
+    ...(consolidation ? { consolidation } : {}),
     documents,
   };
 }
@@ -793,5 +935,102 @@ export async function downloadPublicCredentialPdf(
         : "PDF download is not available.";
     throw new Error(message);
   }
+  return response.blob();
+}
+
+export interface BulkVerificationItem {
+  id: number;
+  jobId: number;
+  pageNumber: number;
+  status: "queued" | "processing" | "completed" | "failed";
+  finalStatus: "VERIFIED" | "INVALID" | "INCONCLUSIVE" | "MANUAL_REVIEW" | "NOT_FOUND" | "REVOKED" | "EXPIRED" | null;
+  holderName: string | null;
+  certificateNumber: string | null;
+  issuerName: string | null;
+  ocrStatus: string;
+  ocrConfidence: string | null;
+  databaseResult: string | null;
+  blockchainResult: string | null;
+  reason: string | null;
+  error: string | null;
+  processedAt: string | null;
+  processingDurationMs: number | null;
+}
+
+export interface BulkVerificationJob {
+  id: number;
+  totalCount: number;
+  processedCount: number;
+  verifiedCount: number;
+  invalidCount: number;
+  inconclusiveCount: number;
+  manualReviewCount: number;
+  notFoundCount: number;
+  revokedCount: number;
+  expiredCount: number;
+  status: "queued" | "processing" | "completed" | "completed_with_errors" | "failed";
+  originalFilename: string;
+  createdAt: string;
+  completedAt: string | null;
+  processingStartedAt: string | null;
+  failureMessage: string | null;
+  items?: BulkVerificationItem[];
+}
+
+export async function createBulkVerificationJob(
+  token: string,
+  pdf: File,
+): Promise<BulkVerificationJob & { items: BulkVerificationItem[] }> {
+  const form = new FormData();
+  form.set("file", pdf);
+  const response = await fetch(`${apiBaseUrl}/verification/bulk`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}` },
+    body: form,
+  });
+  const body = await parseResponse(response);
+  const data = getData(body);
+  if (!data.job) throw new Error("The bulk verification service returned an invalid job.");
+  return {
+    ...(data.job as unknown as BulkVerificationJob),
+    items: (data.items as unknown as BulkVerificationItem[]) ?? [],
+  };
+}
+
+export async function listBulkVerificationJobs(
+  token: string,
+): Promise<BulkVerificationJob[]> {
+  const data = getData(await certificateRequest("/verification/bulk", token));
+  if (!Array.isArray(data.jobs)) throw new Error("The bulk verification service returned an invalid history.");
+  return data.jobs as BulkVerificationJob[];
+}
+
+export async function getBulkVerificationJob(
+  token: string,
+  jobId: number,
+): Promise<BulkVerificationJob & { items: BulkVerificationItem[] }> {
+  const data = getData(await certificateRequest(`/verification/bulk/${jobId}`, token));
+  if (!data.job) throw new Error("The bulk verification service returned an invalid job.");
+  const job = data.job as unknown as BulkVerificationJob;
+  const items = data.items as unknown as BulkVerificationItem[];
+  return { ...job, items };
+}
+
+export async function retryBulkVerificationJob(
+  token: string,
+  jobId: number,
+): Promise<void> {
+  await certificateRequest(`/verification/bulk/${jobId}/retry`, token, { method: "POST" });
+}
+
+export async function downloadBulkVerificationReport(
+  token: string,
+  jobId: number,
+  format: "csv" | "pdf",
+): Promise<Blob> {
+  const response = await fetch(`${apiBaseUrl}/verification/bulk/${jobId}/report.${format}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!response.ok) await parseResponse(response);
   return response.blob();
 }

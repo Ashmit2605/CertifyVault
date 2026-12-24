@@ -3,11 +3,13 @@ import { useAuth } from "@clerk/clerk-react";
 import {
   CheckCircle2,
   CircleAlert,
+  Download,
   Eye,
   History,
   Loader2,
   Mail,
   Plus,
+  RefreshCw,
   Search,
   Send,
   ShieldCheck,
@@ -17,6 +19,10 @@ import {
 } from "lucide-react";
 import {
   downloadCertificate,
+  downloadConsolidatedBatchPdf,
+  listBulkImportHistory,
+  retryBulkConsolidation,
+  type BatchConsolidationSummary,
 } from "../../../utils/certificateApi";
 import {
   createIssuerRecipientRecord,
@@ -111,6 +117,8 @@ export default function IssuerRecipients() {
   const [bulkEvidence, setBulkEvidence] = useState("");
   const [bulkConfirmed, setBulkConfirmed] = useState(false);
   const [bulkBusyJob, setBulkBusyJob] = useState<number | null>(null);
+  const [batchConsolidations, setBatchConsolidations] = useState<Map<number, BatchConsolidationSummary>>(new Map());
+  const [consolidatingBusyJob, setConsolidatingBusyJob] = useState<number | null>(null);
   const [invitingCertificate, setInvitingCertificate] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -121,20 +129,97 @@ export default function IssuerRecipients() {
     try {
       const token = await getToken();
       if (!token) throw new Error("Your secure session is unavailable.");
-      const [items, certificateGroups] = await Promise.all([
+      const [items, certificateGroups, history] = await Promise.all([
         listIssuerRecipients(token),
         listIssuerRecipientCertificateGroups(token),
+        listBulkImportHistory(token, 100).catch(() => [] as BatchConsolidationSummary[]),
       ]);
       setError("");
       setRecipients(items);
       setIndividualCertificates(certificateGroups.individualCertificates);
       setBulkCertificates(certificateGroups.bulkCertificates);
+      setBatchConsolidations(new Map(history.map((item) => [item.jobId, item])));
     } catch (loadError) {
       setError(loadError instanceof Error ? loadError.message : "Recipient records could not be loaded.");
     } finally {
       setLoading(false);
     }
   }, [getToken]);
+
+  const hasPendingConsolidations = useMemo(
+    () =>
+      [...batchConsolidations.values()].some(
+        (item) =>
+          item.batchStatus === "completed" &&
+          (item.consolidationStatus === "pending" ||
+            item.consolidationStatus === "processing"),
+      ),
+    [batchConsolidations],
+  );
+
+  useEffect(() => {
+    if (!hasPendingConsolidations || activeView !== "bulk") return;
+    const timer = window.setInterval(() => {
+      void (async () => {
+        try {
+          const token = await getToken();
+          if (!token) return;
+          const history = await listBulkImportHistory(token, 100);
+          setBatchConsolidations(new Map(history.map((item) => [item.jobId, item])));
+        } catch {
+          // Ignore transient polling errors.
+        }
+      })();
+    }, 3_000);
+    return () => window.clearInterval(timer);
+  }, [activeView, getToken, hasPendingConsolidations]);
+
+  const handleDownloadConsolidated = async (batch: BatchConsolidationSummary) => {
+    setConsolidatingBusyJob(batch.jobId);
+    setError("");
+    try {
+      const token = await getToken();
+      if (!token) throw new Error("Your secure session is unavailable.");
+      const blob = await downloadConsolidatedBatchPdf(token, batch.jobId);
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = batch.filename ?? `certifyvault-batch-${batch.jobId}.pdf`;
+      link.click();
+      URL.revokeObjectURL(url);
+    } catch (downloadError) {
+      setError(
+        downloadError instanceof Error
+          ? downloadError.message
+          : "Consolidated PDF download failed.",
+      );
+    } finally {
+      setConsolidatingBusyJob(null);
+    }
+  };
+
+  const handleRetryConsolidated = async (jobId: number) => {
+    setConsolidatingBusyJob(jobId);
+    setError("");
+    try {
+      const token = await getToken();
+      if (!token) throw new Error("Your secure session is unavailable.");
+      const { consolidation } = await retryBulkConsolidation(token, jobId);
+      setBatchConsolidations((current) => {
+        const next = new Map(current);
+        next.set(jobId, consolidation);
+        return next;
+      });
+    } catch (retryError) {
+      setError(
+        retryError instanceof Error
+          ? retryError.message
+          : "PDF consolidation retry failed.",
+      );
+    } finally {
+      setConsolidatingBusyJob(null);
+    }
+  };
 
   useEffect(() => {
     const timer = window.setTimeout(() => void loadRecipients(), 0);
@@ -632,26 +717,89 @@ export default function IssuerRecipients() {
             <div className="divide-y divide-slate-100">
               {filteredBulkImportGroups.map((group) => {
                 const counts = getInvitationCounts(group.certificates);
+                const consolidation = batchConsolidations.get(group.jobId);
+                const consolidationBusy = consolidatingBusyJob === group.jobId;
+                const consolidationRunning =
+                  consolidation?.batchStatus === "completed" &&
+                  (consolidation.consolidationStatus === "pending" ||
+                    consolidation.consolidationStatus === "processing");
                 return (
                 <article key={group.jobId} className="p-5">
                   <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                     <div>
-                      <h4 className="font-semibold text-navy">Import #{group.jobId}</h4>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h4 className="font-semibold text-navy">Import #{group.jobId}</h4>
+                        {consolidation && (
+                          <span
+                            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium capitalize ${
+                              consolidation.consolidationStatus === "completed"
+                                ? "bg-emerald-50 text-emerald-700"
+                                : consolidation.consolidationStatus === "failed"
+                                  ? "bg-rose-50 text-rose-700"
+                                  : "bg-amber-50 text-amber-700"
+                            }`}
+                          >
+                            {consolidationRunning && <Loader2 size={11} className="animate-spin" />}
+                            Consolidated PDF: {consolidation.consolidationStatus}
+                          </span>
+                        )}
+                      </div>
                       <p className="mt-1 text-sm text-slate-500">
                         {new Date(group.jobCreatedAt).toLocaleString()} · {group.certificates.length} successful certificate{group.certificates.length === 1 ? "" : "s"} · {group.jobStatus.replaceAll("_", " ")}
                       </p>
+                      {consolidation?.filename && (
+                        <p className="mt-1 text-xs text-slate-500">
+                          {consolidation.filename}
+                          {consolidation.pageCount ? ` · ${consolidation.pageCount} page${consolidation.pageCount === 1 ? "" : "s"}` : ""}
+                        </p>
+                      )}
+                      {consolidation?.consolidationStatus === "failed" && consolidation.error && (
+                        <p className="mt-1 text-xs text-rose-600">{consolidation.error}</p>
+                      )}
                       <p className="mt-2 text-xs text-slate-600">
                         Invitation statistics ({counts.eligible} eligible): {counts.invitation_sent} delivered and valid · {counts.pending} pending · {counts.claimed} claimed · {counts.expired} expired · {counts.failed} failed · {counts.not_invited} not invited · {counts.revoked} revoked · {counts.notEligibleWithoutEmail} missing email
                       </p>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => { setViewingBulkQuery(""); setViewingBulkGroup(group); }}
-                      className="inline-flex items-center gap-2 self-start rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 sm:self-auto"
-                    >
-                      <Eye size={14} />
-                      View certificates
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+                      {consolidation?.canDownload && (
+                        <button
+                          type="button"
+                          disabled={consolidationBusy}
+                          onClick={() => void handleDownloadConsolidated(consolidation)}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-brand px-3 py-2 text-xs font-semibold text-white hover:bg-brand/90 disabled:opacity-50"
+                        >
+                          {consolidationBusy ? (
+                            <Loader2 size={14} className="animate-spin" />
+                          ) : (
+                            <Download size={14} />
+                          )}
+                          Download Consolidated PDF
+                        </button>
+                      )}
+                      {consolidation?.canRetry && (
+                        <button
+                          type="button"
+                          disabled={consolidationBusy}
+                          onClick={() => void handleRetryConsolidated(group.jobId)}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800 hover:bg-amber-100 disabled:opacity-50"
+                        >
+                          {consolidationBusy ? (
+                            <Loader2 size={14} className="animate-spin" />
+                          ) : (
+                            <RefreshCw size={14} />
+                          )}
+                          Retry PDF merge
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => { setViewingBulkQuery(""); setViewingBulkGroup(group); }}
+                        className="inline-flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                      >
+                        <Eye size={14} />
+                        View certificates
+                      </button>
+                    </div>
                   </div>
 
                   <div className="mt-4">

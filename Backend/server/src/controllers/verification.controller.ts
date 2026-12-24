@@ -14,6 +14,16 @@ import {
   getOriginalCertificatePdfForVerifier,
   verifyByReference,
 } from "../services/verifier-reference.service.js";
+import {
+  createBulkVerificationJob,
+  getBulkVerificationCsv,
+  getBulkVerificationJobForClerk,
+  getBulkVerificationPdfReport,
+  listBulkVerificationItems,
+  listBulkVerificationJobs,
+  retryBulkVerificationJob,
+  BulkVerificationError,
+} from "../services/bulk-verification.service.js";
 
 async function verify(
   certificateId: string,
@@ -253,6 +263,189 @@ export async function viewOriginalCertificatePdf(
         success: false,
         message: error.message,
       });
+      return;
+    }
+    next(error);
+  }
+}
+
+function bulkClerkUserId(res: Response): string | null {
+  return typeof res.locals.clerkUserId === "string" ? res.locals.clerkUserId : null;
+}
+
+export async function createBulkVerification(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  const clerkUserId = bulkClerkUserId(res);
+  if (!clerkUserId) {
+    res.status(401).json({ success: false, message: "Authentication required." });
+    return;
+  }
+  const file = req.file;
+  if (!file?.buffer) {
+    res.status(400).json({ success: false, message: "Upload exactly one consolidated PDF." });
+    return;
+  }
+  try {
+    const idempotencyKey = req.header("X-Idempotency-Key");
+    const result = await createBulkVerificationJob({
+      clerkUserId,
+      pdf: file.buffer,
+      filename: file.originalname || "consolidated-certificates.pdf",
+      ...(idempotencyKey ? { idempotencyKey } : {}),
+    });
+    res.status(202).json({ success: true, data: result });
+  } catch (error) {
+    if (error instanceof BulkVerificationError) {
+      res.status(error.statusCode).json({ success: false, message: error.message });
+      return;
+    }
+    next(error);
+  }
+}
+
+export async function listBulkVerifications(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  const clerkUserId = bulkClerkUserId(res);
+  if (!clerkUserId) {
+    res.status(401).json({ success: false, message: "Authentication required." });
+    return;
+  }
+  try {
+    const limit = Number(req.query.limit ?? 20);
+    const offset = Number(req.query.offset ?? 0);
+    const jobs = await listBulkVerificationJobs(clerkUserId, limit, offset);
+    res.json({ success: true, data: { jobs } });
+  } catch (error) {
+    if (error instanceof BulkVerificationError) {
+      res.status(error.statusCode).json({ success: false, message: error.message });
+      return;
+    }
+    next(error);
+  }
+}
+
+export async function getBulkVerification(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  const clerkUserId = bulkClerkUserId(res);
+  if (!clerkUserId) {
+    res.status(401).json({ success: false, message: "Authentication required." });
+    return;
+  }
+  const jobId = Number(req.params.jobId);
+  try {
+    const data = await getBulkVerificationJobForClerk(clerkUserId, jobId);
+    res.set("Cache-Control", "no-store").json({ success: true, data });
+  } catch (error) {
+    if (error instanceof BulkVerificationError) {
+      res.status(error.statusCode).json({ success: false, message: error.message });
+      return;
+    }
+    next(error);
+  }
+}
+
+export async function getBulkVerificationItems(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  const clerkUserId = bulkClerkUserId(res);
+  if (!clerkUserId) {
+    res.status(401).json({ success: false, message: "Authentication required." });
+    return;
+  }
+  try {
+    const items = await listBulkVerificationItems(
+      clerkUserId,
+      Number(req.params.jobId),
+      Number(req.query.limit ?? 100),
+      Number(req.query.offset ?? 0),
+    );
+    res.set("Cache-Control", "no-store").json({ success: true, data: { items } });
+  } catch (error) {
+    if (error instanceof BulkVerificationError) {
+      res.status(error.statusCode).json({ success: false, message: error.message });
+      return;
+    }
+    next(error);
+  }
+}
+
+export async function retryBulkVerification(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  const clerkUserId = bulkClerkUserId(res);
+  if (!clerkUserId) {
+    res.status(401).json({ success: false, message: "Authentication required." });
+    return;
+  }
+  try {
+    const data = await retryBulkVerificationJob(clerkUserId, Number(req.params.jobId));
+    res.status(202).json({ success: true, data });
+  } catch (error) {
+    if (error instanceof BulkVerificationError) {
+      res.status(error.statusCode).json({ success: false, message: error.message });
+      return;
+    }
+    next(error);
+  }
+}
+
+export async function downloadBulkVerificationCsv(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  const clerkUserId = bulkClerkUserId(res);
+  if (!clerkUserId) {
+    res.status(401).json({ success: false, message: "Authentication required." });
+    return;
+  }
+  try {
+    const csv = await getBulkVerificationCsv(clerkUserId, Number(req.params.jobId));
+    res.set("Cache-Control", "no-store")
+      .set("Content-Disposition", `attachment; filename="bulk-verification-${req.params.jobId}.csv"`)
+      .type("text/csv")
+      .send(csv);
+  } catch (error) {
+    if (error instanceof BulkVerificationError) {
+      res.status(error.statusCode).json({ success: false, message: error.message });
+      return;
+    }
+    next(error);
+  }
+}
+
+export async function downloadBulkVerificationPdf(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  const clerkUserId = bulkClerkUserId(res);
+  if (!clerkUserId) {
+    res.status(401).json({ success: false, message: "Authentication required." });
+    return;
+  }
+  try {
+    const pdf = await getBulkVerificationPdfReport(clerkUserId, Number(req.params.jobId));
+    res.set("Cache-Control", "no-store")
+      .set("Content-Disposition", `attachment; filename="bulk-verification-${req.params.jobId}.pdf"`)
+      .type("application/pdf")
+      .send(pdf);
+  } catch (error) {
+    if (error instanceof BulkVerificationError) {
+      res.status(error.statusCode).json({ success: false, message: error.message });
       return;
     }
     next(error);

@@ -2,7 +2,14 @@ import { Router } from "express";
 import type { NextFunction, Request, Response } from "express";
 import multer from "multer";
 import {
+  createBulkVerification,
+  downloadBulkVerificationCsv,
+  downloadBulkVerificationPdf,
   getOcrHealth,
+  getBulkVerification,
+  getBulkVerificationItems,
+  listBulkVerifications,
+  retryBulkVerification,
   verifyCertificate,
   verifyCertificateQr,
   verifyCertificateReference,
@@ -34,6 +41,43 @@ const uploadVerificationDocument = multer({
   },
 });
 
+const uploadBulkVerificationPdf = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 25 * 1024 * 1024, files: 1 },
+  fileFilter: (_req, file, callback) => {
+    const normalizedMime = file.mimetype.split(";")[0]?.trim().toLowerCase() ?? "";
+    if (normalizedMime === "application/pdf") {
+      callback(null, true);
+      return;
+    }
+    callback(new Error("Upload exactly one PDF consolidated certificate document."));
+  },
+});
+
+function handleBulkVerificationUpload(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  uploadBulkVerificationPdf.single("file")(req, res, (error: unknown) => {
+    if (!error) {
+      next();
+      return;
+    }
+    if (error instanceof multer.MulterError && error.code === "LIMIT_FILE_SIZE") {
+      res.status(413).json({
+        success: false,
+        message: "The consolidated PDF must be 25 MB or smaller.",
+      });
+      return;
+    }
+    res.status(400).json({
+      success: false,
+      message: error instanceof Error ? error.message : "The PDF could not be uploaded.",
+    });
+  });
+}
+
 function handleVerificationUpload(
   req: Request,
   res: Response,
@@ -62,6 +106,50 @@ function handleVerificationUpload(
 }
 
 const router = Router();
+
+router.post(
+  "/bulk",
+  authMiddleware,
+  requireRole("verifier", "admin"),
+  handleBulkVerificationUpload,
+  createBulkVerification,
+);
+router.get(
+  "/bulk",
+  authMiddleware,
+  requireRole("verifier", "admin"),
+  listBulkVerifications,
+);
+router.get(
+  "/bulk/:jobId",
+  authMiddleware,
+  requireRole("verifier", "admin"),
+  getBulkVerification,
+);
+router.get(
+  "/bulk/:jobId/items",
+  authMiddleware,
+  requireRole("verifier", "admin"),
+  getBulkVerificationItems,
+);
+router.post(
+  "/bulk/:jobId/retry",
+  authMiddleware,
+  requireRole("verifier", "admin"),
+  retryBulkVerification,
+);
+router.get(
+  "/bulk/:jobId/report.csv",
+  authMiddleware,
+  requireRole("verifier", "admin"),
+  downloadBulkVerificationCsv,
+);
+router.get(
+  "/bulk/:jobId/report.pdf",
+  authMiddleware,
+  requireRole("verifier", "admin"),
+  downloadBulkVerificationPdf,
+);
 
 // Authenticated verifier reference check (no OCR) & inline original PDF view
 router.post(

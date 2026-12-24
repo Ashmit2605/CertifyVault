@@ -10,15 +10,19 @@ import {
   createRecipient,
   attestAndInviteImport,
   decideIssuerClaim,
+  downloadImportJobConsolidatedPdf,
   getClaimDeliveryStatus,
   getIssuerClaimRequests,
   getRecipientCertificates,
   getRecipientCertificateGroups,
   listActiveImportJobs,
+  listBulkImportHistory,
   listRecipients,
   markRecipientContactVerified,
   queueClaimInvitation,
   readImportJob,
+  readImportJobConsolidation,
+  retryImportJobConsolidation,
   revokeInvitations,
 } from "../controllers/credential-lifecycle.controller.js";
 import { getAnalytics } from "../controllers/analytics.controller.js";
@@ -60,8 +64,12 @@ router.post("/credentials/:certificateId/invitations", queueClaimInvitation);
 router.get("/credentials/:certificateId/invitations", getClaimDeliveryStatus);
 router.delete("/credentials/:certificateId/invitations", revokeInvitations);
 router.get("/import-jobs", listActiveImportJobs);
+router.get("/import-jobs/history", listBulkImportHistory);
 router.post("/import-jobs", createImportJob);
 router.post("/import-jobs/:jobId/attest-and-invite", attestAndInviteImport);
+router.get("/import-jobs/:jobId/consolidation", readImportJobConsolidation);
+router.get("/import-jobs/:jobId/consolidated/download", downloadImportJobConsolidatedPdf);
+router.post("/import-jobs/:jobId/consolidation/retry", retryImportJobConsolidation);
 router.get("/import-jobs/:jobId", readImportJob);
 router.get("/templates", listIssuerTemplates);
 router.post("/templates", createIssuerTemplate);

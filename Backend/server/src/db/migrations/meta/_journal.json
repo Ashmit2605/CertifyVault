@@ -78,6 +78,20 @@
       "when": 1797867750200,
       "tag": "0009_curvy_payback",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1798097582373,
+      "tag": "0010_add_bulk_pdf_consolidation",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1798097582374,
+      "tag": "0011_add_bulk_verification_jobs",
+      "breakpoints": true
     }
   ]
 }

@@ -23,6 +23,10 @@ import {
   issueCertificate,
   type CertificateIssueInput,
 } from "./certificate.service.js";
+import {
+  processPendingConsolidationsOnce,
+  toBatchConsolidationSummary,
+} from "./pdf-consolidation.service.js";
 import { verifySignedW3cCredential } from "./w3c-credential.service.js";
 import {
   bulkImportDocuments,
@@ -3443,7 +3447,17 @@ export async function getImportJob(clerkUserId: string, jobId: number) {
     .leftJoin(certificates, eq(bulkImportDocuments.certificateRowId, certificates.id))
     .where(eq(bulkImportDocuments.jobId, jobId))
     .orderBy(bulkImportDocuments.rowNumber);
-  return { ...job, documents };
+  const {
+    consolidatedStorageKey: _storageKey,
+    consolidatedHash: _hash,
+    consolidationStartedAt: _startedAt,
+    ...publicJob
+  } = job;
+  return {
+    ...publicJob,
+    consolidation: toBatchConsolidationSummary(job),
+    documents,
+  };
 }
 
 function importIssueInput(
@@ -3602,6 +3616,13 @@ async function refreshImportJob(jobId: number) {
       status,
       completedDocuments,
       failedDocuments: counts.failed,
+      ...(status === "completed_with_errors"
+        ? {
+            consolidationStatus: "failed" as const,
+            consolidationError:
+              "Batch finished with errors; all certificates must succeed before consolidation.",
+          }
+        : {}),
       updatedAt: new Date(),
     })
     .where(eq(bulkImportJobs.id, jobId));
@@ -3775,14 +3796,24 @@ export function startBulkImportWorker() {
     return;
   }
   let processing = false;
+  let consolidating = false;
   const timer = setInterval(() => {
-    if (processing) return;
-    processing = true;
-    void processBulkImportOnce()
-      .catch((error: unknown) => {
-        console.error("Bulk import worker failed:", { ...workerErrorDetails(error) });
-      })
-      .finally(() => { processing = false; });
+    if (!processing) {
+      processing = true;
+      void processBulkImportOnce()
+        .catch((error: unknown) => {
+          console.error("Bulk import worker failed:", { ...workerErrorDetails(error) });
+        })
+        .finally(() => { processing = false; });
+    }
+    if (!consolidating) {
+      consolidating = true;
+      void processPendingConsolidationsOnce()
+        .catch((error: unknown) => {
+          console.error("Bulk PDF consolidation worker failed:", { ...workerErrorDetails(error) });
+        })
+        .finally(() => { consolidating = false; });
+    }
   }, 2_000);
   timer.unref();
 }

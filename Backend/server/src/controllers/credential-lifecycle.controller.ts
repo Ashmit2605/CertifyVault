@@ -44,6 +44,13 @@ import {
   enqueueImportJob,
 } from "../services/credential-lifecycle.service.js";
 import { readCertificatePdf } from "../services/certificate-storage.service.js";
+import {
+  PdfConsolidationError,
+  downloadConsolidatedBatchPdf,
+  getBatchConsolidationStatus,
+  listIssuerBulkImportHistory,
+  retryBatchConsolidation,
+} from "../services/pdf-consolidation.service.js";
 
 const recipientSchema = z.object({
   recipientName: z.string().trim().min(1).max(255),
@@ -158,7 +165,7 @@ function clerkUserId(res: Response) {
 }
 
 function handleError(error: unknown, res: Response, next: NextFunction) {
-  if (error instanceof CredentialLifecycleError) {
+  if (error instanceof CredentialLifecycleError || error instanceof PdfConsolidationError) {
     res.status(error.statusCode).json({ success: false, message: error.message });
   } else {
     next(error);
@@ -874,6 +881,73 @@ export async function readImportJob(req: Request, res: Response, next: NextFunct
   try {
     const job = await getImportJob(clerkUserId(res), jobId);
     res.json({ success: true, data: { job } });
+  } catch (error) {
+    handleError(error, res, next);
+  }
+}
+
+export async function listBulkImportHistory(req: Request, res: Response, next: NextFunction) {
+  try {
+    const batches = await listIssuerBulkImportHistory(clerkUserId(res), req.query.limit);
+    res.json({ success: true, data: { batches } });
+  } catch (error) {
+    handleError(error, res, next);
+  }
+}
+
+export async function readImportJobConsolidation(req: Request, res: Response, next: NextFunction) {
+  const jobId = Number(req.params.jobId);
+  if (!Number.isSafeInteger(jobId) || jobId < 1) {
+    res.status(400).json({ success: false, message: "Import job ID is invalid." });
+    return;
+  }
+  try {
+    const consolidation = await getBatchConsolidationStatus(clerkUserId(res), jobId);
+    res.json({ success: true, data: { consolidation } });
+  } catch (error) {
+    handleError(error, res, next);
+  }
+}
+
+export async function downloadImportJobConsolidatedPdf(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  const jobId = Number(req.params.jobId);
+  if (!Number.isSafeInteger(jobId) || jobId < 1) {
+    res.status(400).json({ success: false, message: "Import job ID is invalid." });
+    return;
+  }
+  try {
+    const { filename, pdf } = await downloadConsolidatedBatchPdf(clerkUserId(res), jobId);
+    res
+      .status(200)
+      .set("Cache-Control", "private, no-store")
+      .type("application/pdf")
+      .attachment(filename)
+      .send(pdf);
+  } catch (error) {
+    handleError(error, res, next);
+  }
+}
+
+export async function retryImportJobConsolidation(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  const jobId = Number(req.params.jobId);
+  if (!Number.isSafeInteger(jobId) || jobId < 1) {
+    res.status(400).json({ success: false, message: "Import job ID is invalid." });
+    return;
+  }
+  try {
+    const result = await retryBatchConsolidation(clerkUserId(res), jobId);
+    res.status(result.alreadyCompleted ? 200 : 202).json({
+      success: true,
+      data: result,
+    });
   } catch (error) {
     handleError(error, res, next);
   }

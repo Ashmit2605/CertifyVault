@@ -1,13 +1,17 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useAuth } from "@clerk/clerk-react";
 import { useNavigate } from "react-router-dom";
 import {
   AlertTriangle,
   ArrowLeft,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Download,
   FileSpreadsheet,
+  FileText,
   Loader2,
+  RefreshCw,
   ShieldCheck,
   UploadCloud,
   X,
@@ -15,12 +19,17 @@ import {
 import { PageHeader } from "../../../../Pages/IssuerDashLayout/IssuerDashLayout";
 import {
   downloadCertificate,
+  downloadConsolidatedBatchPdf,
+  getBulkConsolidationStatus,
   issueCertificate,
   createBulkImportJob,
   getBulkImportJob,
   listActiveBulkImportJobs,
+  listBulkImportHistory,
   queueIssuerClaimInvitation,
+  retryBulkConsolidation,
   retryRegistration,
+  type BatchConsolidationSummary,
   type BulkImportJob,
   type CertificateIssueInput,
   type CertificateRecord,
@@ -306,8 +315,53 @@ export default function IssueCertificate() {
     return stored ? Number(stored) : null;
   });
   const [activeJobs, setActiveJobs] = useState<{ id: number; status: string; totalDocuments: number; completedDocuments: number }[]>([]);
+  const [batchHistory, setBatchHistory] = useState<BatchConsolidationSummary[]>([]);
+  const [consolidationBusyId, setConsolidationBusyId] = useState<number | null>(null);
+  const [consolidationActionError, setConsolidationActionError] = useState("");
+  const [summaryConsolidation, setSummaryConsolidation] = useState<BatchConsolidationSummary | null>(null);
+  const [selectedFileMeta, setSelectedFileMeta] = useState<{ name: string; size: number } | null>(null);
+  const [isDraggingFile, setIsDraggingFile] = useState(false);
+  const [showAllBatches, setShowAllBatches] = useState(false);
+  const [expandedErrorIds, setExpandedErrorIds] = useState<Set<number>>(() => new Set());
   // Ref so the poll loop can check if it should stop after unmount.
   const pollingRef = useRef(false);
+
+  const toggleBatchError = (jobId: number) => {
+    setExpandedErrorIds((current) => {
+      const next = new Set(current);
+      if (next.has(jobId)) next.delete(jobId);
+      else next.add(jobId);
+      return next;
+    });
+  };
+
+  const formatFileSize = (bytes: number) => {
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  };
+
+  const formatBatchDate = (iso: string) => {
+    const date = new Date(iso);
+    if (Number.isNaN(date.getTime())) return "";
+    return date.toLocaleString(undefined, {
+      month: "short",
+      day: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+    });
+  };
+
+  const loadBatchHistory = useCallback(async () => {
+    try {
+      const token = await getToken();
+      if (!token) return;
+      const batches = await listBulkImportHistory(token, 20);
+      setBatchHistory(batches);
+    } catch {
+      // Non-critical background history refresh.
+    }
+  }, [getToken]);
 
   useEffect(() => {
     let active = true;
@@ -338,6 +392,7 @@ export default function IssueCertificate() {
         if (!token) return;
         const jobs = await listActiveBulkImportJobs(token);
         setActiveJobs(jobs);
+        void loadBatchHistory();
         // If we have a persisted job ID that is still active, switch to bulk tab.
         const stored = sessionStorage.getItem(SESSION_KEY);
         if (stored && jobs.some((j) => j.id === Number(stored))) {
@@ -349,6 +404,58 @@ export default function IssueCertificate() {
     })();
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Poll batch consolidation status while any completed batch is still pending/processing.
+  const hasPendingConsolidation = batchHistory.some(
+    (batch) =>
+      batch.batchStatus === "completed" &&
+      (batch.consolidationStatus === "pending" || batch.consolidationStatus === "processing"),
+  );
+  useEffect(() => {
+    if (!hasPendingConsolidation) return;
+    const timer = window.setInterval(() => {
+      void loadBatchHistory();
+    }, 3_000);
+    return () => window.clearInterval(timer);
+  }, [hasPendingConsolidation, loadBatchHistory]);
+
+  // Poll the completion modal's consolidation status until terminal.
+  const summaryJobId = bulkSummary?.job.id ?? null;
+  const summaryConsolidationStatus = summaryConsolidation?.consolidationStatus ?? null;
+  const summaryBatchStatus = summaryConsolidation?.batchStatus ?? bulkSummary?.job.status ?? null;
+  useEffect(() => {
+    if (
+      summaryJobId === null ||
+      summaryBatchStatus !== "completed" ||
+      summaryConsolidationStatus === "completed" ||
+      summaryConsolidationStatus === "failed"
+    ) {
+      return;
+    }
+    let active = true;
+    const refresh = async () => {
+      try {
+        const token = await getToken();
+        if (!token || !active) return;
+        const status = await getBulkConsolidationStatus(token, summaryJobId);
+        if (active) {
+          setSummaryConsolidation(status);
+          if (status.consolidationStatus === "completed" || status.consolidationStatus === "failed") {
+            void loadBatchHistory();
+          }
+        }
+      } catch {
+        // Ignore transient polling errors.
+      }
+    };
+    const timer = window.setInterval(() => {
+      void refresh();
+    }, 2_500);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [getToken, loadBatchHistory, summaryBatchStatus, summaryConsolidationStatus, summaryJobId]);
 
   // Keep sessionStorage in sync with bulkJobId.
   useEffect(() => {
@@ -471,6 +578,7 @@ export default function IssueCertificate() {
   const handleBulkFile = async (file: File | undefined) => {
     setBulkError("");
     setBulkRows([]);
+    setSelectedFileMeta(null);
     if (!file) return;
     if (file.size > 1_000_000) {
       setBulkError("Spreadsheet files must be smaller than 1 MB.");
@@ -480,8 +588,10 @@ export default function IssueCertificate() {
       const extension = file.name.split(".").pop()?.toLowerCase();
       if (extension === "csv") {
         setBulkRows(parseBulkRows(parseCsv(await file.text()), selectedTemplate));
+        setSelectedFileMeta({ name: file.name, size: file.size });
       } else if (extension === "xlsx") {
         setBulkRows(await parseBulkExcel(file, selectedTemplate));
+        setSelectedFileMeta({ name: file.name, size: file.size });
       } else {
         throw new Error("Choose a CSV or Excel workbook (.xlsx) file.");
       }
@@ -550,13 +660,66 @@ export default function IssueCertificate() {
       validRows,
       invalidRows: bulkRows.filter((row) => row.input === null),
     });
+    setSummaryConsolidation(job.consolidation ?? null);
     setBulkJobId(null);
     setActiveJobs((jobs) => jobs.filter((activeJob) => activeJob.id !== job.id));
+    void loadBatchHistory();
+  };
+
+  const handleDownloadConsolidated = async (batch: BatchConsolidationSummary) => {
+    setConsolidationBusyId(batch.jobId);
+    setConsolidationActionError("");
+    try {
+      const token = await getToken();
+      if (!token) throw new Error("Your secure session is unavailable.");
+      const blob = await downloadConsolidatedBatchPdf(token, batch.jobId);
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = batch.filename ?? `certifyvault-batch-${batch.jobId}.pdf`;
+      link.click();
+      URL.revokeObjectURL(url);
+    } catch (downloadError) {
+      setConsolidationActionError(
+        downloadError instanceof Error
+          ? downloadError.message
+          : "Consolidated PDF download failed.",
+      );
+    } finally {
+      setConsolidationBusyId(null);
+    }
+  };
+
+  const handleRetryConsolidated = async (jobId: number) => {
+    setConsolidationBusyId(jobId);
+    setConsolidationActionError("");
+    try {
+      const token = await getToken();
+      if (!token) throw new Error("Your secure session is unavailable.");
+      const { consolidation } = await retryBulkConsolidation(token, jobId);
+      setBatchHistory((current) =>
+        current.map((item) => (item.jobId === jobId ? consolidation : item)),
+      );
+      if (bulkSummary?.job.id === jobId) {
+        setSummaryConsolidation(consolidation);
+      }
+      void loadBatchHistory();
+    } catch (retryError) {
+      setConsolidationActionError(
+        retryError instanceof Error
+          ? retryError.message
+          : "Consolidation retry failed.",
+      );
+    } finally {
+      setConsolidationBusyId(null);
+    }
   };
 
   const closeBulkSummary = () => {
     setBulkSummary(null);
+    setSummaryConsolidation(null);
     setBulkRows([]);
+    setSelectedFileMeta(null);
     setBulkProgress(0);
     setBulkError("");
     setBulkJobId(null);
@@ -632,6 +795,15 @@ export default function IssueCertificate() {
     setInvitationMessage("");
   };
 
+  const validBulkCount = bulkRows.filter((row) => row.input).length;
+  const invalidBulkCount = bulkRows.length - validBulkCount;
+  const initialBatchLimit = 5;
+  const visibleBatches = showAllBatches
+    ? batchHistory
+    : batchHistory.slice(0, initialBatchLimit);
+  const hasHiddenBatches = batchHistory.length > initialBatchLimit;
+  const requiredColumnsText = `studentName, issueDate${!selectedTemplate ? ", title, course" : ""}`;
+
   return (
     <div className="space-y-6">
       <div className="overflow-hidden rounded-2xl border border-slate-100 bg-white shadow-sm">
@@ -639,13 +811,13 @@ export default function IssueCertificate() {
           title="Issue Certificate"
           description="Generate a signed, verifiable certificate for a student"
         />
-        <div className="flex gap-2 border-b border-slate-100 px-6 pt-4">
+        <div className="flex gap-2 border-b border-slate-100 px-6 pt-2.5">
           {(["single", "bulk"] as const).map((tab) => (
             <button
               key={tab}
               type="button"
               onClick={() => setActiveTab(tab)}
-              className={`border-b-2 px-4 py-2.5 text-sm font-medium ${
+              className={`border-b-2 px-4 py-2 text-sm font-medium transition-colors ${
                 activeTab === tab
                   ? "border-brand text-brand"
                   : "border-transparent text-slate-500 hover:text-navy"
@@ -655,44 +827,47 @@ export default function IssueCertificate() {
             </button>
           ))}
         </div>
-        <div className="border-b border-slate-100 bg-slate-50/60 px-6 py-4">
-          <label className="mb-1.5 block text-sm font-medium text-navy" htmlFor="certificate-template">
-            Certificate design
-          </label>
-          <select
-            id="certificate-template"
-            value={form.templateId ?? ""}
-            onChange={(event) => {
-              const templateId = event.target.value ? Number(event.target.value) : null;
-              const template = templates.find((item) => item.id === templateId);
-              setForm((current) => ({
-                ...current,
-                templateId,
-                templateVersionId: template?.version?.id ?? null,
-                templateValues: template ? {} : undefined,
-              }));
-              setBulkRows([]);
-              setBulkError("");
-            }}
-            className="w-full max-w-xl rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm outline-none focus:ring-2 focus:ring-brand/40"
-          >
-            <option value="">Built-in certificate layout</option>
-            {templates.map((template) => (
-              <option key={template.id} value={template.id}>
-                {template.templateName}
-              </option>
-            ))}
-          </select>
-          {templateLoadError ? (
-            <p role="alert" className="mt-1 text-xs text-rose-600">{templateLoadError}</p>
-          ) : (
-            <p className="mt-1 text-xs text-slate-500">
-              {selectedTemplate
-                ? "Dynamic values are taken from this saved template. Static fields are filled in the Designer."
-                : "Choose an active template or use the built-in layout."}
-            </p>
-          )}
-        </div>
+        {activeTab === "single" && (
+          <div className="border-b border-slate-100 bg-slate-50/60 px-6 py-3.5">
+            <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500" htmlFor="certificate-template">
+              Certificate design
+            </label>
+            <select
+              id="certificate-template"
+              value={form.templateId ?? ""}
+              onChange={(event) => {
+                const templateId = event.target.value ? Number(event.target.value) : null;
+                const template = templates.find((item) => item.id === templateId);
+                setForm((current) => ({
+                  ...current,
+                  templateId,
+                  templateVersionId: template?.version?.id ?? null,
+                  templateValues: template ? {} : undefined,
+                }));
+                setBulkRows([]);
+                setSelectedFileMeta(null);
+                setBulkError("");
+              }}
+              className="w-full max-w-xl rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-brand/40"
+            >
+              <option value="">Built-in certificate layout</option>
+              {templates.map((template) => (
+                <option key={template.id} value={template.id}>
+                  {template.templateName}
+                </option>
+              ))}
+            </select>
+            {templateLoadError ? (
+              <p role="alert" className="mt-1 text-xs text-rose-600">{templateLoadError}</p>
+            ) : (
+              <p className="mt-1 text-xs text-slate-500">
+                {selectedTemplate
+                  ? "Dynamic values are taken from this saved template. Static fields are filled in the Designer."
+                  : "Choose an active template or use the built-in layout."}
+              </p>
+            )}
+          </div>
+        )}
 
         {activeTab === "single" && (
           <div className="grid gap-8 p-6 xl:grid-cols-[minmax(0,1fr)_minmax(320px,0.8fr)]">
@@ -995,192 +1170,564 @@ export default function IssueCertificate() {
         )}
 
         {activeTab === "bulk" && (
-          <div className="mx-auto max-w-3xl space-y-5 p-6">
-            {/* Active jobs banner — shown when server has in-progress jobs */}
-            {activeJobs.length > 0 && (
-              <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 space-y-2">
-                <p className="text-sm font-semibold text-amber-800">Jobs running on the server</p>
-                {activeJobs.map((job) => (
-                  <div key={job.id} className="flex items-center justify-between gap-3">
-                    <p className="text-xs text-amber-700">
-                      Job #{job.id} — {job.completedDocuments}/{job.totalDocuments} processed ({job.status})
-                    </p>
+            <div className="p-5">
+              {/* Active jobs banner — compact bar when server has in-progress jobs */}
+              {activeJobs.length > 0 && (
+                <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50/80 px-4 py-2.5">
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-amber-800">
+                    <span className="inline-flex items-center gap-1.5 font-semibold">
+                      <Loader2 size={13} className="animate-spin" />
+                      Active on server:
+                    </span>
+                    {activeJobs.map((job) => (
+                      <span key={job.id} className="inline-flex items-center gap-2">
+                        <span>
+                          Batch #{job.id} ({job.completedDocuments}/{job.totalDocuments})
+                        </span>
+                        <button
+                          type="button"
+                          disabled={bulkBusy}
+                          onClick={() => void handleResumeBulkJob(job.id)}
+                          className="rounded-md bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-900 hover:bg-amber-200 disabled:opacity-50 transition-colors"
+                        >
+                          Track
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="grid gap-5 lg:grid-cols-[minmax(0,1.08fr)_minmax(340px,0.92fr)] lg:items-start">
+                {/* Left Column: Certificate Upload */}
+                <section
+                  aria-labelledby="bulk-upload-heading"
+                  className="min-w-0 rounded-xl border border-slate-200 bg-white shadow-sm"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-3.5">
+                    <div className="min-w-0">
+                      <h2 id="bulk-upload-heading" className="text-sm font-semibold text-navy">
+                        Upload certificate batch
+                      </h2>
+                      <p className="text-xs text-slate-500">
+                        CSV or Excel (.xlsx), up to {maxBulkDocuments} records. Queued durably in the background.
+                      </p>
+                    </div>
                     <button
                       type="button"
-                      disabled={bulkBusy}
-                      onClick={() => void handleResumeBulkJob(job.id)}
-                      className="shrink-0 rounded-lg bg-amber-100 px-3 py-1.5 text-xs font-semibold text-amber-800 hover:bg-amber-200 disabled:opacity-50 transition-colors"
+                      onClick={() => {
+                        const headers = [
+                          "studentName", "certificateNumber",
+                          ...(!selectedTemplate ? ["title", "course", "grade"] : []),
+                          "issueDate", "expiryDate", "recipientEmail", "institutionReference",
+                          ...dynamicFields.map((field) => field.name),
+                        ];
+                        const example = [
+                          "Example Student", "INST-2026-001",
+                          ...(!selectedTemplate ? ["Bachelor of Science", "Computer Science", "8.5"] : []),
+                          "2026-06-01", "", "", "",
+                          ...dynamicFields.map(() => ""),
+                        ];
+                        const csvCell = (value: string) => /[",\r\n]/.test(value)
+                          ? `"${value.replace(/"/g, '""')}"`
+                          : value;
+                        const csv = [headers, example].map((row) => row.map(csvCell).join(",")).join("\r\n");
+                        const link = document.createElement("a");
+                        link.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
+                        link.download = "certifyvault-certificates.csv";
+                        link.click();
+                        URL.revokeObjectURL(link.href);
+                      }}
+                      className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-brand/20 bg-brand-light px-2.5 py-1.5 text-xs font-semibold text-brand transition-colors hover:bg-brand/10"
                     >
-                      Track
+                      <Download size={13} />
+                      CSV template
                     </button>
                   </div>
-                ))}
-              </div>
-            )}
 
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h2 className="font-semibold text-navy">Certificate batch</h2>
-                <p className="mt-1 text-sm text-slate-500">
-                  Upload up to {maxBulkDocuments} records from a CSV or the first worksheet of an Excel (.xlsx) file. Processing is queued durably on the server — you can safely close this page.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  const headers = [
-                    "studentName", "certificateNumber",
-                    ...(!selectedTemplate ? ["title", "course", "grade"] : []),
-                    "issueDate", "expiryDate", "recipientEmail", "institutionReference",
-                    ...dynamicFields.map((field) => field.name),
-                  ];
-                  const example = [
-                    "Example Student", "INST-2026-001",
-                    ...(!selectedTemplate ? ["Bachelor of Science", "Computer Science", "8.5"] : []),
-                    "2026-06-01", "", "", "",
-                    ...dynamicFields.map(() => ""),
-                  ];
-                  const csvCell = (value: string) => /[",\r\n]/.test(value)
-                    ? `"${value.replace(/"/g, '""')}"`
-                    : value;
-                  const csv = [headers, example].map((row) => row.map(csvCell).join(",")).join("\r\n");
-                  const link = document.createElement("a");
-                  link.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
-                  link.download = "certifyvault-certificates.csv";
-                  link.click();
-                  URL.revokeObjectURL(link.href);
-                }}
-                className="text-sm font-medium text-brand hover:underline"
-              >
-                Download CSV template
-              </button>
-            </div>
+                  <div className="space-y-4 p-4">
+                    {/* Compact Certificate Design Selector */}
+                    <div>
+                      <div className="flex items-center justify-between gap-2">
+                        <label className="text-xs font-semibold text-navy" htmlFor="certificate-template">
+                          Certificate design
+                        </label>
+                        <span className="truncate text-[11px] text-slate-400">
+                          {selectedTemplate ? "Saved template" : "Built-in layout"}
+                        </span>
+                      </div>
+                      <select
+                        id="certificate-template"
+                        value={form.templateId ?? ""}
+                        onChange={(event) => {
+                          const templateId = event.target.value ? Number(event.target.value) : null;
+                          const template = templates.find((item) => item.id === templateId);
+                          setForm((current) => ({
+                            ...current,
+                            templateId,
+                            templateVersionId: template?.version?.id ?? null,
+                            templateValues: template ? {} : undefined,
+                          }));
+                          setBulkRows([]);
+                          setSelectedFileMeta(null);
+                          setBulkError("");
+                        }}
+                        className="mt-1.5 w-full rounded-lg border border-slate-200 bg-slate-50/70 px-3 py-2 text-sm text-navy outline-none transition focus:border-brand focus:bg-white focus:ring-2 focus:ring-brand/20"
+                      >
+                        <option value="">Built-in certificate layout</option>
+                        {templates.map((template) => (
+                          <option key={template.id} value={template.id}>
+                            {template.templateName}
+                          </option>
+                        ))}
+                      </select>
+                      {templateLoadError ? (
+                        <p role="alert" className="mt-1 text-xs text-rose-600">{templateLoadError}</p>
+                      ) : (
+                        <p className="mt-1 text-[11px] text-slate-500">
+                          {selectedTemplate
+                            ? "Dynamic values come from the spreadsheet; static fields use the Designer."
+                            : "Choose an active template or continue with the built-in layout."}
+                        </p>
+                      )}
+                    </div>
 
-            <label className="flex cursor-pointer flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-slate-200 py-10 hover:border-brand/40 hover:bg-brand-light/30">
-              <UploadCloud size={30} className="text-brand" />
-              <span className="text-sm font-medium text-navy">
-                Choose a CSV or Excel (.xlsx) file
-              </span>
-              <span className="text-xs text-slate-400">
-                Required columns: studentName, issueDate{!selectedTemplate ? ", title, course" : ""}.
-                {dynamicFields.length > 0
-                  ? ` Template values use exact field names: ${dynamicFields.map((field) => field.name).join(", ")}.`
-                  : " Add template-specific columns when using a template."}
-              </span>
-              <input
-                type="file"
-                accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-                className="hidden"
-                disabled={bulkBusy}
-                onChange={(event) => {
-                  void handleBulkFile(event.target.files?.[0]);
-                  event.target.value = "";
-                }}
-              />
-            </label>
+                    {/* Compact Drag-and-Drop Zone */}
+                    <label
+                      onDragOver={(event) => {
+                        event.preventDefault();
+                        if (!bulkBusy) setIsDraggingFile(true);
+                      }}
+                      onDragLeave={(event) => {
+                        event.preventDefault();
+                        setIsDraggingFile(false);
+                      }}
+                      onDrop={(event) => {
+                        event.preventDefault();
+                        setIsDraggingFile(false);
+                        if (bulkBusy) return;
+                        void handleBulkFile(event.dataTransfer.files?.[0]);
+                      }}
+                      className={`flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed px-4 py-6 text-center transition-colors ${
+                        bulkBusy
+                          ? "cursor-not-allowed border-slate-200 bg-slate-50/60 opacity-70"
+                          : isDraggingFile
+                            ? "border-brand bg-brand-light/70"
+                            : "border-slate-200 bg-slate-50/40 hover:border-brand/40 hover:bg-brand-light/30"
+                      }`}
+                    >
+                      <div className="mb-2 flex h-10 w-10 items-center justify-center rounded-full bg-brand-light text-brand">
+                        <UploadCloud size={20} />
+                      </div>
+                      <span className="text-sm font-semibold text-navy">
+                        Drop your CSV or Excel file here, or <span className="text-brand underline underline-offset-2">browse</span>
+                      </span>
+                      <span className="mt-1 text-xs text-slate-500">
+                        Required: <span className="font-medium text-slate-600">{requiredColumnsText}</span>
+                        {dynamicFields.length > 0 && (
+                          <span className="block mt-0.5 text-[11px] text-slate-400">
+                            Template fields: {dynamicFields.map((field) => field.name).join(", ")}
+                          </span>
+                        )}
+                      </span>
+                      <span className="mt-1 text-[11px] text-slate-400">
+                        Supports .csv and .xlsx · max 1 MB · max {maxBulkDocuments} rows
+                      </span>
+                      <input
+                        type="file"
+                        accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                        className="hidden"
+                        disabled={bulkBusy}
+                        onChange={(event) => {
+                          void handleBulkFile(event.target.files?.[0]);
+                          event.target.value = "";
+                        }}
+                      />
+                    </label>
 
-            {bulkError && (
-              <p role="alert" className="rounded-lg bg-rose-50 p-3 text-sm text-rose-700">
-                {bulkError}
-              </p>
-            )}
+                    {/* Selected File Info */}
+                    {selectedFileMeta && (
+                      <div className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50/70 px-3 py-2">
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <FileSpreadsheet size={16} className="shrink-0 text-brand" />
+                          <div className="min-w-0">
+                            <p className="truncate text-xs font-semibold text-navy">
+                              {selectedFileMeta.name}
+                            </p>
+                            <p className="text-[11px] text-slate-500">
+                              {formatFileSize(selectedFileMeta.size)} · {bulkRows.length} row{bulkRows.length === 1 ? "" : "s"} parsed
+                            </p>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            stopPolling();
+                            setBulkRows([]);
+                            setSelectedFileMeta(null);
+                            setBulkProgress(0);
+                            setBulkError("");
+                            setBulkJobId(null);
+                          }}
+                          className="inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-slate-500 transition-colors hover:bg-slate-200/70 hover:text-navy"
+                        >
+                          <X size={13} /> Clear
+                        </button>
+                      </div>
+                    )}
 
-            {bulkRows.length > 0 && (
-              <>
-                <div className="flex items-center gap-3 rounded-xl bg-brand-light p-4">
-                  <FileSpreadsheet className="text-brand" size={20} />
-                  <p className="text-sm text-navy">
-                    {bulkRows.length} rows · {bulkRows.filter((row) => row.input).length} valid ·{" "}
-                    {bulkRows.filter((row) => !row.input).length} invalid
-                  </p>
-                </div>
-                <div className="max-h-80 overflow-auto rounded-xl border border-slate-200">
-                  <table className="w-full text-left text-sm">
-                    <thead className="sticky top-0 bg-slate-50 text-slate-500">
-                      <tr>
-                        <th className="px-3 py-2">Row</th>
-                        <th className="px-3 py-2">Student</th>
-                        <th className="px-3 py-2">Result</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {bulkRows.map((row) => (
-                        <tr key={row.line} className="border-t border-slate-100">
-                          <td className="px-3 py-2 text-slate-400">{row.line}</td>
-                          <td className="px-3 py-2">{row.input?.studentName ?? "—"}</td>
-                          <td className={`px-3 py-2 ${
-                            row.error || row.resultError ? "text-rose-600" :
-                            row.resultStatus === "issued" ? "text-emerald-600" : "text-slate-500"
-                          }`}>
-                            {row.error ??
-                              row.resultError ??
-                              (row.resultCertificateId
-                                ? `${row.resultStatus ?? "issued"}: ${row.resultCertificateId}`
-                                : row.resultStatus) ??
-                              (bulkBusy ? "Waiting…" : "Ready")}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  {bulkBusy && (
-                    <p className="text-sm text-slate-500">
-                      Processed {bulkProgress} of {bulkRows.filter((row) => row.input).length} records.
-                      <span className="ml-2 text-xs text-slate-400">The job continues on the server even if you close this page.</span>
+                    {bulkError && (
+                      <p role="alert" className="rounded-lg border border-rose-200/70 bg-rose-50 px-3 py-2.5 text-xs text-rose-700">
+                        {bulkError}
+                      </p>
+                    )}
+
+                    {/* Parsed Batch Preview & Controls */}
+                    {bulkRows.length > 0 && (
+                      <div className="space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-brand-light/70 px-3 py-2 text-xs">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-semibold text-navy">
+                              {bulkRows.length} total
+                            </span>
+                            <span className="rounded-full bg-emerald-100/80 px-2 py-0.5 font-medium text-emerald-700">
+                              {validBulkCount} valid
+                            </span>
+                            {invalidBulkCount > 0 && (
+                              <span className="rounded-full bg-rose-100/80 px-2 py-0.5 font-medium text-rose-700">
+                                {invalidBulkCount} invalid
+                              </span>
+                            )}
+                          </div>
+                          {!selectedFileMeta && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                stopPolling();
+                                setBulkRows([]);
+                                setSelectedFileMeta(null);
+                                setBulkProgress(0);
+                                setBulkError("");
+                                setBulkJobId(null);
+                              }}
+                              className="inline-flex items-center gap-1 text-slate-500 hover:text-navy"
+                            >
+                              <X size={13} /> Clear batch
+                            </button>
+                          )}
+                        </div>
+
+                        <div className="max-h-56 overflow-auto rounded-lg border border-slate-200">
+                          <table className="w-full text-left text-xs">
+                            <thead className="sticky top-0 bg-slate-50 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                              <tr>
+                                <th className="w-12 px-3 py-2">Row</th>
+                                <th className="px-3 py-2">Student</th>
+                                <th className="px-3 py-2">Status</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100">
+                              {bulkRows.map((row) => (
+                                <tr key={row.line} className="hover:bg-slate-50/60">
+                                  <td className="px-3 py-1.5 tabular-nums text-slate-400">{row.line}</td>
+                                  <td className="max-w-[160px] truncate px-3 py-1.5 font-medium text-navy">
+                                    {row.input?.studentName ?? "—"}
+                                  </td>
+                                  <td
+                                    className={`px-3 py-1.5 ${
+                                      row.error || row.resultError
+                                        ? "text-rose-600"
+                                        : row.resultStatus === "issued"
+                                          ? "text-emerald-600"
+                                          : "text-slate-500"
+                                    }`}
+                                  >
+                                    {row.error ??
+                                      row.resultError ??
+                                      (row.resultCertificateId
+                                        ? `${row.resultStatus ?? "issued"}: ${row.resultCertificateId}`
+                                        : row.resultStatus) ??
+                                      (bulkBusy ? "Waiting…" : "Ready")}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                          {bulkBusy ? (
+                            <p className="text-xs text-slate-500">
+                              Processed <span className="font-semibold text-navy">{bulkProgress}/{validBulkCount}</span> · safe to leave page
+                            </p>
+                          ) : (
+                            <span className="text-[11px] text-slate-400">
+                              PDF merges automatically once complete.
+                            </span>
+                          )}
+                          <div className="ml-auto flex flex-wrap items-center gap-2">
+                            {bulkBusy && (
+                              <button
+                                type="button"
+                                onClick={stopPolling}
+                                className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium text-slate-600 hover:bg-slate-50"
+                              >
+                                Stop tracking
+                              </button>
+                            )}
+                            {bulkJobId !== null && !bulkBusy && (
+                              <button
+                                type="button"
+                                onClick={() => void handleResumeBulkJob(bulkJobId)}
+                                className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium text-navy hover:bg-slate-50"
+                              >
+                                Refresh #{bulkJobId}
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              disabled={bulkBusy || validBulkCount === 0 || bulkJobId !== null}
+                              onClick={() => void handleBulkIssue()}
+                              className="inline-flex items-center gap-1.5 rounded-lg bg-brand px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-50"
+                            >
+                              {bulkBusy && <Loader2 size={14} className="animate-spin" />}
+                              {bulkBusy ? `Processing ${bulkProgress}/${validBulkCount}…` : "Queue valid rows"}
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Standalone Clear Batch when file failed or tracking a job without parsed rows */}
+                    {bulkRows.length === 0 && (bulkJobId !== null || bulkError) && (
+                      <div className="flex justify-end">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            stopPolling();
+                            setBulkRows([]);
+                            setSelectedFileMeta(null);
+                            setBulkProgress(0);
+                            setBulkError("");
+                            setBulkJobId(null);
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-500 transition-colors hover:bg-slate-100 hover:text-navy"
+                        >
+                          <X size={13} /> Clear batch
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </section>
+
+                {/* Right Column: Recent Bulk Batches */}
+                <section
+                  aria-labelledby="recent-batches-heading"
+                  className="flex min-w-0 flex-col rounded-xl border border-slate-200 bg-white shadow-sm"
+                >
+                  <div className="flex items-center justify-between gap-2 border-b border-slate-100 px-4 py-3.5">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <h2 id="recent-batches-heading" className="text-sm font-semibold text-navy">
+                          Recent bulk batches
+                        </h2>
+                        {batchHistory.length > 0 && (
+                          <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold tabular-nums text-slate-600">
+                            {batchHistory.length}
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs text-slate-500">
+                        Consolidated PDFs are ready to download once batches finish.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void loadBatchHistory()}
+                      className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-50 hover:text-navy"
+                    >
+                      <RefreshCw size={12} /> Refresh
+                    </button>
+                  </div>
+
+                  {consolidationActionError && (
+                    <p role="alert" className="mx-4 mt-3 rounded-lg border border-rose-200/70 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+                      {consolidationActionError}
                     </p>
                   )}
-                  <div className="ml-auto flex items-center gap-2">
-                    {bulkBusy && (
-                      <button
-                        type="button"
-                        onClick={stopPolling}
-                        className="rounded-lg border border-slate-200 px-4 py-2.5 text-sm font-medium text-slate-600 hover:bg-slate-50"
-                      >
-                        Stop tracking
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      disabled={bulkBusy || !bulkRows.some((row) => row.input) || bulkJobId !== null}
-                      onClick={() => void handleBulkIssue()}
-                      className="flex items-center gap-2 rounded-lg bg-brand px-5 py-2.5 text-sm font-medium text-white hover:bg-brand/90 disabled:opacity-50"
-                    >
-                      {bulkBusy && <Loader2 size={16} className="animate-spin" />}
-                      {bulkBusy
-                        ? `Processing ${bulkProgress}/${bulkRows.filter((row) => row.input).length}…`
-                        : "Queue valid rows"}
-                    </button>
-                    {bulkJobId !== null && !bulkBusy && (
-                      <button
-                        type="button"
-                        onClick={() => void handleResumeBulkJob(bulkJobId)}
-                        className="rounded-lg border border-slate-200 px-4 py-2.5 text-sm font-medium text-navy hover:bg-slate-50"
-                      >
-                        Refresh job #{bulkJobId}
-                      </button>
-                    )}
-                  </div>
-                </div>
-              </>
-            )}
 
-            <button
-              type="button"
-              onClick={() => {
-                stopPolling();
-                setBulkRows([]);
-                setBulkProgress(0);
-                setBulkError("");
-                setBulkJobId(null);
-              }}
-              disabled={false}
-              className="flex items-center gap-1 text-sm text-slate-500 hover:text-navy transition-colors"
-            >
-              <X size={14} /> Clear batch
-            </button>
-          </div>
+                  {batchHistory.length === 0 ? (
+                    <div className="flex flex-col items-center justify-center px-6 py-12 text-center">
+                      <div className="mb-2.5 flex h-10 w-10 items-center justify-center rounded-full bg-slate-100 text-slate-400">
+                        <FileText size={18} />
+                      </div>
+                      <p className="text-sm font-medium text-navy">No batches yet</p>
+                      <p className="mt-1 max-w-xs text-xs text-slate-500">
+                        Upload a CSV or Excel file on the left to generate certificates and create a consolidated PDF.
+                      </p>
+                    </div>
+                  ) : (
+                    <>
+                      <div
+                        className={`divide-y divide-slate-100 ${
+                          showAllBatches ? "max-h-[460px] overflow-y-auto" : ""
+                        }`}
+                      >
+                        {visibleBatches.map((batch) => {
+                          const isBusy = consolidationBusyId === batch.jobId;
+                          const isGenerating =
+                            batch.batchStatus === "queued" ||
+                            batch.batchStatus === "processing";
+                          const isConsolidating =
+                            batch.batchStatus === "completed" &&
+                            (batch.consolidationStatus === "pending" ||
+                              batch.consolidationStatus === "processing");
+                          const isCompleted = batch.consolidationStatus === "completed";
+                          const isFailed = batch.consolidationStatus === "failed";
+                          const errorExpanded = expandedErrorIds.has(batch.jobId);
+
+                          const statusBadgeClass = isCompleted
+                            ? "border-emerald-200/70 bg-emerald-50 text-emerald-700"
+                            : isFailed
+                              ? "border-rose-200/70 bg-rose-50 text-rose-700"
+                              : "border-blue-200/70 bg-blue-50 text-blue-700";
+
+                          const statusLabel = isGenerating
+                            ? "Generating"
+                            : isCompleted
+                              ? "PDF Completed"
+                              : isFailed
+                                ? "PDF Failed"
+                                : batch.consolidationStatus === "processing"
+                                  ? "Processing"
+                                  : "Pending";
+
+                          return (
+                            <div
+                              key={batch.jobId}
+                              className="px-4 py-3 transition-colors hover:bg-slate-50/60"
+                            >
+                              <div className="flex items-start justify-between gap-3">
+                                <div className="min-w-0 flex-1 space-y-1">
+                                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                                    <span className="text-xs font-semibold tabular-nums text-navy">
+                                      Batch #{batch.jobId}
+                                    </span>
+                                    <span
+                                      className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium ${statusBadgeClass}`}
+                                    >
+                                      {(isGenerating || isConsolidating) && (
+                                        <Loader2 size={10} className="animate-spin" />
+                                      )}
+                                      {statusLabel}
+                                    </span>
+                                    <span className="text-[11px] text-slate-400">
+                                      {formatBatchDate(batch.createdAt)}
+                                    </span>
+                                  </div>
+
+                                  <p className="truncate text-[11px] text-slate-500">
+                                    <span className="font-medium text-slate-600 tabular-nums">
+                                      {batch.completedDocuments}/{batch.totalDocuments}
+                                    </span>{" "}
+                                    cert{batch.totalDocuments === 1 ? "" : "s"}
+                                    {batch.failedDocuments > 0 && (
+                                      <span className="text-rose-600">
+                                        {" "}· {batch.failedDocuments} failed
+                                      </span>
+                                    )}
+                                    {batch.pageCount
+                                      ? ` · ${batch.pageCount} pg${batch.pageCount === 1 ? "" : "s"}`
+                                      : ""}
+                                    {batch.filename ? ` · ${batch.filename}` : ""}
+                                  </p>
+                                </div>
+
+                                <div className="flex shrink-0 items-center gap-1.5">
+                                  {batch.canDownload && (
+                                    <button
+                                      type="button"
+                                      disabled={isBusy}
+                                      title={`Download ${batch.filename ?? `certifyvault-batch-${batch.jobId}.pdf`}`}
+                                      onClick={() => void handleDownloadConsolidated(batch)}
+                                      className="inline-flex items-center gap-1 rounded-lg bg-brand px-2.5 py-1.5 text-[11px] font-semibold text-white transition-colors hover:bg-brand/90 disabled:opacity-50"
+                                    >
+                                      {isBusy ? (
+                                        <Loader2 size={12} className="animate-spin" />
+                                      ) : (
+                                        <Download size={12} />
+                                      )}
+                                      <span>Download PDF</span>
+                                    </button>
+                                  )}
+                                  {batch.canRetry && (
+                                    <button
+                                      type="button"
+                                      disabled={isBusy}
+                                      onClick={() => void handleRetryConsolidated(batch.jobId)}
+                                      className="inline-flex items-center gap-1 rounded-lg border border-amber-200 bg-amber-50 px-2 py-1.5 text-[11px] font-semibold text-amber-800 transition-colors hover:bg-amber-100 disabled:opacity-50"
+                                    >
+                                      {isBusy ? (
+                                        <Loader2 size={12} className="animate-spin" />
+                                      ) : (
+                                        <RefreshCw size={12} />
+                                      )}
+                                      <span>Retry</span>
+                                    </button>
+                                  )}
+                                  {isFailed && batch.error && (
+                                    <button
+                                      type="button"
+                                      aria-expanded={errorExpanded}
+                                      title={batch.error}
+                                      onClick={() => toggleBatchError(batch.jobId)}
+                                      className="inline-flex items-center gap-0.5 rounded-lg border border-rose-200/80 bg-rose-50 px-2 py-1.5 text-[11px] font-medium text-rose-700 transition-colors hover:bg-rose-100"
+                                    >
+                                      <span>Error</span>
+                                      {errorExpanded ? (
+                                        <ChevronUp size={12} />
+                                      ) : (
+                                        <ChevronDown size={12} />
+                                      )}
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+
+                              {isFailed && batch.error && errorExpanded && (
+                                <p className="mt-2 rounded-lg border border-rose-200/60 bg-rose-50/70 px-2.5 py-1.5 text-[11px] leading-relaxed text-rose-700">
+                                  {batch.error}
+                                </p>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      {hasHiddenBatches && (
+                        <div className="border-t border-slate-100 px-4 py-2.5 text-center">
+                          <button
+                            type="button"
+                            onClick={() => setShowAllBatches((current) => !current)}
+                            className="inline-flex items-center gap-1 text-xs font-semibold text-brand hover:underline"
+                          >
+                            {showAllBatches ? (
+                              <>
+                                Show less <ChevronUp size={13} />
+                              </>
+                            ) : (
+                              <>
+                                View all ({batchHistory.length}) <ChevronDown size={13} />
+                              </>
+                            )}
+                          </button>
+                        </div>
+                      )}
+                    </>
+                  )}
+                </section>
+              </div>
+            </div>
         )}
       </div>
 
@@ -1298,6 +1845,63 @@ export default function IssueCertificate() {
             </div>
 
             <div className="border-t border-slate-100 px-6 py-4">
+              {bulkSummary.job.status === "completed" && summaryConsolidation && (
+                <div className="mb-4 flex flex-col gap-3 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="min-w-0">
+                    <p className="flex items-center gap-2 text-sm font-semibold text-navy">
+                      {(summaryConsolidation.consolidationStatus === "pending" ||
+                        summaryConsolidation.consolidationStatus === "processing") && (
+                        <Loader2 size={15} className="animate-spin text-brand" />
+                      )}
+                      {summaryConsolidation.consolidationStatus === "completed"
+                        ? "Consolidated PDF ready"
+                        : summaryConsolidation.consolidationStatus === "failed"
+                          ? "PDF consolidation failed"
+                          : "Consolidating certificates into a single PDF…"}
+                    </p>
+                    <p className="mt-0.5 text-xs text-slate-500">
+                      {summaryConsolidation.consolidationStatus === "completed"
+                        ? `${summaryConsolidation.filename ?? `certifyvault-batch-${summaryConsolidation.jobId}.pdf`} · ${summaryConsolidation.pageCount ?? bulkSummary.job.totalDocuments} page${(summaryConsolidation.pageCount ?? bulkSummary.job.totalDocuments) === 1 ? "" : "s"}`
+                        : summaryConsolidation.consolidationStatus === "failed"
+                          ? summaryConsolidation.error ?? "Unable to merge the generated PDFs."
+                          : "Each certificate will occupy its own page."}
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 gap-2">
+                    {summaryConsolidation.canDownload && (
+                      <button
+                        type="button"
+                        disabled={consolidationBusyId === summaryConsolidation.jobId}
+                        onClick={() => void handleDownloadConsolidated(summaryConsolidation)}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-brand px-3 py-2 text-xs font-semibold text-white hover:bg-brand/90 disabled:opacity-50"
+                      >
+                        {consolidationBusyId === summaryConsolidation.jobId ? (
+                          <Loader2 size={13} className="animate-spin" />
+                        ) : (
+                          <Download size={13} />
+                        )}
+                        Download Consolidated PDF
+                      </button>
+                    )}
+                    {summaryConsolidation.canRetry && (
+                      <button
+                        type="button"
+                        disabled={consolidationBusyId === summaryConsolidation.jobId}
+                        onClick={() => void handleRetryConsolidated(summaryConsolidation.jobId)}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800 hover:bg-amber-100 disabled:opacity-50"
+                      >
+                        <RefreshCw size={13} />
+                        Retry
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+              {consolidationActionError && (
+                <p role="alert" className="mb-3 rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-700">
+                  {consolidationActionError}
+                </p>
+              )}
               <p className="mb-4 text-xs leading-5 text-slate-500">
                 Created certificates may still be awaiting blockchain registration. You can check their latest lifecycle status from the Certificates page.
               </p>
