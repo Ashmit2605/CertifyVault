@@ -18,7 +18,8 @@
     "db:push": "drizzle-kit push",
     "db:fresh:generate": "node scripts/fresh-migrations-disabled.mjs",
     "db:fresh:migrate": "node scripts/fresh-migrations-disabled.mjs",
-    "migrate:certificates:gcs": "tsx src/scripts/migrate-certificate-pdfs-to-gcs.ts"
+    "migrate:certificates:gcs": "tsx src/scripts/migrate-certificate-pdfs-to-gcs.ts",
+    "migrate:template-assets:gcs": "tsx src/scripts/migrate-template-assets-to-gcs.ts"
   },
   "keywords": [],
   "author": "",

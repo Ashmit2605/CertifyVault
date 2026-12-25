@@ -12,6 +12,7 @@ import {
   decideIssuerClaim,
   downloadImportJobConsolidatedPdf,
   getClaimDeliveryStatus,
+  getIssuerClaimEvidenceController,
   getIssuerClaimRequests,
   getRecipientCertificates,
   getRecipientCertificateGroups,
@@ -31,6 +32,7 @@ import {
   createIssuerTemplate,
   deleteIssuerTemplate,
   duplicateIssuerTemplate,
+  extractIssuerTemplateOcrFields,
   getIssuerTemplate,
   listIssuerTemplates,
   updateIssuerTemplate,
@@ -65,6 +67,7 @@ router.post("/recipients", createRecipient);
 router.post("/recipients/:recipientId/verify-contact", markRecipientContactVerified);
 router.get("/recipients/:recipientId/certificates", getRecipientCertificates);
 router.get("/claim-requests", getIssuerClaimRequests);
+router.get("/claim-requests/:claimId/evidence/:fileId", getIssuerClaimEvidenceController);
 router.post("/claim-requests/:claimId/decision", decideIssuerClaim);
 router.post("/credentials/:certificateId/invitations", queueClaimInvitation);
 router.get("/credentials/:certificateId/invitations", getClaimDeliveryStatus);
@@ -79,6 +82,11 @@ router.post("/import-jobs/:jobId/consolidation/retry", retryImportJobConsolidati
 router.get("/import-jobs/:jobId", readImportJob);
 router.get("/templates", listIssuerTemplates);
 router.post("/templates", createIssuerTemplate);
+router.post(
+  "/templates/extract-ocr-fields",
+  express.raw({ type: ["application/pdf"], limit: "10mb" }),
+  extractIssuerTemplateOcrFields,
+);
 router.get("/templates/:id", getIssuerTemplate);
 router.put("/templates/:id", updateIssuerTemplate);
 router.delete("/templates/:id", deleteIssuerTemplate);

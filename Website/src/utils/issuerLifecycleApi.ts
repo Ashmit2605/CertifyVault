@@ -270,16 +270,42 @@ function parseInvitationCounts(item: unknown): BulkInvitationCounts {
   };
 }
 
+export const CLAIM_PROOF_TYPE_LABELS: Record<string, string> = {
+  student_id: "College / Student ID card",
+  government_id: "Government photo ID",
+  physical_marksheet: "Physical marksheet / certificate copy",
+  admission_receipt: "Admission / fee receipt",
+  bonafide_letter: "Bonafide / institution letter",
+  other: "Other supporting document",
+};
+
+export interface IssuerClaimEvidenceFile {
+  id: number;
+  proofType: string;
+  fileName: string;
+  mimeType: string;
+  size: number;
+  note: string | null;
+  createdAt: string;
+}
+
 export interface IssuerClaimRequest {
   id: number;
   certificateId: string;
   studentName: string;
   title: string;
+  course: string | null;
+  issueDate: string | null;
   status: string;
   claimMethod: string;
   evidenceCategory: string | null;
   decisionReason: string | null;
+  reviewedAt: string | null;
   createdAt: string;
+  requesterName: string | null;
+  requesterEmail: string | null;
+  recordEmail: string | null;
+  evidenceFiles: IssuerClaimEvidenceFile[];
 }
 
 async function request(path: string, token: string, options: RequestInit = {}) {
@@ -597,18 +623,67 @@ export async function listIssuerClaims(token: string): Promise<IssuerClaimReques
     ) {
       throw new Error("The issuer service returned an invalid claim request.");
     }
+    const record = claim as Record<string, unknown>;
+    const nullableString = (key: string) => {
+      const value = record[key];
+      return typeof value === "string" ? value : null;
+    };
+    const rawFiles = Array.isArray(record.evidenceFiles) ? record.evidenceFiles : [];
+    const evidenceFiles: IssuerClaimEvidenceFile[] = rawFiles
+      .filter((file): file is Record<string, unknown> => typeof file === "object" && file !== null)
+      .map((file) => ({
+        id: typeof file.id === "number" ? file.id : 0,
+        proofType: typeof file.proofType === "string" ? file.proofType : "other",
+        fileName: typeof file.fileName === "string" ? file.fileName : "supporting-proof",
+        mimeType: typeof file.mimeType === "string" ? file.mimeType : "application/octet-stream",
+        size: typeof file.size === "number" ? file.size : 0,
+        note: typeof file.note === "string" ? file.note : null,
+        createdAt: typeof file.createdAt === "string" ? file.createdAt : "",
+      }))
+      .filter((file) => file.id > 0);
     return {
       id: claim.id,
       certificateId: claim.certificateId,
       studentName: claim.studentName,
       title: claim.title,
+      course: nullableString("course"),
+      issueDate: nullableString("issueDate"),
       status: claim.status,
       claimMethod: claim.claimMethod,
       evidenceCategory: claim.evidenceCategory,
       decisionReason: claim.decisionReason,
+      reviewedAt: nullableString("reviewedAt"),
       createdAt: claim.createdAt,
+      requesterName: nullableString("requesterName"),
+      requesterEmail: nullableString("requesterEmail"),
+      recordEmail: nullableString("recordEmail"),
+      evidenceFiles,
     };
   });
+}
+
+export async function fetchIssuerClaimEvidence(
+  token: string,
+  claimId: number,
+  fileId: number,
+): Promise<Blob> {
+  const response = await fetch(
+    `${apiBaseUrl}/issuer/claim-requests/${encodeURIComponent(String(claimId))}/evidence/${encodeURIComponent(String(fileId))}`,
+    {
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+    },
+  );
+  if (!response.ok) {
+    const body: unknown = await response.json().catch(() => null);
+    const message =
+      typeof body === "object" && body !== null && "message" in body && typeof body.message === "string"
+        ? body.message
+        : "Supporting proof could not be loaded.";
+    throw new Error(message);
+  }
+  return response.blob();
 }
 
 export async function decideIssuerClaim(

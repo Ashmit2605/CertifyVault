@@ -357,11 +357,11 @@ interface OcrConfig {
 function getOcrConfig(requireToken: boolean): OcrConfig {
   const rawUrl = process.env.OCR_SERVICE_URL?.trim() ?? "";
   const token = process.env.OCR_SERVICE_TOKEN?.trim() ?? "";
-  const parsedTimeout = Number(process.env.OCR_REQUEST_TIMEOUT_MS ?? 60_000);
+  const parsedTimeout = Number(process.env.OCR_REQUEST_TIMEOUT_MS ?? 180_000);
   const timeoutMs =
     Number.isFinite(parsedTimeout) && parsedTimeout >= 1_000
-      ? Math.min(parsedTimeout, 180_000)
-      : 60_000;
+      ? Math.min(parsedTimeout, 300_000)
+      : 180_000;
 
   if (!rawUrl) {
     throw new OcrServiceError(
@@ -492,6 +492,7 @@ export async function analyzeDocumentWithOcr(
   mimeType: string,
   options?: {
     lang?: string;
+    skipForensics?: boolean;
     referenceSignature?: { content: Buffer; filename: string; mimeType: string };
     referenceStamp?: { content: Buffer; filename: string; mimeType: string };
   },
@@ -501,6 +502,7 @@ export async function analyzeDocumentWithOcr(
   const blob = new Blob([new Uint8Array(content)], { type: mimeType });
   form.append("file", blob, filename);
   if (options?.lang) form.append("lang", options.lang);
+  if (options?.skipForensics) form.append("skip_forensics", "true");
   if (options?.referenceSignature) {
     form.append(
       "reference_signature",

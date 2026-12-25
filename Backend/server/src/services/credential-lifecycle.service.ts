@@ -29,10 +29,18 @@ import {
 } from "./pdf-consolidation.service.js";
 import { verifySignedW3cCredential } from "./w3c-credential.service.js";
 import {
+  detectIssueAttachmentType,
+  MAX_CLAIM_EVIDENCE_SIZE,
+  readClaimEvidence,
+  removeClaimEvidence,
+  storeClaimEvidence,
+} from "./claim-evidence-storage.service.js";
+import {
   bulkImportDocuments,
   bulkImportJobs,
   certificateAuditLogs,
   certificates,
+  claimEvidenceFiles,
   credentialClaimTokens,
   credentialClaims,
   credentialShareLinks,
@@ -43,6 +51,23 @@ import {
   structuredCredentials,
   users,
 } from "../db/schema.js";
+
+export const CLAIM_PROOF_TYPES = [
+  "student_id",
+  "government_id",
+  "physical_marksheet",
+  "admission_receipt",
+  "bonafide_letter",
+  "other",
+] as const;
+
+export type ClaimProofType = (typeof CLAIM_PROOF_TYPES)[number];
+
+function sanitizeEvidenceFileName(value: string): string {
+  const name = value.split(/[\\/]/).pop()?.replace(/[\u0000-\u001f\u007f]/g, "").trim();
+  if (!name) return "supporting-proof";
+  return name.slice(0, 255);
+}
 
 export class CredentialLifecycleError extends Error {
   constructor(
@@ -1251,20 +1276,29 @@ export async function createClaimInvitation(
 
 export async function listIssuerClaimRequests(clerkUserId: string) {
   const issuer = await getAccount(clerkUserId, "issuer");
-  return db
+  const rows = await db
     .select({
       id: credentialClaims.id,
       certificateId: certificates.certificateId,
       studentName: certificates.studentName,
       title: certificates.title,
+      course: certificates.course,
+      issueDate: certificates.issueDate,
       status: credentialClaims.status,
       claimMethod: credentialClaims.claimMethod,
       evidenceCategory: credentialClaims.evidenceCategory,
       decisionReason: credentialClaims.decisionReason,
+      reviewedAt: credentialClaims.reviewedAt,
       createdAt: credentialClaims.createdAt,
+      requesterFirstName: users.firstName,
+      requesterLastName: users.lastName,
+      requesterEmail: users.email,
+      recordEmail: recipientRecords.email,
     })
     .from(credentialClaims)
     .innerJoin(certificates, eq(credentialClaims.certificateRowId, certificates.id))
+    .leftJoin(users, eq(credentialClaims.holderId, users.id))
+    .leftJoin(recipientRecords, eq(credentialClaims.recipientId, recipientRecords.id))
     .where(
       and(
         eq(certificates.issuerId, issuer.id),
@@ -1272,11 +1306,129 @@ export async function listIssuerClaimRequests(clerkUserId: string) {
           eq(credentialClaims.status, "requested"),
           eq(credentialClaims.status, "approved"),
           eq(credentialClaims.status, "rejected"),
+          and(
+            eq(credentialClaims.status, "claimed"),
+            isNotNull(credentialClaims.reviewedAt),
+          ),
         ),
       ),
     )
-    .orderBy(desc(credentialClaims.createdAt))
+    .orderBy(desc(sql`coalesce(${credentialClaims.reviewedAt}, ${credentialClaims.createdAt})`))
     .limit(100);
+
+  const claimIds = rows.map((row) => row.id);
+  const evidenceByClaim = new Map<
+    number,
+    Array<{
+      id: number;
+      proofType: string;
+      fileName: string;
+      mimeType: string;
+      size: number;
+      note: string | null;
+      createdAt: Date;
+    }>
+  >();
+
+  if (claimIds.length > 0) {
+    const files = await db
+      .select({
+        id: claimEvidenceFiles.id,
+        claimId: claimEvidenceFiles.claimId,
+        proofType: claimEvidenceFiles.proofType,
+        fileName: claimEvidenceFiles.fileName,
+        mimeType: claimEvidenceFiles.mimeType,
+        size: claimEvidenceFiles.size,
+        note: claimEvidenceFiles.note,
+        createdAt: claimEvidenceFiles.createdAt,
+      })
+      .from(claimEvidenceFiles)
+      .where(inArray(claimEvidenceFiles.claimId, claimIds))
+      .orderBy(desc(claimEvidenceFiles.createdAt));
+
+    for (const file of files) {
+      const existing = evidenceByClaim.get(file.claimId) ?? [];
+      existing.push({
+        id: file.id,
+        proofType: file.proofType,
+        fileName: file.fileName,
+        mimeType: file.mimeType,
+        size: file.size,
+        note: file.note,
+        createdAt: file.createdAt,
+      });
+      evidenceByClaim.set(file.claimId, existing);
+    }
+  }
+
+  return rows.map((row) => {
+    const requesterName = [row.requesterFirstName, row.requesterLastName]
+      .filter((part): part is string => Boolean(part && part.trim()))
+      .join(" ")
+      .trim();
+    return {
+      id: row.id,
+      certificateId: row.certificateId,
+      studentName: row.studentName,
+      title: row.title,
+      course: row.course,
+      issueDate: row.issueDate,
+      status: row.status,
+      claimMethod: row.claimMethod,
+      evidenceCategory: row.evidenceCategory,
+      decisionReason: row.decisionReason,
+      reviewedAt: row.reviewedAt,
+      createdAt: row.createdAt,
+      requesterName: requesterName || null,
+      requesterEmail: row.requesterEmail ?? null,
+      recordEmail: row.recordEmail ?? null,
+      evidenceFiles: evidenceByClaim.get(row.id) ?? [],
+    };
+  });
+}
+
+export async function getIssuerClaimEvidenceFile(
+  clerkUserId: string,
+  claimId: number,
+  fileId: number,
+) {
+  const issuer = await getAccount(clerkUserId, "issuer");
+  const [record] = await db
+    .select({
+      storageKey: claimEvidenceFiles.storageKey,
+      fileName: claimEvidenceFiles.fileName,
+      mimeType: claimEvidenceFiles.mimeType,
+      certificateRowId: certificates.id,
+    })
+    .from(claimEvidenceFiles)
+    .innerJoin(credentialClaims, eq(claimEvidenceFiles.claimId, credentialClaims.id))
+    .innerJoin(certificates, eq(credentialClaims.certificateRowId, certificates.id))
+    .where(
+      and(
+        eq(claimEvidenceFiles.id, fileId),
+        eq(claimEvidenceFiles.claimId, claimId),
+        eq(certificates.issuerId, issuer.id),
+      ),
+    )
+    .limit(1);
+
+  if (!record) {
+    throw new CredentialLifecycleError("Supporting proof file not found.", 404);
+  }
+
+  const contents = await readClaimEvidence(record.storageKey);
+  await db.insert(certificateAuditLogs).values({
+    actorId: issuer.id,
+    certificateRowId: record.certificateRowId,
+    action: "claim.evidence_viewed",
+    metadata: { claimId, fileId },
+  });
+
+  return {
+    contents,
+    mimeType: record.mimeType,
+    fileName: sanitizeEvidenceFileName(record.fileName),
+  };
 }
 
 export async function decideClaimRequest(
@@ -1286,7 +1438,7 @@ export async function decideClaimRequest(
   reason: string,
 ) {
   const issuer = await getAccount(clerkUserId, "issuer");
-  return db.transaction(async (transaction) => {
+  const { storageKeysToDelete, response } = await db.transaction(async (transaction) => {
     const [claim] = await transaction
       .select({
         claim: credentialClaims,
@@ -1315,15 +1467,16 @@ export async function decideClaimRequest(
       );
     }
     const status = decision === "approve" ? "claimed" : "rejected";
+    const now = new Date();
     await transaction
       .update(credentialClaims)
       .set({
         status,
         decisionReason: reason,
         reviewedBy: issuer.id,
-        reviewedAt: new Date(),
-        claimedAt: decision === "approve" ? new Date() : null,
-        updatedAt: new Date(),
+        reviewedAt: now,
+        claimedAt: decision === "approve" ? now : null,
+        updatedAt: now,
       })
       .where(eq(credentialClaims.id, claimId));
     if (decision === "approve") {
@@ -1332,16 +1485,42 @@ export async function decideClaimRequest(
         .values({ claimId })
         .onConflictDoNothing();
     }
+    const deletedEvidence = await transaction
+      .delete(claimEvidenceFiles)
+      .where(eq(claimEvidenceFiles.claimId, claimId))
+      .returning({ storageKey: claimEvidenceFiles.storageKey });
     const auditAction =
       decision === "approve" ? "claim.approved" : "claim.rejected";
     await transaction.insert(certificateAuditLogs).values({
       actorId: issuer.id,
       certificateRowId: claim.certificateId,
       action: auditAction,
-      metadata: { claimId, reason },
+      metadata: {
+        claimId,
+        reason,
+        deletedEvidenceCount: deletedEvidence.length,
+      },
     });
-    return { claimId, status, certificateId: claim.publicId };
+    return {
+      storageKeysToDelete: deletedEvidence.map((row) => row.storageKey),
+      response: { claimId, status, certificateId: claim.publicId },
+    };
   });
+
+  if (storageKeysToDelete.length > 0) {
+    const results = await Promise.allSettled(
+      storageKeysToDelete.map((storageKey) => removeClaimEvidence(storageKey)),
+    );
+    const failedCount = results.filter((item) => item.status === "rejected").length;
+    if (failedCount > 0) {
+      console.warn("claim.evidence_cleanup_partial_failure", {
+        claimId,
+        failedCount,
+      });
+    }
+  }
+
+  return response;
 }
 
 async function getHolder(
@@ -3040,48 +3219,109 @@ export async function requestInstitutionCertificateApproval(
     dateOfBirth?: string | undefined;
     motherName?: string | undefined;
   },
+  evidence: {
+    proofType: ClaimProofType;
+    note?: string | undefined;
+    file: {
+      buffer: Buffer;
+      originalName: string;
+    };
+  },
 ) {
-  return db.transaction(async (transaction) => {
-    const holder = await getHolder(clerkUserId, transaction);
-    const certificate = await findInstitutionCertificateForIdentification(
-      clerkUserId,
-      certificateId,
-      institutionName,
-      holderFullName,
-      identification,
+  if (
+    evidence.file.buffer.length === 0 ||
+    evidence.file.buffer.length > MAX_CLAIM_EVIDENCE_SIZE
+  ) {
+    throw new CredentialLifecycleError("Supporting proof must be 10 MB or smaller.", 413);
+  }
+  const detectedType = detectIssueAttachmentType(evidence.file.buffer);
+  if (!detectedType) {
+    throw new CredentialLifecycleError(
+      "Upload a PDF or a PNG, JPEG, GIF, or WebP image as supporting proof.",
+      400,
     );
-    const [existing] = await transaction
-      .select({ id: credentialClaims.id })
-      .from(credentialClaims)
-      .where(eq(credentialClaims.certificateRowId, certificate.id))
-      .limit(1)
-      .for("update");
-    if (existing) {
-      throw new CredentialLifecycleError("This certificate already has a claim record.", 409);
-    }
-    const [claim] = await transaction
-      .insert(credentialClaims)
-      .values({
+  }
+
+  const holder = await getHolder(clerkUserId);
+  const certificate = await findInstitutionCertificateForIdentification(
+    clerkUserId,
+    certificateId,
+    institutionName,
+    holderFullName,
+    identification,
+  );
+
+  const [existingBeforeUpload] = await db
+    .select({ id: credentialClaims.id })
+    .from(credentialClaims)
+    .where(eq(credentialClaims.certificateRowId, certificate.id))
+    .limit(1);
+  if (existingBeforeUpload) {
+    throw new CredentialLifecycleError("This certificate already has a claim record.", 409);
+  }
+
+  const storageKey = await storeClaimEvidence(evidence.file.buffer, detectedType.mimeType);
+  const fileName = sanitizeEvidenceFileName(evidence.file.originalName);
+  const sha256 = createHash("sha256").update(evidence.file.buffer).digest("hex");
+  const normalizedNote = evidence.note?.trim() ? evidence.note.trim().slice(0, 500) : null;
+
+  try {
+    return await db.transaction(async (transaction) => {
+      const [existing] = await transaction
+        .select({ id: credentialClaims.id })
+        .from(credentialClaims)
+        .where(eq(credentialClaims.certificateRowId, certificate.id))
+        .limit(1)
+        .for("update");
+      if (existing) {
+        throw new CredentialLifecycleError("This certificate already has a claim record.", 409);
+      }
+      const [claim] = await transaction
+        .insert(credentialClaims)
+        .values({
+          certificateRowId: certificate.id,
+          recipientId: certificate.recipientId,
+          holderId: holder.id,
+          status: "requested",
+          claimMethod: "institution_search",
+          evidenceCategory: evidence.proofType,
+        })
+        .onConflictDoNothing({ target: credentialClaims.certificateRowId })
+        .returning({ id: credentialClaims.id });
+      if (!claim) {
+        throw new CredentialLifecycleError("This certificate already has a claim record.", 409);
+      }
+      const [evidenceRow] = await transaction
+        .insert(claimEvidenceFiles)
+        .values({
+          claimId: claim.id,
+          proofType: evidence.proofType,
+          storageKey,
+          fileName,
+          mimeType: detectedType.mimeType,
+          size: evidence.file.buffer.length,
+          sha256,
+          note: normalizedNote,
+        })
+        .returning({ id: claimEvidenceFiles.id });
+      await transaction.insert(certificateAuditLogs).values({
+        actorId: holder.id,
         certificateRowId: certificate.id,
-        recipientId: certificate.recipientId,
-        holderId: holder.id,
-        status: "requested",
-        claimMethod: "institution_search",
-        evidenceCategory: "institution_identification_pending_review",
-      })
-      .onConflictDoNothing({ target: credentialClaims.certificateRowId })
-      .returning({ id: credentialClaims.id });
-    if (!claim) {
-      throw new CredentialLifecycleError("This certificate already has a claim record.", 409);
-    }
-    await transaction.insert(certificateAuditLogs).values({
-      actorId: holder.id,
-      certificateRowId: certificate.id,
-      action: "claim.institution_request_submitted",
-      metadata: { claimId: claim.id },
+        action: "claim.institution_request_submitted",
+        metadata: {
+          claimId: claim.id,
+          evidenceFileId: evidenceRow?.id ?? null,
+          proofType: evidence.proofType,
+          size: evidence.file.buffer.length,
+          sha256,
+        },
+      });
+      return { claimId: claim.id, status: "requested" as const };
     });
-    return { claimId: claim.id, status: "requested" as const };
-  });
+  } catch (error) {
+    await removeClaimEvidence(storageKey).catch(() => undefined);
+    throw error;
+  }
 }
 
 export async function claimHolderCertificateByInstitution(

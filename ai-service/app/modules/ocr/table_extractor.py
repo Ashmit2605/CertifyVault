@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import re
 from html.parser import HTMLParser
 from typing import Any
@@ -193,13 +194,19 @@ class PPStructureTableExtractor:
         if self._initialized or not self._settings.enable_ppstructure:
             return
         try:
+            if self._settings.ocr_device == "cpu":
+                os.environ.setdefault("FLAGS_use_mkldnn", "0")
+                os.environ.setdefault("PADDLE_DISABLE_MKLDNN", "1")
             from paddleocr import PPStructureV3  # type: ignore[import-untyped]
 
-            self._pipeline = PPStructureV3(
-                use_doc_orientation_classify=False,
-                use_doc_unwarping=False,
-                device=self._settings.ocr_device,
-            )
+            kwargs: dict[str, Any] = {
+                "use_doc_orientation_classify": False,
+                "use_doc_unwarping": False,
+                "device": self._settings.ocr_device,
+            }
+            if self._settings.ocr_device == "cpu":
+                kwargs["enable_mkldnn"] = False
+            self._pipeline = PPStructureV3(**kwargs)
             self._initialized = True
             self._error = None
             logger.info("PPStructureV3 table extraction pipeline initialized.")

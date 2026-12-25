@@ -25,6 +25,7 @@ async def analyze_document(
     request: Request,
     file: UploadFile = File(...),
     lang: str | None = Form(default=None),
+    skip_forensics: bool = Form(default=False),
     reference_signature: UploadFile | None = File(default=None),
     reference_stamp: UploadFile | None = File(default=None),
 ) -> OCRAnalysisResponse:
@@ -53,6 +54,7 @@ async def analyze_document(
         return ocr_service.analyze_document(
             validated,
             lang_hint=lang,
+            skip_forensics=skip_forensics,
             reference_signature_bytes=ref_sig_bytes,
             reference_stamp_bytes=ref_stamp_bytes,
         )

@@ -149,3 +149,56 @@ export async function previewCertificateTemplate(token: string, templateId: numb
   }
   return response.blob();
 }
+
+export interface TemplateOcrField {
+  name: string;
+  text: string;
+  pageIndex: number;
+  pageNumber: number;
+  normalizedBbox: {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  };
+  confidence: number;
+  source: "text_layer" | "ocr";
+  matchedAcademicField: string | null;
+}
+
+export interface TemplateOcrPageSummary {
+  pageNumber: number;
+  width: number;
+  height: number;
+  extractionMethod: "text_layer" | "ocr" | "hybrid";
+  blockCount: number;
+  averageConfidence: number | null;
+}
+
+export interface TemplateOcrExtractionResult {
+  pageCount: number;
+  pages: TemplateOcrPageSummary[];
+  fields: TemplateOcrField[];
+  warnings: string[];
+  processingMs: number;
+  extractor: string;
+}
+
+export async function extractTemplateOcrFields(
+  token: string,
+  file: Blob,
+  filename = "template.pdf",
+): Promise<TemplateOcrExtractionResult> {
+  const data = await request("/issuer/templates/extract-ocr-fields", token, {
+    method: "POST",
+    body: file,
+    headers: {
+      "Content-Type": "application/pdf",
+      "X-File-Name": encodeURIComponent(filename),
+    },
+  });
+  if (!Array.isArray(data.fields) || !Array.isArray(data.pages)) {
+    throw new Error("The OCR template service returned an invalid extraction response.");
+  }
+  return data as unknown as TemplateOcrExtractionResult;
+}

@@ -134,7 +134,9 @@ async function request(
     ...options,
     headers: {
       Authorization: `Bearer ${token}`,
-      ...(options.body ? { "Content-Type": "application/json" } : {}),
+      ...(options.body && !(options.body instanceof FormData)
+        ? { "Content-Type": "application/json" }
+        : {}),
       ...options.headers,
     },
   });
@@ -379,6 +381,26 @@ export async function verifyInstitutionClaimEmailOtp(
     : "Email verified successfully.";
 }
 
+export type ClaimProofType =
+  | "student_id"
+  | "government_id"
+  | "physical_marksheet"
+  | "admission_receipt"
+  | "bonafide_letter"
+  | "other";
+
+export const CLAIM_PROOF_TYPE_OPTIONS: ReadonlyArray<{
+  value: ClaimProofType;
+  label: string;
+}> = [
+  { value: "student_id", label: "College / Student ID card" },
+  { value: "government_id", label: "Government photo ID" },
+  { value: "physical_marksheet", label: "Physical marksheet / certificate copy" },
+  { value: "admission_receipt", label: "Admission / fee receipt" },
+  { value: "bonafide_letter", label: "Bonafide / institution letter" },
+  { value: "other", label: "Other supporting document" },
+];
+
 export async function requestInstitutionCertificateApproval(
   token: string,
   certificateId: string,
@@ -391,18 +413,36 @@ export async function requestInstitutionCertificateApproval(
     dateOfBirth?: string;
     motherName?: string;
   } = {},
+  evidence?: {
+    proofType: ClaimProofType;
+    note?: string;
+    file: File;
+  },
 ) {
+  if (!evidence) {
+    throw new Error("Upload a supporting proof document to request institutional approval.");
+  }
+  const formData = new FormData();
+  formData.append("certificateId", certificateId);
+  formData.append("institutionName", institutionName);
+  if (holderFullName) formData.append("holderFullName", holderFullName);
+  if (identification.institutionReference) {
+    formData.append("institutionReference", identification.institutionReference);
+  }
+  if (identification.prn) formData.append("prn", identification.prn);
+  if (identification.seatNumber) formData.append("seatNumber", identification.seatNumber);
+  if (identification.dateOfBirth) formData.append("dateOfBirth", identification.dateOfBirth);
+  if (identification.motherName) formData.append("motherName", identification.motherName);
+  formData.append("proofType", evidence.proofType);
+  if (evidence.note?.trim()) formData.append("note", evidence.note.trim());
+  formData.append("file", evidence.file);
+
   return data(
     "/holder/certificate-discovery/institution-request",
     token,
     {
       method: "POST",
-      body: JSON.stringify({
-        certificateId,
-        institutionName,
-        holderFullName,
-        ...identification,
-      }),
+      body: formData,
     },
   );
 }

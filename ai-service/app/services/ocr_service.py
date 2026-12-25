@@ -61,6 +61,7 @@ class OCRService:
         self,
         document: ValidatedDocument,
         lang_hint: str | None = None,
+        skip_forensics: bool = False,
         reference_signature_bytes: bytes | None = None,
         reference_stamp_bytes: bytes | None = None,
     ) -> OCRAnalysisResponse:
@@ -94,32 +95,33 @@ class OCRService:
                     tmp_path, self._ocr_engine, self._settings
                 )
                 warnings.extend(pdf_warnings)
-                qr_codes = detect_qr_codes_in_pdf(tmp_path, self._settings)
-                forensics = analyze_pdf_forensics(
-                    document.content, tmp_path, self._settings
-                )
-                sig_stamp = analyze_pdf_signatures_and_stamps(
-                    tmp_path,
-                    self._settings,
-                    reference_signature_bytes=reference_signature_bytes,
-                    reference_stamp_bytes=reference_stamp_bytes,
-                )
-                forensics.signature_stamp_analysis = sig_stamp
+                if not skip_forensics:
+                    qr_codes = detect_qr_codes_in_pdf(tmp_path, self._settings)
+                    forensics = analyze_pdf_forensics(
+                        document.content, tmp_path, self._settings
+                    )
+                    sig_stamp = analyze_pdf_signatures_and_stamps(
+                        tmp_path,
+                        self._settings,
+                        reference_signature_bytes=reference_signature_bytes,
+                        reference_stamp_bytes=reference_stamp_bytes,
+                    )
+                    forensics.signature_stamp_analysis = sig_stamp
 
-                # Optional PPStructureV3 table extraction when enabled
-                if self._table_extractor.is_ready:
-                    import pymupdf as fitz
-                    from app.modules.ocr.pdf_processor import render_pdf_page_to_bgr
+                    # Optional PPStructureV3 table extraction when enabled
+                    if self._table_extractor.is_ready:
+                        import pymupdf as fitz
+                        from app.modules.ocr.pdf_processor import render_pdf_page_to_bgr
 
-                    doc = fitz.open(str(tmp_path))
-                    try:
-                        for idx in range(min(doc.page_count, self._settings.max_pdf_pages)):
-                            bgr = render_pdf_page_to_bgr(doc[idx], dpi=180, max_dimension=2000)
-                            ts, raw = self._table_extractor.extract_tables_from_bgr(bgr, page_number=idx + 1)
-                            table_subjects.extend(ts)
-                            structured_tables.extend(raw)
-                    finally:
-                        doc.close()
+                        doc = fitz.open(str(tmp_path))
+                        try:
+                            for idx in range(min(doc.page_count, self._settings.max_pdf_pages)):
+                                bgr = render_pdf_page_to_bgr(doc[idx], dpi=180, max_dimension=2000)
+                                ts, raw = self._table_extractor.extract_tables_from_bgr(bgr, page_number=idx + 1)
+                                table_subjects.extend(ts)
+                                structured_tables.extend(raw)
+                        finally:
+                            doc.close()
             finally:
                 if tmp_path is not None:
                     try:

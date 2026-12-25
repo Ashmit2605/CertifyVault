@@ -63,6 +63,8 @@ class Settings:
     ocr_use_doc_orientation: bool = False
     ocr_use_doc_unwarping: bool = False
     ocr_use_textline_orientation: bool = True
+    ocr_det_model_name: str | None = "PP-OCRv5_mobile_det"
+    ocr_rec_model_name: str | None = "en_PP-OCRv5_mobile_rec"
     ocr_model_cache_dir: str | None = None
     ocr_allowed_langs: tuple[str, ...] = ("en", "hi", "mr", "ta", "te", "bn", "gu", "kn")
 
@@ -123,6 +125,18 @@ def load_settings() -> Settings:
         ),
         ocr_use_textline_orientation=_parse_bool(
             os.getenv("OCR_USE_TEXTLINE_ORIENTATION"), True
+        ),
+        ocr_det_model_name=(
+            None
+            if os.getenv("OCR_DET_MODEL_NAME", "PP-OCRv5_mobile_det").strip().lower()
+            in {"", "none", "default"}
+            else os.getenv("OCR_DET_MODEL_NAME", "PP-OCRv5_mobile_det").strip()
+        ),
+        ocr_rec_model_name=(
+            None
+            if os.getenv("OCR_REC_MODEL_NAME", "en_PP-OCRv5_mobile_rec").strip().lower()
+            in {"", "none", "default"}
+            else os.getenv("OCR_REC_MODEL_NAME", "en_PP-OCRv5_mobile_rec").strip()
         ),
         ocr_model_cache_dir=(
             os.getenv("OCR_MODEL_CACHE_DIR", "").strip() or None

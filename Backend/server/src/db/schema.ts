@@ -411,6 +411,29 @@ export const credentialClaims = pgTable("credential_claims", {
   index("credential_claims_holder_idx").on(table.holderId, table.status),
 ]);
 
+export const claimEvidenceFiles = pgTable("claim_evidence_files", {
+  id: serial("id").primaryKey(),
+  claimId: integer("claim_id")
+    .notNull()
+    .references(() => credentialClaims.id, { onDelete: "cascade" }),
+  proofType: varchar("proof_type", { length: 40 }).notNull(),
+  storageKey: text("storage_key").notNull().unique(),
+  fileName: varchar("file_name", { length: 255 }).notNull(),
+  mimeType: varchar("mime_type", { length: 100 }).notNull(),
+  size: integer("size").notNull(),
+  sha256: varchar("sha256", { length: 64 }).notNull(),
+  note: varchar("note", { length: 500 }),
+  createdAt: timestamp("created_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+}, (table) => [
+  index("claim_evidence_files_claim_idx").on(table.claimId),
+  check(
+    "claim_evidence_files_size_check",
+    sql`${table.size} > 0 AND ${table.size} <= 10485760`,
+  ),
+]);
+
 export const credentialClaimTokens = pgTable("credential_claim_tokens", {
   id: serial("id").primaryKey(),
   claimId: integer("claim_id")

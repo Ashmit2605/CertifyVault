@@ -176,6 +176,11 @@ class PaddleOCREngine:
                 )
             # Avoid slow remote model-hoster checks when cache is already populated
             os.environ.setdefault("DISABLE_MODEL_SOURCE_CHECK", "True")
+            # Work around PaddlePaddle 3.3.x OneDNN PIR bug on CPU:
+            # ConvertPirAttribute2RuntimeAttribute not support [pir::ArrayAttribute<pir::DoubleAttribute>]
+            if self._settings.ocr_device == "cpu":
+                os.environ.setdefault("FLAGS_use_mkldnn", "0")
+                os.environ.setdefault("PADDLE_DISABLE_MKLDNN", "1")
 
             try:
                 import paddle  # type: ignore[import-untyped]
@@ -201,6 +206,12 @@ class PaddleOCREngine:
                     "use_textline_orientation": self._settings.ocr_use_textline_orientation,
                     "device": device,
                 }
+                if device == "cpu":
+                    kwargs["enable_mkldnn"] = False
+                if self._settings.ocr_det_model_name:
+                    kwargs["text_detection_model_name"] = self._settings.ocr_det_model_name
+                if self._settings.ocr_rec_model_name:
+                    kwargs["text_recognition_model_name"] = self._settings.ocr_rec_model_name
                 try:
                     self._engine = PaddleOCR(**kwargs)
                 except TypeError:
@@ -216,11 +227,13 @@ class PaddleOCREngine:
                 self._initialized = True
                 self._error = None
                 logger.info(
-                    "PaddleOCR initialized (paddle=%s, paddleocr=%s, lang=%s, device=%s).",
+                    "PaddleOCR initialized (paddle=%s, paddleocr=%s, lang=%s, device=%s, det=%s, rec=%s).",
                     self._paddle_version,
                     self._paddleocr_version,
                     self._settings.ocr_lang,
                     self._device,
+                    self._settings.ocr_det_model_name or "default",
+                    self._settings.ocr_rec_model_name or "default",
                 )
             except Exception as exc:  # pragma: no cover - runtime env dependent
                 self._engine = None
@@ -242,6 +255,8 @@ class PaddleOCREngine:
             "paddleocr_version": self._paddleocr_version,
             "language": self._settings.ocr_lang,
             "device": self._device,
+            "det_model": self._settings.ocr_det_model_name or "default",
+            "rec_model": self._settings.ocr_rec_model_name or "default",
             "error": self._error,
         }
 

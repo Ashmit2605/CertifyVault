@@ -1,6 +1,4 @@
 import { and, eq, ilike, or } from "drizzle-orm";
-import { readFile } from "node:fs/promises";
-import path from "node:path";
 import { db } from "../db/index.js";
 import {
   certificates,
@@ -11,6 +9,7 @@ import {
   users,
 } from "../db/schema.js";
 import { readCertificatePdf } from "./certificate-storage.service.js";
+import { readTemplateAssetFile } from "./template-asset-storage.service.js";
 import type { AcademicExtraction } from "./ocr.service.js";
 
 export interface OriginalCertificateCandidate {
@@ -582,18 +581,12 @@ export async function lookupOriginalCertificate(
             .select()
             .from(templateAssets)
             .where(eq(templateAssets.templateId, tv.templateId));
-          const root = path.resolve(
-            process.env.TEMPLATE_ASSET_STORAGE_PATH ??
-              path.join(process.cwd(), "private-template-assets"),
-          );
           for (const asset of assets) {
             if (!asset.mimeType.startsWith("image/")) continue;
-            const filePath = path.resolve(root, asset.storagePath);
-            if (!filePath.startsWith(`${root}${path.sep}`)) continue;
             const lowerName = asset.originalFilename.toLowerCase();
             if (!referenceSignature && asset.assetType === "signature") {
               referenceSignature = {
-                content: await readFile(filePath),
+                content: await readTemplateAssetFile(asset.storagePath),
                 filename: asset.originalFilename,
                 mimeType: asset.mimeType,
               };
@@ -602,7 +595,7 @@ export async function lookupOriginalCertificate(
               (lowerName.includes("stamp") || lowerName.includes("seal"))
             ) {
               referenceStamp = {
-                content: await readFile(filePath),
+                content: await readTemplateAssetFile(asset.storagePath),
                 filename: asset.originalFilename,
                 mimeType: asset.mimeType,
               };

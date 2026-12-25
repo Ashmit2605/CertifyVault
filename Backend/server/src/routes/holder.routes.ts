@@ -1,4 +1,6 @@
 import { Router } from "express";
+import type { NextFunction, Request, Response } from "express";
+import multer from "multer";
 import {
   createShareLink,
   downloadHolderPdf,
@@ -33,6 +35,46 @@ import {
 } from "../controllers/passkey.controller.js";
 import { getHolderVerifierReports } from "../controllers/verification-report.controller.js";
 
+const MAX_CLAIM_PROOF_SIZE = 10 * 1024 * 1024;
+const uploadClaimProofFile = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: MAX_CLAIM_PROOF_SIZE, files: 1 },
+  fileFilter: (_req, file, callback) => {
+    if (file.mimetype === "application/pdf" || file.mimetype.startsWith("image/")) {
+      callback(null, true);
+      return;
+    }
+    callback(new Error("Upload a PDF or image file as supporting proof."));
+  },
+});
+
+function handleClaimProofUpload(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  uploadClaimProofFile.single("file")(req, res, (error: unknown) => {
+    if (!error) {
+      next();
+      return;
+    }
+    if (error instanceof multer.MulterError && error.code === "LIMIT_FILE_SIZE") {
+      res.status(413).json({
+        success: false,
+        message: "Supporting proof must be 10 MB or smaller.",
+      });
+      return;
+    }
+    res.status(400).json({
+      success: false,
+      message:
+        error instanceof Error
+          ? error.message
+          : "The supporting proof file could not be uploaded.",
+    });
+  });
+}
+
 const router = Router();
 router.use(authMiddleware, requireRole("holder"));
 
@@ -60,6 +102,7 @@ router.post(
 );
 router.post(
   "/certificate-discovery/institution-request",
+  handleClaimProofUpload,
   requestInstitutionCertificateApprovalController,
 );
 router.get("/claim-requests", holderClaimRequests);

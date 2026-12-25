@@ -5,11 +5,13 @@ import {
   Award,
   Building2,
   CalendarDays,
+  FileUp,
   Loader2,
   Mail,
   Search,
   ShieldCheck,
   Send,
+  X,
 } from "lucide-react";
 import { Link } from "react-router-dom";
 
@@ -24,10 +26,12 @@ import {
   searchHolderCertificatesByInstitution,
   sendInstitutionClaimEmailOtp,
   verifyInstitutionClaimEmailOtp,
+  CLAIM_PROOF_TYPE_OPTIONS,
   requestInstitutionCertificateApproval,
   sendClaimEmailOtp,
   verifyClaimEmailOtp,
   verifyHolderClaimCode,
+  type ClaimProofType,
   type HolderClaimRequest,
   type HolderDiscoverableCertificate,
   type HolderInstitutionCertificate,
@@ -226,6 +230,11 @@ export default function ClaimCredentials() {
     useState(false);
   const [discoveryApprovalSubmitted, setDiscoveryApprovalSubmitted] =
     useState(false);
+  const [showProofUploadForm, setShowProofUploadForm] = useState(false);
+  const [proofType, setProofType] = useState<ClaimProofType>("student_id");
+  const [proofFile, setProofFile] = useState<File | null>(null);
+  const [proofNote, setProofNote] = useState("");
+  const proofFileInputRef = useRef<HTMLInputElement>(null);
   const [discoveryCriteria, setDiscoveryCriteria] = useState<{
     institutionName: string;
     holderFullName: string;
@@ -441,6 +450,11 @@ export default function ClaimCredentials() {
     setDiscoveryVerificationOtp("");
     setDiscoveryMaskedEmail("");
     setDiscoveryApprovalSubmitted(false);
+    setShowProofUploadForm(false);
+    setProofType("student_id");
+    setProofFile(null);
+    setProofNote("");
+    if (proofFileInputRef.current) proofFileInputRef.current.value = "";
     try {
       const token = await getToken();
       if (!token) throw new Error("Your secure session is unavailable.");
@@ -543,6 +557,14 @@ export default function ClaimCredentials() {
 
   const requestDiscoveryApproval = async () => {
     if (!discoveryCriteria || discoveryCertificates.length !== 1) return;
+    if (!proofFile) {
+      setDiscoveryError("Upload a supporting proof document (PDF or image) to continue.");
+      return;
+    }
+    if (proofFile.size > 10 * 1024 * 1024) {
+      setDiscoveryError("Supporting proof must be 10 MB or smaller.");
+      return;
+    }
     setDiscoveryVerificationBusy(true);
     setDiscoveryError("");
     try {
@@ -554,6 +576,11 @@ export default function ClaimCredentials() {
         discoveryCriteria.institutionName,
         discoveryCriteria.holderFullName,
         discoveryCriteria,
+        {
+          proofType,
+          note: proofNote,
+          file: proofFile,
+        },
       );
       setDiscoveryCertificates([]);
       setDiscoveryError("");
@@ -561,6 +588,10 @@ export default function ClaimCredentials() {
       setDiscoveryMaskedEmail("");
       setDiscoveryOtpSent(false);
       setDiscoveryOtpVerified(false);
+      setShowProofUploadForm(false);
+      setProofFile(null);
+      setProofNote("");
+      if (proofFileInputRef.current) proofFileInputRef.current.value = "";
       setDiscoveryApprovalSubmitted(true);
       await loadClaims();
     } catch (requestError) {
@@ -1189,14 +1220,160 @@ export default function ClaimCredentials() {
                 </button>
               </div>
             )}
-            <button
-              type="button"
-              disabled={discoveryVerificationBusy}
-              onClick={() => void requestDiscoveryApproval()}
-              className="mt-4 text-sm font-semibold text-[#0050F5] underline underline-offset-2"
-            >
-              No access to the original email? Request institutional approval
-            </button>
+            {!showProofUploadForm ? (
+              <button
+                type="button"
+                disabled={discoveryVerificationBusy}
+                onClick={() => {
+                  setDiscoveryError("");
+                  setShowProofUploadForm(true);
+                }}
+                className="mt-4 block text-sm font-semibold text-[#0050F5] underline underline-offset-2"
+              >
+                No access to the original email? Request institutional approval
+              </button>
+            ) : (
+              <div className="mt-5 space-y-4 rounded-xl border border-[#DCE7FF] bg-white p-4">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <h4 className="text-sm font-semibold text-[#000F3E]">
+                      Upload supporting proof of ownership
+                    </h4>
+                    <p className="mt-0.5 text-xs text-[#6B7494]">
+                      Your institution will review this document side-by-side with your certificate before approving access.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    aria-label="Cancel supporting proof upload"
+                    onClick={() => {
+                      setShowProofUploadForm(false);
+                      setProofFile(null);
+                      setProofNote("");
+                      if (proofFileInputRef.current) proofFileInputRef.current.value = "";
+                    }}
+                    className="rounded-lg p-1 text-[#8993B4] hover:bg-slate-100 hover:text-[#000F3E]"
+                  >
+                    <X size={16} />
+                  </button>
+                </div>
+
+                <div>
+                  <label htmlFor="claim-proof-type" className={labelClass}>
+                    Proof document type <span className="text-rose-500">*</span>
+                  </label>
+                  <select
+                    id="claim-proof-type"
+                    value={proofType}
+                    onChange={(event) => setProofType(event.target.value as ClaimProofType)}
+                    disabled={discoveryVerificationBusy}
+                    className={inputClass}
+                  >
+                    {CLAIM_PROOF_TYPE_OPTIONS.map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label htmlFor="claim-proof-file" className={labelClass}>
+                    Supporting proof file (PDF or image, max 10 MB){" "}
+                    <span className="text-rose-500">*</span>
+                  </label>
+                  <input
+                    ref={proofFileInputRef}
+                    id="claim-proof-file"
+                    type="file"
+                    accept="application/pdf,image/png,image/jpeg,image/gif,image/webp"
+                    disabled={discoveryVerificationBusy}
+                    onChange={(event) => {
+                      const file = event.target.files?.[0] ?? null;
+                      if (file && file.size > 10 * 1024 * 1024) {
+                        setDiscoveryError("Supporting proof must be 10 MB or smaller.");
+                        setProofFile(null);
+                        event.target.value = "";
+                        return;
+                      }
+                      setDiscoveryError("");
+                      setProofFile(file);
+                    }}
+                    className="mt-1.5 block w-full cursor-pointer rounded-xl border border-dashed border-[#C7D7FE] bg-[#F8FAFF] px-3.5 py-3 text-sm text-[#4A5578] file:mr-3 file:rounded-lg file:border-0 file:bg-[#EAF1FF] file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-[#0050F5] hover:file:bg-[#DCE7FF] disabled:cursor-not-allowed disabled:opacity-60"
+                  />
+                  {proofFile && (
+                    <div className="mt-2 flex items-center justify-between gap-2 rounded-lg border border-[#E4EAFB] bg-[#FBFCFF] px-3 py-2 text-xs text-[#000F3E]">
+                      <span className="flex min-w-0 items-center gap-2">
+                        <FileUp size={14} className="shrink-0 text-[#0050F5]" />
+                        <span className="truncate font-medium">{proofFile.name}</span>
+                        <span className="shrink-0 text-[#8993B4]">
+                          ({(proofFile.size / 1024 / 1024).toFixed(2)} MB)
+                        </span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setProofFile(null);
+                          if (proofFileInputRef.current) proofFileInputRef.current.value = "";
+                        }}
+                        className="shrink-0 font-semibold text-rose-600 hover:underline"
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                <div>
+                  <label htmlFor="claim-proof-note" className={labelClass}>
+                    Note for the issuer <span className="text-[#8993B4]">(optional)</span>
+                  </label>
+                  <textarea
+                    id="claim-proof-note"
+                    rows={2}
+                    maxLength={500}
+                    value={proofNote}
+                    onChange={(event) => setProofNote(event.target.value)}
+                    disabled={discoveryVerificationBusy}
+                    placeholder="Briefly explain why you cannot access the original issued email or describe your attached proof."
+                    className={inputClass}
+                  />
+                </div>
+
+                <p className="rounded-lg bg-[#F8FAFF] px-3 py-2 text-[11px] text-[#6B7494]">
+                  Stored privately and accessible only to the issuing institution to verify this claim.
+                </p>
+
+                <div className="flex flex-wrap items-center gap-3">
+                  <button
+                    type="button"
+                    disabled={discoveryVerificationBusy || !proofFile}
+                    onClick={() => void requestDiscoveryApproval()}
+                    className={buttonClass}
+                  >
+                    {discoveryVerificationBusy ? (
+                      <Loader2 size={16} className="animate-spin" />
+                    ) : (
+                      <Send size={16} />
+                    )}
+                    Submit approval request
+                  </button>
+                  <button
+                    type="button"
+                    disabled={discoveryVerificationBusy}
+                    onClick={() => {
+                      setShowProofUploadForm(false);
+                      setProofFile(null);
+                      setProofNote("");
+                      if (proofFileInputRef.current) proofFileInputRef.current.value = "";
+                    }}
+                    className="text-sm font-medium text-[#6B7494] hover:text-[#000F3E]"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         ) : discoveryOtpVerified ? (
           <ul className="grid gap-4 sm:grid-cols-2">

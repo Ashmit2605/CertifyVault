@@ -1,7 +1,9 @@
 import type { NextFunction, Request, Response } from "express";
 import { z } from "zod";
 import {
+  CLAIM_PROOF_TYPES,
   CredentialLifecycleError,
+  getIssuerClaimEvidenceFile,
   listActiveIssuerInstitutions,
   claimHolderDiscoveredCertificate,
   claimHolderCertificateByInstitution,
@@ -114,6 +116,19 @@ const institutionVerificationSchema = z.object({
   dateOfBirth: z.string().trim().max(32).optional(),
   motherName: z.string().trim().max(255).optional(),
   otp: z.string().trim().regex(/^\d{6}$/).optional(),
+}).strict();
+
+const institutionApprovalRequestSchema = z.object({
+  certificateId: z.string().trim().min(1).max(100),
+  institutionName: z.string().trim().min(1).max(255),
+  holderFullName: z.string().trim().max(255).optional(),
+  institutionReference: z.string().trim().max(255).optional(),
+  prn: z.string().trim().max(255).optional(),
+  seatNumber: z.string().trim().max(255).optional(),
+  dateOfBirth: z.string().trim().max(32).optional(),
+  motherName: z.string().trim().max(255).optional(),
+  proofType: z.enum(CLAIM_PROOF_TYPES),
+  note: z.string().trim().max(500).optional(),
 }).strict();
 
 const discoverySchema = z.object({
@@ -322,6 +337,31 @@ export async function getIssuerClaimRequests(req: Request, res: Response, next: 
   try {
     const claims = await listIssuerClaimRequests(clerkUserId(res));
     res.json({ success: true, data: { claims } });
+  } catch (error) {
+    handleError(error, res, next);
+  }
+}
+
+export async function getIssuerClaimEvidenceController(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  const claimId = Number(req.params.claimId);
+  const fileId = Number(req.params.fileId);
+  if (!Number.isSafeInteger(claimId) || claimId < 1 || !Number.isSafeInteger(fileId) || fileId < 1) {
+    res.status(400).json({ success: false, message: "Supporting proof URL is invalid." });
+    return;
+  }
+  try {
+    const evidence = await getIssuerClaimEvidenceFile(clerkUserId(res), claimId, fileId);
+    const safeDispositionName = evidence.fileName.replace(/["\\\r\n]/g, "_");
+    res
+      .set("X-Content-Type-Options", "nosniff")
+      .set("Cache-Control", "private, no-store")
+      .set("Content-Disposition", `inline; filename="${safeDispositionName}"`)
+      .type(evidence.mimeType)
+      .send(evidence.contents);
   } catch (error) {
     handleError(error, res, next);
   }
@@ -713,9 +753,31 @@ export async function requestInstitutionCertificateApprovalController(
   res: Response,
   next: NextFunction,
 ) {
-  const parsed = institutionVerificationSchema.safeParse(req.body);
+  const body = req.body as Record<string, unknown> | undefined;
+  const parsed = institutionApprovalRequestSchema.safeParse({
+    certificateId: body?.certificateId,
+    institutionName: body?.institutionName,
+    holderFullName: body?.holderFullName || undefined,
+    institutionReference: body?.institutionReference || undefined,
+    prn: body?.prn || undefined,
+    seatNumber: body?.seatNumber || undefined,
+    dateOfBirth: body?.dateOfBirth || undefined,
+    motherName: body?.motherName || undefined,
+    proofType: body?.proofType,
+    note: body?.note || undefined,
+  });
   if (!parsed.success) {
-    res.status(400).json({ success: false, message: "Certificate identification is invalid." });
+    res.status(400).json({
+      success: false,
+      message: "Certificate identification and supporting proof type are required.",
+    });
+    return;
+  }
+  if (!req.file) {
+    res.status(400).json({
+      success: false,
+      message: "Upload a supporting proof document (PDF or image) to submit your request.",
+    });
     return;
   }
   try {
@@ -730,6 +792,14 @@ export async function requestInstitutionCertificateApprovalController(
         seatNumber: parsed.data.seatNumber,
         dateOfBirth: parsed.data.dateOfBirth,
         motherName: parsed.data.motherName,
+      },
+      {
+        proofType: parsed.data.proofType,
+        note: parsed.data.note,
+        file: {
+          buffer: req.file.buffer,
+          originalName: req.file.originalname,
+        },
       },
     );
     res.status(202).json({ success: true, data: result });

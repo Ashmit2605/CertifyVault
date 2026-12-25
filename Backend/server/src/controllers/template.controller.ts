@@ -1,5 +1,9 @@
 import type { NextFunction, Request, Response } from "express";
 import {
+  extractTemplateFieldsWithOcr,
+  OcrServiceError,
+} from "../services/template-ocr.service.js";
+import {
   TemplateServiceError,
   createTemplate,
   deleteTemplate,
@@ -108,4 +112,40 @@ export async function previewIssuerTemplate(req: Request, res: Response, next: N
     res.setHeader("Cache-Control", "private, no-store");
     res.send(pdf);
   } catch (error) { handle(error, res, next); }
+}
+
+export async function extractIssuerTemplateOcrFields(req: Request, res: Response, next: NextFunction) {
+  try {
+    // Ensure caller is authenticated before running OCR.
+    clerkId(res);
+    const bytes = req.body;
+    if (!Buffer.isBuffer(bytes) || bytes.length === 0) {
+      throw new TemplateServiceError("Upload the PDF as raw file bytes.", 400);
+    }
+    const filenameHeader = req.header("x-file-name");
+    let filename = "template.pdf";
+    if (filenameHeader) {
+      try {
+        filename = decodeURIComponent(filenameHeader).trim() || "template.pdf";
+      } catch {
+        filename = filenameHeader.trim() || "template.pdf";
+      }
+    }
+    const result = await extractTemplateFieldsWithOcr(bytes, filename);
+    res.json({ success: true, data: result });
+  } catch (error) {
+    if (error instanceof OcrServiceError) {
+      res.status(error.statusCode >= 400 && error.statusCode < 600 ? error.statusCode : 503).json({
+        success: false,
+        message: error.message,
+        code: error.code,
+      });
+      return;
+    }
+    if (error instanceof Error && !(error instanceof TemplateServiceError)) {
+      res.status(400).json({ success: false, message: error.message });
+      return;
+    }
+    handle(error, res, next);
+  }
 }

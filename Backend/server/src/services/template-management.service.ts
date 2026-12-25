@@ -1,10 +1,13 @@
 import { and, desc, eq } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { db } from "../db/index.js";
 import { certificates, documentTemplates, templateAssets, templateVersions, users } from "../db/schema.js";
+import {
+  readTemplateAssetFile,
+  removeTemplateAssetFile,
+  storeTemplateAssetFile,
+} from "./template-asset-storage.service.js";
 import { generate } from "@pdfme/generator";
 import { text, image, svg, barcodes, table, line, rectangle, ellipse, multiVariableText, list } from "@pdfme/schemas";
 import type { Template } from "@pdfme/common";
@@ -265,10 +268,6 @@ export async function deleteTemplate(clerkUserId: string, templateId: number) {
   for (const asset of assets) await removeAssetFile(asset.storagePath);
 }
 
-function assetRoot() {
-  return path.resolve(process.env.TEMPLATE_ASSET_STORAGE_PATH ?? path.join(process.cwd(), "private-template-assets"));
-}
-
 export async function storeTemplateAsset(clerkUserId: string, templateId: number, input: { bytes: Buffer; mimeType: string; filename: string; assetType: "background" | "logo" | "signature" | "image" }) {
   const issuer = await issuerForClerkId(clerkUserId);
   await ownedTemplate(templateId, issuer.id);
@@ -282,11 +281,7 @@ export async function storeTemplateAsset(clerkUserId: string, templateId: number
   if (!validContent) throw new TemplateServiceError("The uploaded file content does not match its file type.");
   const key = `${randomUUID()}-${input.filename.replace(/[^a-zA-Z0-9.-]/g, "_").slice(0, 180)}`;
   const storagePath = `templates/${issuer.id}/${templateId}/${key}`;
-  const root = assetRoot();
-  const filePath = path.resolve(root, storagePath);
-  if (!filePath.startsWith(`${root}${path.sep}`)) throw new TemplateServiceError("Invalid asset path.");
-  await mkdir(path.dirname(filePath), { recursive: true, mode: 0o700 });
-  await writeFile(filePath, input.bytes, { flag: "wx", mode: 0o600 });
+  await storeTemplateAssetFile(storagePath, input.bytes, input.mimeType);
   try {
     const [asset] = await db.insert(templateAssets).values({
       institutionId: issuer.id, templateId, assetType: input.assetType,
@@ -294,15 +289,13 @@ export async function storeTemplateAsset(clerkUserId: string, templateId: number
     }).returning();
     return asset;
   } catch (error) {
-    await rm(filePath, { force: true });
+    await removeTemplateAssetFile(storagePath).catch(() => undefined);
     throw error;
   }
 }
 
 async function removeAssetFile(storagePath: string) {
-  const root = assetRoot();
-  const filePath = path.resolve(root, storagePath);
-  if (filePath.startsWith(`${root}${path.sep}`)) await rm(filePath, { force: true });
+  await removeTemplateAssetFile(storagePath);
 }
 
 export async function readTemplateAsset(clerkUserId: string, templateId: number, assetId: number) {
@@ -310,10 +303,7 @@ export async function readTemplateAsset(clerkUserId: string, templateId: number,
   await ownedTemplate(templateId, issuer.id);
   const [asset] = await db.select().from(templateAssets).where(and(eq(templateAssets.id, assetId), eq(templateAssets.templateId, templateId), eq(templateAssets.institutionId, issuer.id))).limit(1);
   if (!asset) throw new TemplateServiceError("Asset not found.", 404);
-  const root = assetRoot();
-  const filePath = path.resolve(root, asset.storagePath);
-  if (!filePath.startsWith(`${root}${path.sep}`)) throw new TemplateServiceError("Invalid asset path.");
-  return { asset, bytes: await readFile(filePath) };
+  return { asset, bytes: await readTemplateAssetFile(asset.storagePath) };
 }
 
 export async function previewTemplate(clerkUserId: string, templateId: number) {
