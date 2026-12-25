@@ -40,14 +40,6 @@
           }
         }
       ],
-      [
-        "expo-build-properties",
-        {
-          "android": {
-            "usesCleartextTraffic": true
-          }
-        }
-      ],
       "expo-font",
       "expo-image",
       "expo-status-bar",

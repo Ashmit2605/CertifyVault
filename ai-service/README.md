@@ -64,4 +64,3 @@ docker run --rm -p 8000:8000 \
 - Visual comparison highlights structural differences after alignment and is an **indicator for manual review**, not a standalone fraud verdict.
 - Signature forensics, tampering/ELA analysis, and AI risk scoring are intentionally deferred to a later phase.
 - The first PaddleOCR startup downloads OCR models (~100–200 MB) if `OCR_MODEL_CACHE_DIR` is empty.
-

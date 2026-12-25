@@ -2,7 +2,7 @@
  * Reusable building blocks for the Holder dashboard, styled after the
  * website's Holder components (cards, pills, buttons, inputs, banners).
  */
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react'
 import {
   ActivityIndicator,
   Animated,
@@ -16,6 +16,7 @@ import {
   type StyleProp,
   type TextInputProps,
   type ViewStyle,
+  type RefreshControlProps,
 } from 'react-native'
 import { Pressable } from '@/components/ui/pressable'
 import { Ionicons } from '@expo/vector-icons'
@@ -27,13 +28,22 @@ export type IconName = React.ComponentProps<typeof Ionicons>['name']
 // ── Screen ────────────────────────────────────────────────────────────────
 
 /** Scrollable page body under the shared Holder header (website PageContainer). */
-export function HolderScreen({ children, scrollRef }: { children: ReactNode; scrollRef?: React.Ref<ScrollViewInstance> }) {
+export function HolderScreen({
+  children,
+  scrollRef,
+  refreshControl,
+}: {
+  children: ReactNode
+  scrollRef?: React.Ref<ScrollViewInstance>
+  refreshControl?: ReactElement<RefreshControlProps>
+}) {
   return (
     <KeyboardAwareView>
       <ScrollView
         ref={scrollRef}
         style={s.screen}
         contentContainerStyle={s.screenContent}
+        refreshControl={refreshControl}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >

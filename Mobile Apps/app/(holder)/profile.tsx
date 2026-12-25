@@ -14,8 +14,8 @@
  * the app does not have yet, so those two buttons are disabled with a notice,
  * as the website does in browsers without WebAuthn.
  */
-import { useEffect, useRef, useState } from 'react'
-import { ActivityIndicator, Image, StyleSheet, Text, View } from 'react-native'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { ActivityIndicator, Image, RefreshControl, StyleSheet, Text, View } from 'react-native'
 import { Pressable } from '@/components/ui/pressable'
 import { Ionicons } from '@expo/vector-icons'
 import * as ImagePicker from 'expo-image-picker'
@@ -44,6 +44,9 @@ const FIELD_BG = '#F7F8FB'
 const FIELD_BORDER = '#E6E9F0'
 const SUBTLE = '#5B647A'
 
+type RefreshHandler = () => Promise<void>
+type RegisterRefreshHandler = (handler: RefreshHandler) => () => void
+
 /** Native passkey registration/verification is not built into the app yet. */
 const PASSKEYS_SUPPORTED = false
 
@@ -55,11 +58,43 @@ const formatDateTime = (value: string) => {
 
 export default function HolderSettings() {
   const [accountInfo, setAccountInfo] = useState(false)
-  const manageAccount = () => {
-    void openAccountPortal().then(opened => { if (!opened) setAccountInfo(true) })
+  const [refreshing, setRefreshing] = useState(false)
+  const refreshingRef = useRef(false)
+  const refreshHandlers = useRef(new Set<RefreshHandler>())
+  const registerRefreshHandler = useCallback<RegisterRefreshHandler>(handler => {
+    refreshHandlers.current.add(handler)
+    return () => { refreshHandlers.current.delete(handler) }
+  }, [])
+  const refresh = useCallback(async () => {
+    if (refreshingRef.current) return
+    refreshingRef.current = true
+    setRefreshing(true)
+    try {
+      await Promise.allSettled(Array.from(refreshHandlers.current, handler => handler()))
+    } finally {
+      refreshingRef.current = false
+      setRefreshing(false)
+    }
+  }, [])
+  const manageAccount = async () => {
+    try {
+      const opened = await openAccountPortal()
+      if (!opened) setAccountInfo(true)
+    } catch {
+      setAccountInfo(true)
+    }
   }
   return (
-    <HolderScreen>
+    <HolderScreen
+      refreshControl={
+        <RefreshControl
+          refreshing={refreshing}
+          onRefresh={() => void refresh()}
+          tintColor={H.brand}
+          colors={[H.brand]}
+        />
+      }
+    >
       <View style={s.headerCard}>
         <Text style={s.eyebrow}>SETTINGS</Text>
         <Text style={s.headerTitle}>Account settings</Text>
@@ -69,13 +104,13 @@ export default function HolderSettings() {
       <View style={s.panel}>
         <Text style={s.panelTitle}>Your profile</Text>
         <Text style={s.panelSub}>Manage your CertifyVault account profile.</Text>
-        <ProfileSection onManageAccount={manageAccount} />
+        <ProfileSection onManageAccount={manageAccount} registerRefreshHandler={registerRefreshHandler} />
       </View>
 
       <View style={s.panel}>
         <Text style={s.panelTitle}>Security</Text>
         <Text style={s.panelSub}>Manage sign-in security and registered passkeys.</Text>
-        <SecuritySection onManageAccount={manageAccount} />
+        <SecuritySection onManageAccount={manageAccount} registerRefreshHandler={registerRefreshHandler} />
       </View>
 
       <Dialog visible={accountInfo} onClose={() => setAccountInfo(false)} title="Couldn’t open account page" subtitle="Email, password and two-factor settings">
@@ -90,9 +125,15 @@ export default function HolderSettings() {
 
 // ── Profile ───────────────────────────────────────────────────────────────
 
-function ProfileSection({ onManageAccount }: { onManageAccount: () => void }) {
+function ProfileSection({
+  onManageAccount,
+  registerRefreshHandler,
+}: {
+  onManageAccount: () => void
+  registerRefreshHandler: RegisterRefreshHandler
+}) {
   const requireToken = useApiToken()
-  const { data: profile, setData: setProfile, loading, error: loadError } = useApiQuery(getSettings, 'Unable to load profile.')
+  const { data: profile, setData: setProfile, loading, error: loadError, reload } = useApiQuery(getSettings, 'Unable to load profile.')
   const [fullName, setFullName] = useState('')
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState(false)
@@ -101,7 +142,17 @@ function ProfileSection({ onManageAccount }: { onManageAccount: () => void }) {
 
   const locked = (loading && !profile) || saving
   const photo = profile?.avatarData ?? null
-  const shownError = error || (!profile ? loadError : '')
+  const shownError = error || loadError
+  const reloadRef = useRef(reload)
+
+  useEffect(() => {
+    reloadRef.current = reload
+  })
+
+  useEffect(
+    () => registerRefreshHandler(() => reloadRef.current()),
+    [registerRefreshHandler],
+  )
 
   // Fill the name when settings arrive, and after a refresh if it hasn't been edited.
   useEffect(() => {
@@ -117,21 +168,35 @@ function ProfileSection({ onManageAccount }: { onManageAccount: () => void }) {
   const initials = fullName.split(/\s+/).filter(Boolean).map(part => part[0]).slice(0, 2).join('').toUpperCase() || '?'
 
   const uploadPhoto = async () => {
+    if (saving || !profile) return
     setError('')
-    const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsEditing: true, aspect: [1, 1], quality: 0.8 })
-    if (result.canceled) return
-    const asset = result.assets[0]
-    const type = (asset.mimeType ?? 'image/jpeg') as AvatarType
-    if (!AVATAR_TYPES.includes(type)) return setError('Choose a JPG, PNG or WEBP image.')
-    if ((asset.fileSize ?? 0) > MAX_AVATAR_BYTES) return setError('Profile photos must be 4MB or smaller.')
     setSaving(true)
     setSaved(false)
     try {
+      const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsEditing: true, aspect: [1, 1], quality: 0.8 })
+      if (result.canceled) return
+      const asset = result.assets[0]
+      if (!asset) {
+        setError('No profile photo was selected.')
+        return
+      }
+      const type = (asset.mimeType ?? 'image/jpeg') as AvatarType
+      if (!AVATAR_TYPES.includes(type)) {
+        setError('Choose a JPG, PNG or WEBP image.')
+        return
+      }
+      if ((asset.fileSize ?? 0) > MAX_AVATAR_BYTES) {
+        setError('Profile photos must be 4MB or smaller.')
+        return
+      }
       const avatarData = await uploadAvatar(await requireToken(), asset.uri, type)
       setProfile(current => (current ? { ...current, avatarData } : current))
       setSaved(true)
     } catch (uploadError) {
-      setError(errorText(uploadError, 'Unable to save photo.'))
+      const message = errorText(uploadError, 'Unable to select or save the profile photo.')
+      setError(/permission|denied/i.test(message)
+        ? 'Photo access was denied. Allow access and try again.'
+        : message)
     } finally {
       setSaving(false)
     }
@@ -173,7 +238,22 @@ function ProfileSection({ onManageAccount }: { onManageAccount: () => void }) {
 
   return (
     <View style={{ marginTop: 16 }}>
-      {shownError ? <View style={{ marginBottom: 14 }}><Banner tone="error">{shownError}</Banner></View> : null}
+      {shownError ? (
+        <View style={{ marginBottom: 14 }}>
+          <Banner
+            tone="error"
+            action={loadError ? <Button label="Retry" small variant="outline" onPress={() => void reload()} /> : undefined}
+          >
+            {shownError}
+          </Banner>
+        </View>
+      ) : null}
+      {loading && !profile ? (
+        <View style={{ minHeight: 100, alignItems: 'center', justifyContent: 'center', gap: 8 }}>
+          <ActivityIndicator color={H.brand} />
+          <Text style={s.tiny}>Loading profile…</Text>
+        </View>
+      ) : null}
 
       <View style={s.avatarRow}>
         <LinearGradient colors={['#0050F5', '#0040C4']} start={{ x: 0.2, y: 0 }} end={{ x: 0.8, y: 1 }} style={s.avatar}>
@@ -240,7 +320,13 @@ function SecurityRow({ icon, title, subtitle, right }: { icon: IconName; title: 
   )
 }
 
-function SecuritySection({ onManageAccount }: { onManageAccount: () => void }) {
+function SecuritySection({
+  onManageAccount,
+  registerRefreshHandler,
+}: {
+  onManageAccount: () => void
+  registerRefreshHandler: RegisterRefreshHandler
+}) {
   const requireToken = useApiToken()
   const signOutAllDevices = useSignOutAllDevices()
   const { data, loading, error: loadError, reload } = useApiQuery(listPasskeys, 'Passkeys could not be loaded.')
@@ -251,7 +337,17 @@ function SecuritySection({ onManageAccount }: { onManageAccount: () => void }) {
   const [notice, setNotice] = useState('')
   const [revokeTarget, setRevokeTarget] = useState<PasskeyRecord | null>(null)
   const [confirmAll, setConfirmAll] = useState(false)
-  const shownError = error || (!data ? loadError : '')
+  const shownError = error || loadError
+  const reloadRef = useRef(reload)
+
+  useEffect(() => {
+    reloadRef.current = reload
+  })
+
+  useEffect(
+    () => registerRefreshHandler(() => reloadRef.current()),
+    [registerRefreshHandler],
+  )
 
   const revoke = async () => {
     const target = revokeTarget
@@ -275,17 +371,32 @@ function SecuritySection({ onManageAccount }: { onManageAccount: () => void }) {
     setBusy(true)
     setError('')
     setNotice('')
-    const message = await signOutAllDevices()
-    setBusy(false)
-    if (message) {
+    try {
+      const message = await signOutAllDevices()
       setConfirmAll(false)
-      setError(message)
+      if (message) {
+        setError(message)
+      }
+    } catch (logoutError) {
+      setConfirmAll(false)
+      setError(errorText(logoutError, 'Could not log out of all devices.'))
+    } finally {
+      setBusy(false)
     }
   }
 
   return (
     <View style={{ marginTop: 16 }}>
-      {shownError ? <View style={{ marginBottom: 14 }}><Banner tone="error">{shownError}</Banner></View> : null}
+      {shownError ? (
+        <View style={{ marginBottom: 14 }}>
+          <Banner
+            tone="error"
+            action={loadError ? <Button label="Retry" small variant="outline" onPress={() => void reload()} /> : undefined}
+          >
+            {shownError}
+          </Banner>
+        </View>
+      ) : null}
       {notice ? <View style={{ marginBottom: 14 }}><Banner tone="success">{notice}</Banner></View> : null}
       {!PASSKEYS_SUPPORTED ? (
         <View style={{ marginBottom: 14 }}>
@@ -321,24 +432,26 @@ function SecuritySection({ onManageAccount }: { onManageAccount: () => void }) {
         <View style={s.listHead}><Text style={s.rowTitle}>Registered passkeys</Text></View>
         {loading && !data ? (
           <View style={{ padding: 28, alignItems: 'center' }}><ActivityIndicator color={H.brand} /></View>
-        ) : passkeys.length === 0 ? (
-          <Text style={s.emptyText}>No passkeys registered.</Text>
-        ) : passkeys.map((passkey, index) => (
-          <View key={passkey.id} style={[s.passkey, index > 0 && { borderTopWidth: 1, borderTopColor: FIELD_BORDER }]}>
-            <Text style={s.passkeyName}>{passkey.deviceName || 'Unnamed passkey'}</Text>
-            <Text style={s.rowSub}>
-              Added {formatDateTime(passkey.createdAt)}
-              {passkey.lastUsedAt ? ` · Last used ${formatDateTime(passkey.lastUsedAt)}` : ''}
-            </Text>
-            <View style={{ marginTop: 10, alignSelf: 'flex-start' }}>
-              {passkey.revokedAt ? (
-                <View style={s.revokedTag}><Text style={s.revokedText}>Revoked</Text></View>
-              ) : (
-                <Button label="Revoke" icon="trash-outline" variant="dangerOutline" small disabled={busy} onPress={() => setRevokeTarget(passkey)} />
-              )}
+        ) : loadError && !data ? null : (
+          passkeys.length === 0 ? (
+            <Text style={s.emptyText}>No passkeys registered.</Text>
+          ) : passkeys.map((passkey, index) => (
+            <View key={passkey.id} style={[s.passkey, index > 0 && { borderTopWidth: 1, borderTopColor: FIELD_BORDER }]}>
+              <Text style={s.passkeyName}>{passkey.deviceName || 'Unnamed passkey'}</Text>
+              <Text style={s.rowSub}>
+                Added {formatDateTime(passkey.createdAt)}
+                {passkey.lastUsedAt ? ` · Last used ${formatDateTime(passkey.lastUsedAt)}` : ''}
+              </Text>
+              <View style={{ marginTop: 10, alignSelf: 'flex-start' }}>
+                {passkey.revokedAt ? (
+                  <View style={s.revokedTag}><Text style={s.revokedText}>Revoked</Text></View>
+                ) : (
+                  <Button label="Revoke" icon="trash-outline" variant="dangerOutline" small disabled={busy} onPress={() => setRevokeTarget(passkey)} />
+                )}
+              </View>
             </View>
-          </View>
-        ))}
+          ))
+        )}
       </View>
 
       <Text style={s.recovery}>
