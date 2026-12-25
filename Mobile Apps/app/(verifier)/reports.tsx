@@ -1,63 +1,63 @@
-/** Verification reports (website: /verifierdashboard/reports). */
 import { useState } from 'react'
-import { Share, StyleSheet, Text, View } from 'react-native'
+import { RefreshControl, Share, StyleSheet, Text, View } from 'react-native'
 import { H } from '@/constants/dashboardTheme'
 import { Banner, Button, HolderScreen } from '@/components/dashboard/ui'
 import ActivityChart from '@/components/verifier/ActivityChart'
-import { buildCsv } from '@/components/verifier/credentialCheck'
 import StatsBar from '@/components/verifier/StatsBar'
-import { Heading, Panel, VERIFICATION_STATUS, v } from '@/components/verifier/ui'
-import { MOCK_CHART_DATA, MOCK_HISTORY, MOCK_STATS } from '@/data/verifierMockData'
-
-const OUTCOMES = (['verified', 'review', 'failed'] as const).map(status => ({
-  label: VERIFICATION_STATUS[status].label,
-  color: VERIFICATION_STATUS[status].color,
-  value: MOCK_STATS[status],
-  percentage: MOCK_STATS.total ? Math.round((MOCK_STATS[status] / MOCK_STATS.total) * 100) : 0,
-}))
+import { Heading, Panel, v } from '@/components/verifier/ui'
+import { getVerifierDashboard, listVerifierReports } from '@/lib/api/verification'
+import { useApiQuery } from '@/lib/api/useApiQuery'
 
 export default function VerifierReports() {
   const [error, setError] = useState('')
+  const dashboardQuery = useApiQuery(token => getVerifierDashboard(token), 'Could not load verification reports.')
+  const reportsQuery = useApiQuery(token => listVerifierReports(token, { pageSize: 100 }).then(result => result.reports), 'Could not load report rows.')
+  const dashboard = dashboardQuery.data
+  const stats = dashboard?.stats ?? { total: 0, verified: 0, review: 0, failed: 0 }
+  const loading = dashboardQuery.loading || reportsQuery.loading
+  const loadError = dashboardQuery.error || reportsQuery.error
 
   const exportReport = () => {
     setError('')
-    const csv = buildCsv([
-      ['Certificate ID', 'Type', 'Holder', 'Institution', 'Status', 'Trust score', 'Verified at', 'Method'],
-      ...MOCK_HISTORY.map(item => [
-        item.certificateId, item.certificateType, item.holderName, item.institution,
-        item.status, item.trustScore, item.verifiedAt, item.method,
-      ]),
+    const header = ['Report Ref', 'Certificate ID', 'Title', 'Student', 'Institution', 'Mode', 'Outcome', 'Authenticity Score', 'Risk Score', 'Shared With', 'Created At']
+    const rows = (reportsQuery.data ?? []).map(item => [
+      item.reportRef, item.certificateId ?? '', item.certificateTitle ?? '', item.studentName ?? '', item.institutionName ?? '',
+      item.verificationMode, item.overallOutcome, item.authenticityScore ?? '', item.riskScore ?? '', item.sentTo, item.createdAt,
     ])
-    Share.share({ title: 'certifyvault-verification-report.csv', message: csv })
-      .catch(shareError => setError(shareError instanceof Error ? shareError.message : 'The report could not be shared.'))
+    const csv = [header, ...rows].map(row => row.map(value => `"${String(value).replaceAll('"', '""')}"`).join(',')).join('\r\n')
+    void Share.share({ title: 'certifyvault-verification-reports.csv', message: csv }).catch(() => setError('The report could not be shared.'))
   }
 
+  const outcomes = [
+    { label: 'Verified authentic', value: stats.verified, color: '#16A34A' },
+    { label: 'Needs review', value: stats.review, color: '#D97706' },
+    { label: 'Tampered or failed', value: stats.failed, color: '#DC2626' },
+  ]
+
   return (
-    <HolderScreen>
+    <HolderScreen refreshControl={<RefreshControl refreshing={loading} onRefresh={() => { void dashboardQuery.reload(); void reportsQuery.reload() }} />}>
       <Heading eyebrow="Reports" icon="document-text-outline" title="Verification reports" subtitle="A clear view of your verification activity and outcomes." />
       <Button label="Export CSV" icon="download-outline" variant="outline" onPress={exportReport} style={{ alignSelf: 'flex-start' }} />
-      {error ? <Banner tone="error">{error}</Banner> : null}
-
-      <StatsBar stats={MOCK_STATS} />
-      <ActivityChart data={MOCK_CHART_DATA} />
-
+      {loadError || error ? <Banner tone="error">{error || loadError}</Banner> : null}
+      <StatsBar stats={stats} />
+      <ActivityChart data={dashboard?.activity ?? []} />
       <Panel>
         <View style={{ gap: 4 }}>
           <Text style={v.sectionTitle}>Outcome breakdown</Text>
-          <Text style={v.small}>Based on {MOCK_STATS.total} total verifications</Text>
+          <Text style={v.small}>Based on {stats.total} total verifications</Text>
         </View>
-        {OUTCOMES.map(outcome => (
-          <View key={outcome.label} style={{ gap: 8 }}>
-            <View style={s.row}>
-              <Text style={s.label}>{outcome.label}</Text>
-              <Text style={s.value}>{outcome.value} <Text style={s.percent}>({outcome.percentage}%)</Text></Text>
+        {outcomes.map(outcome => {
+          const percentage = stats.total ? Math.round((outcome.value / stats.total) * 100) : 0
+          return (
+            <View key={outcome.label} style={{ gap: 8 }}>
+              <View style={s.row}>
+                <Text style={s.label}>{outcome.label}</Text>
+                <Text style={s.value}>{outcome.value} <Text style={s.percent}>({percentage}%)</Text></Text>
+              </View>
+              <View style={s.track}><View style={[s.fill, { width: `${percentage}%`, backgroundColor: outcome.color }]} /></View>
             </View>
-            <View style={s.track}>
-              <View style={[s.fill, { width: `${outcome.percentage}%`, backgroundColor: outcome.color }]} />
-            </View>
-          </View>
-        ))}
-        <Text style={v.footnote}>Report figures are currently based on the verifier dashboard’s sample data.</Text>
+          )
+        })}
       </Panel>
     </HolderScreen>
   )
@@ -65,9 +65,9 @@ export default function VerifierReports() {
 
 const s = StyleSheet.create({
   row: { flexDirection: 'row', gap: 8, justifyContent: 'space-between' },
-  label: { flexShrink: 1, fontSize: 14, fontWeight: '600', color: H.navy },
-  value: { fontSize: 14, fontWeight: '700', color: H.navy },
-  percent: { fontWeight: '500', color: H.navMuted },
+  label: { flexShrink: 1, fontFamily: 'Figtree_600SemiBold', fontSize: 14, color: H.navy },
+  value: { fontFamily: 'Figtree_700Bold', fontSize: 14, color: H.navy },
+  percent: { fontFamily: 'Figtree_500Medium', color: H.navMuted },
   track: { height: 10, borderRadius: 5, backgroundColor: H.soft, overflow: 'hidden' },
   fill: { height: '100%', borderRadius: 5 },
 })

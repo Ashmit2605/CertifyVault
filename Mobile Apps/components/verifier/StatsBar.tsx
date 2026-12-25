@@ -28,7 +28,7 @@ const s = StyleSheet.create({
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },
   card: { flexGrow: 1, flexBasis: '45%', gap: 4, padding: 16, borderRadius: 16, borderWidth: 1, borderColor: H.border, backgroundColor: '#FFFFFF' },
   row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6 },
-  label: { flexShrink: 1, fontSize: 12, fontWeight: '500', color: H.navMuted },
+  label: { flexShrink: 1, fontFamily: 'Figtree_500Medium', fontSize: 12, color: H.navMuted },
   dot: { width: 8, height: 8, borderRadius: 4 },
-  value: { fontSize: 24, fontWeight: '800' },
+  value: { fontFamily: 'Figtree_800ExtraBold', fontSize: 24 },
 })

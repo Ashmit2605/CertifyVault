@@ -40,7 +40,7 @@ function VerifierLayoutTabs() {
           paddingBottom: Math.max(10, insets.bottom),
           paddingTop: 8,
         },
-        tabBarLabelStyle: { fontSize: 10.5, fontWeight: '600' },
+        tabBarLabelStyle: { fontFamily: 'Figtree_600SemiBold', fontSize: 10.5 },
       }}
     >
       {tabs.map(tab => (

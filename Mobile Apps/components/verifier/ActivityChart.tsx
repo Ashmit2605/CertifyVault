@@ -45,12 +45,12 @@ export default function ActivityChart({ data }: { data: { day: string; count: nu
 const s = StyleSheet.create({
   card: { padding: 18, borderRadius: 24, borderWidth: 1, borderColor: H.border, backgroundColor: '#FFFFFF' },
   header: { flexDirection: 'row', gap: 8, justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 18 },
-  title: { fontSize: 14, fontWeight: '700', color: H.navy },
+  title: { fontFamily: 'Figtree_700Bold', fontSize: 14, color: H.navy },
   sub: { marginTop: 2, fontSize: 12, color: H.navMuted },
-  badge: { overflow: 'hidden', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999, backgroundColor: H.blueBg, fontSize: 12, fontWeight: '600', color: H.brand },
+  badge: { overflow: 'hidden', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999, backgroundColor: H.blueBg, fontFamily: 'Figtree_600SemiBold', fontSize: 12, color: H.brand },
   chart: { flexDirection: 'row', gap: 8 },
   column: { flex: 1, alignItems: 'center', gap: 6 },
   track: { width: '100%', height: BAR_HEIGHT, justifyContent: 'flex-end', alignItems: 'center' },
   bar: { width: '100%', maxWidth: 32, borderTopLeftRadius: 8, borderTopRightRadius: 8, backgroundColor: '#D5E3FF' },
-  day: { fontSize: 12, fontWeight: '500', color: H.navMuted },
+  day: { fontFamily: 'Figtree_500Medium', fontSize: 12, color: H.navMuted },
 })

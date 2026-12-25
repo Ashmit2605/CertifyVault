@@ -67,6 +67,6 @@ const s = StyleSheet.create({
   info: { flex: 1, minWidth: 0, gap: 1 },
   titleRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   right: { alignItems: 'flex-end', gap: 4 },
-  score: { overflow: 'hidden', paddingHorizontal: 8, paddingVertical: 2, borderRadius: 999, fontSize: 12, fontWeight: '700' },
-  time: { fontSize: 11, color: H.muted2 },
+  score: { overflow: 'hidden', paddingHorizontal: 8, paddingVertical: 2, borderRadius: 999, fontFamily: 'Figtree_700Bold', fontSize: 12 },
+  time: { fontFamily: 'Figtree_400Regular', fontSize: 11, color: H.muted2 },
 })

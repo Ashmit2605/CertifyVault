@@ -52,6 +52,7 @@ export function useApiQuery<T>(fetcher: (token: string) => Promise<T>, fallbackE
       if (mounted.current && id === requestId.current) setLoading(false)
     }
   }, [fallbackError, requireToken])
+  const reload = useCallback(() => load(false), [load])
 
   const loadedOnce = useRef(false)
   useFocusEffect(
@@ -61,5 +62,5 @@ export function useApiQuery<T>(fetcher: (token: string) => Promise<T>, fallbackE
     }, [load]),
   )
 
-  return { data, setData, loading, error, reload: () => load(false) }
+  return { data, setData, loading, error, reload }
 }

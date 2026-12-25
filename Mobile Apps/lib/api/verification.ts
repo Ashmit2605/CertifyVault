@@ -34,6 +34,63 @@ export interface VerificationReportDetail extends VerificationReportSummary {
   reportJson: Record<string, unknown>
 }
 
+export interface ReferenceVerificationReport {
+  found: boolean
+  valid: boolean
+  status: string
+  certificateId: string
+  qrTokenValid: boolean | null
+  qrTokenError: string | null
+  certificate: {
+    certificateId: string
+    certificateNumber: string | null
+    certificateType: string
+    title: string
+    studentName: string
+    course: string
+    grade: string | null
+    issueDate: string | null
+    lifecycleStatus: string
+    institutionName: string | null
+    issuerActive: boolean | null
+    blockchainNetwork: string | null
+    blockchainTxHash: string | null
+  } | null
+  cryptographicChecks: {
+    vcSignature: { status: string; detail: string }
+    blockchain: { status: string; network: string | null; txHash: string | null }
+  } | null
+  warnings: string[]
+}
+
+export interface DocumentVerificationReport {
+  status: 'VERIFIED_MATCH' | 'MISMATCH' | 'MANUAL_REVIEW' | 'ORIGINAL_NOT_FOUND' | 'ORIGINAL_FILE_UNAVAILABLE' | 'PROCESSING_FAILED'
+  reasons: string[]
+  disclaimer: string
+  matchedBy: string[]
+  uploadedDocument: Record<string, unknown> | null
+  originalRecord: {
+    certificateId: string
+    certificateNumber: string | null
+    certificateType: string
+    institutionName: string | null
+    issueDate: string | null
+    lifecycleStatus: string
+  } | null
+  cryptographicVerification: Record<string, unknown> | null
+  forensicAnalysis: Record<string, unknown> | null
+  qrAnalysis: Record<string, unknown> | null
+  pdfHashComparison: Record<string, unknown> | null
+  comparison: Record<string, unknown> | null
+  ambiguousMatches?: { count: number; candidates: Record<string, unknown>[] }
+}
+
+export interface VerifierDashboard {
+  stats: { total: number; verified: number; review: number; failed: number }
+  activity: { day: string; count: number }[]
+  recent: VerificationReportSummary[]
+}
+
 const modes: readonly VerificationMode[] = ['ocr_document', 'reference_lookup', 'qr_signed']
 const uiStatuses: readonly VerificationUiStatus[] = ['verified', 'review', 'failed']
 const recipients: readonly VerificationRecipient[] = ['none', 'holder', 'issuer', 'both']
@@ -55,6 +112,21 @@ function isOneOf<T extends string>(value: unknown, values: readonly T[]): value 
   return typeof value === 'string' && values.includes(value as T)
 }
 
+function classifyUiStatus(overallOutcome: string, status: string): VerificationUiStatus {
+  const outcome = overallOutcome.toUpperCase()
+  const normalizedStatus = status.toLowerCase()
+  if (outcome === 'VERIFIED_AUTHENTIC' || normalizedStatus === 'issued' || normalizedStatus === 'verified_match') {
+    return 'verified'
+  }
+  if (
+    outcome === 'VERIFIED_TAMPERED' ||
+    ['mismatch', 'revoked', 'integrity_mismatch', 'qr_invalid', 'expired', 'processing_failed'].includes(normalizedStatus)
+  ) {
+    return 'failed'
+  }
+  return 'review'
+}
+
 function parseSummary(value: unknown): VerificationReportSummary {
   if (
     !isRecord(value) ||
@@ -64,8 +136,8 @@ function parseSummary(value: unknown): VerificationReportSummary {
     !nullableString(value.certificateId) ||
     !isOneOf(value.verificationMode, modes) ||
     typeof value.status !== 'string' ||
-    !isOneOf(value.uiStatus, uiStatuses) ||
     typeof value.overallOutcome !== 'string' ||
+    (value.uiStatus !== undefined && !isOneOf(value.uiStatus, uiStatuses)) ||
     !nullableScore(value.authenticityScore) ||
     !nullableScore(value.riskScore) ||
     !nullableString(value.studentName) ||
@@ -88,7 +160,7 @@ function parseSummary(value: unknown): VerificationReportSummary {
     certificateId: value.certificateId,
     verificationMode: value.verificationMode,
     status: value.status,
-    uiStatus: value.uiStatus,
+    uiStatus: isOneOf(value.uiStatus, uiStatuses) ? value.uiStatus : classifyUiStatus(value.overallOutcome, value.status),
     overallOutcome: value.overallOutcome,
     authenticityScore: value.authenticityScore,
     riskScore: value.riskScore,
@@ -142,4 +214,134 @@ export async function getVerificationReportDetail(
     verifierEmail: data.report.verifierEmail,
     reportJson: data.report.reportJson,
   }
+}
+
+export async function verifyByReference(token: string, reference: string): Promise<ReferenceVerificationReport> {
+  const response = await apiRequest('/verification/reference', token, {
+    method: 'POST',
+    body: JSON.stringify({ reference }),
+  })
+  if (!isRecord(response) || !isRecord(response.data)) {
+    throw new Error('The verification service returned an invalid response.')
+  }
+  return response.data as unknown as ReferenceVerificationReport
+}
+
+export async function verifyDocument(
+  token: string,
+  file: { uri: string; name: string; mimeType?: string },
+  hints: { certificateId?: string; certificateNumber?: string; prn?: string } = {},
+): Promise<DocumentVerificationReport> {
+  const form = new FormData()
+  form.append('file', { uri: file.uri, name: file.name, type: file.mimeType ?? 'application/octet-stream' } as unknown as Blob)
+  form.append('includeDiffMap', 'false')
+  if (hints.certificateId) form.append('certificateId', hints.certificateId)
+  if (hints.certificateNumber) form.append('certificateNumber', hints.certificateNumber)
+  if (hints.prn) form.append('prn', hints.prn)
+  const response = await apiRequest('/verification/document', token, { method: 'POST', body: form })
+  if (!isRecord(response) || !isRecord(response.data)) {
+    throw new Error('The verification service returned an invalid report.')
+  }
+  return response.data as unknown as DocumentVerificationReport
+}
+
+export async function getVerifierDashboard(token: string): Promise<VerifierDashboard> {
+  const response = await apiRequest('/verification/reports/dashboard', token)
+  if (!isRecord(response) || !isRecord(response.data)) {
+    throw new Error('The verification service returned an invalid dashboard.')
+  }
+  const data = response.data
+  if (!isRecord(data.stats) || !Array.isArray(data.activity) || !Array.isArray(data.recent)) {
+    throw new Error('The verification service returned an invalid dashboard.')
+  }
+  return {
+    stats: data.stats as VerifierDashboard['stats'],
+    activity: data.activity as VerifierDashboard['activity'],
+    recent: data.recent.map(parseSummary),
+  }
+}
+
+export async function listVerifierReports(
+  token: string,
+  options: { search?: string; status?: string; savedOnly?: boolean; page?: number; pageSize?: number } = {},
+): Promise<{ reports: VerificationReportSummary[]; pagination: { page: number; pageSize: number; total: number } }> {
+  const params = new URLSearchParams()
+  if (options.search) params.set('search', options.search)
+  if (options.status && options.status !== 'all') params.set('status', options.status)
+  if (options.savedOnly) params.set('savedOnly', 'true')
+  if (options.page) params.set('page', String(options.page))
+  if (options.pageSize) params.set('pageSize', String(options.pageSize))
+  const response = await apiRequest(`/verification/reports${params.size ? `?${params.toString()}` : ''}`, token)
+  const data = getData(response)
+  if (!Array.isArray(data.reports) || !isRecord(data.pagination)) {
+    throw new Error('The verification service returned an invalid report list.')
+  }
+  return {
+    reports: data.reports.map(parseSummary),
+    pagination: data.pagination as unknown as { page: number; pageSize: number; total: number },
+  }
+}
+
+export async function toggleVerifierReportSaved(
+  token: string,
+  reportId: number,
+  isSaved: boolean,
+): Promise<VerificationReportSummary> {
+  const response = await apiRequest(`/verification/reports/${reportId}/save`, token, {
+    method: 'PATCH',
+    body: JSON.stringify({ isSaved }),
+  })
+  const data = getData(response)
+  if (!isRecord(data.report)) throw new Error('The verification service returned an invalid report.')
+  return parseSummary(data.report)
+}
+
+export async function saveVerifierReport(
+  token: string,
+  payload: {
+    verificationMode: VerificationMode
+    certificateId?: string | null
+    status: string
+    overallOutcome: string
+    authenticityScore?: number | null
+    riskScore?: number | null
+    studentName?: string | null
+    certificateTitle?: string | null
+    institutionName?: string | null
+    verifierNote?: string | null
+    reportJson: Record<string, unknown>
+    sendTo: VerificationRecipient
+    isSaved?: boolean
+  },
+): Promise<{ report: VerificationReportSummary; delivery: { issuerLinked: boolean; holderLinked: boolean } }> {
+  const response = await apiRequest('/verification/reports', token, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+  const data = getData(response)
+  if (!isRecord(data.report) || !isRecord(data.delivery)) {
+    throw new Error('The verification service returned an invalid saved report.')
+  }
+  return {
+    report: parseSummary(data.report),
+    delivery: data.delivery as unknown as { issuerLinked: boolean; holderLinked: boolean },
+  }
+}
+
+export async function createBulkVerification(
+  token: string,
+  file: { uri: string; name: string; mimeType?: string },
+): Promise<{ jobId: string; status: string }> {
+  const form = new FormData()
+  form.append('file', { uri: file.uri, name: file.name, type: file.mimeType ?? 'application/pdf' } as unknown as Blob)
+  const response = await apiRequest('/verification/bulk', token, { method: 'POST', body: form })
+  const data = getData(response)
+  if (!isRecord(data.job) && !isRecord(data)) {
+    throw new Error('The bulk verification service returned an invalid response.')
+  }
+  const job = isRecord(data.job) ? data.job : data
+  if (typeof job.jobId !== 'string' || typeof job.status !== 'string') {
+    throw new Error('The bulk verification service returned an invalid job.')
+  }
+  return { jobId: job.jobId, status: job.status }
 }

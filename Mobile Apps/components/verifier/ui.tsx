@@ -59,18 +59,18 @@ export function InfoBox({ icon, title, children }: { icon: IconName; title: stri
 }
 
 export const v = StyleSheet.create({
-  title: { fontSize: 24, fontWeight: '800', color: H.navy, letterSpacing: -0.3 },
-  subtitle: { marginTop: 4, fontSize: 14, lineHeight: 20, color: H.navMuted },
+  title: { fontFamily: 'Figtree_800ExtraBold', fontSize: 24, color: H.navy, letterSpacing: -0.3 },
+  subtitle: { marginTop: 4, fontFamily: 'Figtree_400Regular', fontSize: 14, lineHeight: 20, color: H.navMuted },
   panel: { backgroundColor: '#FFFFFF', borderRadius: 24, borderWidth: 1, borderColor: H.border, padding: 18, gap: 16 },
-  sectionTitle: { fontSize: 15.5, fontWeight: '700', color: H.navy },
-  body: { fontSize: 13.5, lineHeight: 20, color: H.navMuted },
-  small: { fontSize: 12, lineHeight: 18, color: H.navMuted },
-  footnote: { borderTopWidth: 1, borderTopColor: H.border, paddingTop: 14, fontSize: 12, lineHeight: 18, color: H.navMuted },
-  mono: { fontFamily: 'monospace', fontSize: 12, color: H.navMuted },
-  recordTitle: { fontSize: 14, fontWeight: '700', color: H.navy },
+  sectionTitle: { fontFamily: 'Figtree_700Bold', fontSize: 15.5, color: H.navy },
+  body: { fontFamily: 'Figtree_400Regular', fontSize: 13.5, lineHeight: 20, color: H.navMuted },
+  small: { fontFamily: 'Figtree_400Regular', fontSize: 12, lineHeight: 18, color: H.navMuted },
+  footnote: { borderTopWidth: 1, borderTopColor: H.border, paddingTop: 14, fontFamily: 'Figtree_400Regular', fontSize: 12, lineHeight: 18, color: H.navMuted },
+  mono: { fontFamily: 'Figtree_500Medium', fontSize: 12, color: H.navMuted },
+  recordTitle: { fontFamily: 'Figtree_700Bold', fontSize: 14, color: H.navy },
   record: { backgroundColor: '#FFFFFF', borderRadius: 16, borderWidth: 1, borderColor: H.border, padding: 14 },
   notice: { flexDirection: 'row', gap: 8, borderRadius: 12, borderWidth: 1, borderColor: H.amberBorder, backgroundColor: H.amberBg, padding: 12 },
-  noticeText: { flex: 1, fontSize: 12.5, lineHeight: 18, fontWeight: '500', color: H.amberText },
+  noticeText: { flex: 1, fontFamily: 'Figtree_500Medium', fontSize: 12.5, lineHeight: 18, color: H.amberText },
   info: { flexDirection: 'row', gap: 12, borderRadius: 16, backgroundColor: H.softBlue, padding: 14 },
   infoIcon: { width: 36, height: 36, borderRadius: 12, backgroundColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center' },
 })
