@@ -1,6 +1,6 @@
-import { useRef, useState } from 'react'
+import { useState } from 'react'
 import {
-  View, Text, TouchableOpacity, StyleSheet, ScrollView,
+  View, Text, Image, TouchableOpacity, StyleSheet, ScrollView,
   Animated, Easing, useWindowDimensions,
 } from 'react-native'
 import { Pressable } from '@/components/ui/pressable'
@@ -51,9 +51,7 @@ const roles: { icon: IoniconsName; role: string; title: string; desc: string; fe
   },
 ]
 
-// Fixed collapsed height — the sheet never changes size when scrolling.
-// The content inside animates instead.
-const COLLAPSED_BASE = 150
+const COLLAPSED_BASE = 84
 
 export default function HomeScreen() {
   const router = useRouter()
@@ -61,10 +59,9 @@ export default function HomeScreen() {
   const { height: winH } = useWindowDimensions()
 
   const collapsedH = COLLAPSED_BASE + insets.bottom
-  const expandedH  = Math.max(430, winH * 0.6) + insets.bottom
+  const expandedH = Math.min(420, Math.max(350, winH * 0.62)) + insets.bottom
 
-  const progress = useRef(new Animated.Value(0)).current
-  const scrollY  = useRef(new Animated.Value(0)).current
+  const [progress] = useState(() => new Animated.Value(0))
   const [open, setOpen] = useState(false)
 
   const setSheet = (toOpen: boolean) => {
@@ -83,42 +80,6 @@ export default function HomeScreen() {
   const sheetHeight = progress.interpolate({
     inputRange: [0, 1],
     outputRange: [collapsedH, expandedH],
-  })
-
-  // ── Collapsed content animations (driven by scrollY) ──────────
-  // As the user scrolls, the big CTA panel morphs into a compact bar.
-
-  // The full "brand + heading + sub + button" block shrinks & drifts up
-  const ctaScale = scrollY.interpolate({
-    inputRange: [0, 120, 220],
-    outputRange: [1, 0.92, 0.82],
-    extrapolate: 'clamp',
-  })
-
-  const ctaTranslateY = scrollY.interpolate({
-    inputRange: [0, 120, 220],
-    outputRange: [0, 35, 85],
-    extrapolate: 'clamp',
-  })
-
-  // Full panel fades out as it shrinks away
-  const ctaOpacity = scrollY.interpolate({
-    inputRange: [0, 100, 180],
-    outputRange: [1, 0.5, 0],
-    extrapolate: 'clamp',
-  })
-
-  // Compact bar fades in once the full panel is gone
-  const compactOpacity = scrollY.interpolate({
-    inputRange: [140, 200, 240],
-    outputRange: [0, 0.7, 1],
-    extrapolate: 'clamp',
-  })
-
-  const compactTranslateY = scrollY.interpolate({
-    inputRange: [140, 240],
-    outputRange: [20, 0],
-    extrapolate: 'clamp',
   })
 
   // ── Sheet layer cross-fade (collapsed ↔ expanded login) ───────
@@ -142,30 +103,21 @@ export default function HomeScreen() {
     <View style={s.root}>
       {/* ───────── Scrollable content (upper part) ───────── */}
       <SafeAreaView style={s.safe} edges={['top']}>
-        <Animated.ScrollView
+        <ScrollView
           showsVerticalScrollIndicator={false}
-          contentContainerStyle={{ paddingBottom: collapsedH + 24 }}
-          scrollEventThrottle={16}
-          onScroll={Animated.event(
-            [{ nativeEvent: { contentOffset: { y: scrollY } } }],
-            {
-              useNativeDriver: false,
-              listener: (event: any) => {
-                if (open && event.nativeEvent.contentOffset.y > 10) {
-                  setSheet(false)
-                }
-              },
-            }
-          )}
-          onTouchStart={() => {
-            if (open) {
-              setSheet(false)
-            }
-          }}
+          contentContainerStyle={{ paddingBottom: collapsedH + 20 }}
         >
 
           {/* ── Hero ── */}
           <View style={s.hero}>
+            <View style={s.heroBrandRow}>
+              <Image
+                source={require('@/assets/images/logo.webp')}
+                style={s.heroLogo}
+                resizeMode="contain"
+              />
+              <Text style={s.heroBrand}>CertifyVault</Text>
+            </View>
             <View style={s.logoPill}>
               <Ionicons name="shield-checkmark" size={14} color={Brand.blue} />
               <Text style={s.logoPillText}>TRUSTED DIGITAL CREDENTIALS</Text>
@@ -176,6 +128,12 @@ export default function HomeScreen() {
             <Text style={s.heroSub}>
               CertifyVault lets institutions securely issue, store, and verify academic credentials — with AI-powered fraud detection.
             </Text>
+            <View style={s.heroPromise}>
+              <Text style={s.heroPromiseTitle}>Your credentials. Their trust. One platform.</Text>
+              <Text style={s.heroPromiseText}>
+                Build a future where every achievement can be verified — instantly, securely, and without doubt.
+              </Text>
+            </View>
             <View style={s.heroBtns}>
               <TouchableOpacity style={s.btnPrimary} onPress={() => setSheet(true)} activeOpacity={0.85}>
                 <Text style={s.btnPrimaryText}>Get Started</Text>
@@ -289,7 +247,7 @@ export default function HomeScreen() {
             </View>
           </View>
 
-        </Animated.ScrollView>
+        </ScrollView>
       </SafeAreaView>
 
       {/* ───────── Dim background when sheet is expanded ───────── */}
@@ -303,60 +261,31 @@ export default function HomeScreen() {
       {/* ───────── Bottom sheet ───────── */}
       <Animated.View style={[s.sheet, { height: sheetHeight }]}>
 
-        {/* State 1 — collapsed: full CTA panel morphs into compact bar */}
+        {/* State 1 — collapsed: compact CTA */}
         <Animated.View
           pointerEvents={open ? 'none' : 'auto'}
           style={[
             s.sheetLayer,
             {
               opacity: collapsedOpacity,
-              paddingBottom: insets.bottom + 16,
+              paddingHorizontal: 18,
+              paddingTop: 8,
+              paddingBottom: insets.bottom + 8,
+              justifyContent: 'center',
             },
           ]}
         >
-          {/* Full CTA panel — shrinks, drifts up, fades out on scroll */}
-          <Animated.View
-            style={{
-              opacity: ctaOpacity,
-              transform: [
-                { translateY: ctaTranslateY },
-                { scale: ctaScale },
-              ],
-            }}
-          >
-            <View style={s.brandRow}>
-              <View style={s.brandIcon}>
-                <Ionicons name="shield-checkmark" size={16} color="white" />
-              </View>
-              <Text style={s.brandText}>CertifyVault</Text>
-            </View>
-            <Text style={s.sheetHeading}>Your credentials. Their trust.{'\n'}
-              <Text style={s.sheetAccent}>One platform.</Text>
-            </Text>
-            <Text style={s.sheetSub}>
-              Build a future where every achievement can be verified — instantly, securely, and without doubt.
-            </Text>
-            <TouchableOpacity style={s.sheetBtn} onPress={() => setSheet(true)} activeOpacity={0.85}>
-              <Text style={s.btnPrimaryText}>Get Started</Text>
-            </TouchableOpacity>
-          </Animated.View>
-
-          {/* Compact bar — fades in as the full panel scrolls away */}
-          <Animated.View
-            pointerEvents="box-none"
-            style={[
-              s.compactBar,
-              {
-                opacity: compactOpacity,
-                transform: [{ translateY: compactTranslateY }],
-              },
-            ]}
-          >
+          <View style={s.compactBar}>
             <View style={s.compactLeft}>
-              <View style={s.compactIcon}>
-                <Ionicons name="shield-checkmark" size={14} color="white" />
+              <Image
+                source={require('@/assets/images/logo.webp')}
+                style={s.compactLogo}
+                resizeMode="contain"
+              />
+              <View style={s.compactBrandCopy}>
+                <Text style={s.compactBrand}>CertifyVault</Text>
+                <Text style={s.compactTagline}>Your credentials. Their trust.</Text>
               </View>
-              <Text style={s.compactBrand}>CertifyVault</Text>
             </View>
             <TouchableOpacity
               style={s.compactBtn}
@@ -366,7 +295,7 @@ export default function HomeScreen() {
               <Text style={s.compactBtnText}>Get Started</Text>
               <Ionicons name="arrow-forward" size={13} color="white" />
             </TouchableOpacity>
-          </Animated.View>
+          </View>
         </Animated.View>
 
         {/* State 2 — expanded: login options */}
@@ -379,8 +308,9 @@ export default function HomeScreen() {
           </Pressable>
 
           <Text style={s.loginTitle}>Login</Text>
+          <Text style={s.loginDescription}>Choose how you would like to continue.</Text>
           <Text style={s.loginSub}>
-            Don't have an account?{' '}
+            Do not have an account?{' '}
             <Text style={s.loginLink} onPress={goToLogin}>Sign Up</Text>
           </Text>
 
@@ -416,115 +346,99 @@ export default function HomeScreen() {
 }
 
 const s = StyleSheet.create({
-  root:             { flex: 1, backgroundColor: Brand.bg },
-  safe:             { flex: 1, backgroundColor: Brand.bg },
+  root: { flex: 1, backgroundColor: Brand.bg },
+  safe: { flex: 1, backgroundColor: Brand.bg },
+  hero: { paddingHorizontal: 20, paddingTop: 20, paddingBottom: 22, gap: 13 },
+  heroBrandRow: { flexDirection: 'row', alignItems: 'center', gap: 9, marginBottom: 2 },
+  heroLogo: { width: 36, height: 36 },
+  heroBrand: { fontSize: 18, fontWeight: '800', color: Brand.navy, letterSpacing: -0.3 },
+  logoPill: { flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start', paddingHorizontal: 9, paddingVertical: 5, borderRadius: 20, backgroundColor: Brand.lightBlue },
+  logoPillText: { fontSize: 9, fontWeight: '700', letterSpacing: 1, color: Brand.blue },
+  heroHeading: { fontSize: 29, fontWeight: '800', color: Brand.navy, letterSpacing: -0.7, lineHeight: 35 },
+  heroAccent: { color: Brand.blue },
+  heroSub: { fontSize: 14, color: Brand.navy, opacity: 0.65, lineHeight: 21 },
+  heroPromise: { paddingHorizontal: 12, paddingVertical: 10, borderRadius: 12, borderLeftWidth: 3, borderLeftColor: Brand.blue, backgroundColor: Brand.bg2, gap: 3 },
+  heroPromiseTitle: { fontSize: 12, fontWeight: '700', color: Brand.navy },
+  heroPromiseText: { fontSize: 11, color: Brand.navy, opacity: 0.6, lineHeight: 16 },
+  heroBtns: { flexDirection: 'row', gap: 10, flexWrap: 'wrap', marginTop: 1 },
+  btnPrimary: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, paddingVertical: 12, paddingHorizontal: 18, borderRadius: 13, backgroundColor: Brand.blue, shadowColor: Brand.blue, shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.2, shadowRadius: 9, elevation: 3 },
+  btnPrimaryText: { fontSize: 14, fontWeight: '700', color: 'white' },
 
-  // Hero
-  hero:             { paddingHorizontal: 24, paddingTop: 48, paddingBottom: 32, gap: 16 },
-  logoPill:         { flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start', paddingHorizontal: 10, paddingVertical: 5, borderRadius: 20, backgroundColor: Brand.lightBlue },
-  logoPillText:     { fontSize: 10, fontWeight: '700', letterSpacing: 1.2, color: Brand.blue },
-  heroHeading:      { fontSize: 32, fontWeight: '800', color: Brand.navy, letterSpacing: -0.5, lineHeight: 40 },
-  heroAccent:       { color: Brand.blue },
-  heroSub:          { fontSize: 14, color: Brand.navy, opacity: 0.55, lineHeight: 22 },
-  heroBtns:         { flexDirection: 'row', gap: 10, flexWrap: 'wrap', marginTop: 4 },
-  btnPrimary:       { flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 13, paddingHorizontal: 20, borderRadius: 14, backgroundColor: Brand.blue, shadowColor: Brand.blue, shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.22, shadowRadius: 10, elevation: 4 },
-  btnPrimaryText:   { fontSize: 14, fontWeight: '700', color: 'white' },
-  btnOutline:       { flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 13, paddingHorizontal: 20, borderRadius: 14, borderWidth: 1.5, borderColor: Brand.bg5, backgroundColor: 'white' },
-  btnOutlineText:   { fontSize: 14, fontWeight: '600', color: Brand.navy },
+  cardWrap: { paddingHorizontal: 20, paddingBottom: 4 },
+  certCard: { borderRadius: 18, overflow: 'hidden', borderWidth: 1, borderColor: Brand.bg4, shadowColor: Brand.navy, shadowOffset: { width: 0, height: 6 }, shadowOpacity: 0.06, shadowRadius: 16, elevation: 2 },
+  certCardHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 14, paddingVertical: 10, backgroundColor: Brand.navy },
+  certHeaderLeft: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  certIconBox: { width: 22, height: 22, borderRadius: 6, backgroundColor: Brand.blue, alignItems: 'center', justifyContent: 'center' },
+  certBrand: { fontSize: 10, fontWeight: '700', letterSpacing: 1.3, color: 'rgba(255,255,255,0.7)' },
+  verifiedPill: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 20, backgroundColor: 'rgba(22,163,74,0.2)' },
+  verifiedDot: { width: 5, height: 5, borderRadius: 3, backgroundColor: '#4ADE80' },
+  verifiedText: { fontSize: 9, fontWeight: '700', color: '#4ADE80' },
+  certBody: { padding: 14, backgroundColor: 'white', gap: 4 },
+  certLabel: { fontSize: 9, fontWeight: '700', letterSpacing: 1.3, color: Brand.blue, opacity: 0.7 },
+  certTitle: { fontSize: 15, fontWeight: '800', color: Brand.navy },
+  certSub: { fontSize: 12, color: Brand.navy, opacity: 0.55 },
+  certDivider: { height: 1, backgroundColor: Brand.bg4, marginVertical: 8 },
+  certMeta: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-end' },
+  certMetaLabel: { fontSize: 9, fontWeight: '600', color: Brand.navy, opacity: 0.4, marginBottom: 2 },
+  certMetaVal: { fontSize: 13, fontWeight: '700', color: Brand.navy },
+  certQr: { width: 36, height: 36, borderRadius: 9, backgroundColor: Brand.navy, alignItems: 'center', justifyContent: 'center' },
+  certChecks: { marginTop: 8, padding: 10, borderRadius: 10, backgroundColor: Brand.bg2, gap: 6 },
+  certCheckRow: { flexDirection: 'row', justifyContent: 'space-between' },
+  certCheckLabel: { fontSize: 9, fontWeight: '600', color: Brand.navy, opacity: 0.45 },
+  certCheckVal: { fontSize: 9, fontWeight: '700', color: Brand.success },
 
-  // Cert card
-  cardWrap:         { paddingHorizontal: 24, paddingBottom: 8 },
-  certCard:         { borderRadius: 20, overflow: 'hidden', borderWidth: 1, borderColor: Brand.bg4, shadowColor: Brand.navy, shadowOffset: { width: 0, height: 8 }, shadowOpacity: 0.07, shadowRadius: 20, elevation: 3 },
-  certCardHeader:   { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 16, paddingVertical: 12, backgroundColor: Brand.navy },
-  certHeaderLeft:   { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  certIconBox:      { width: 22, height: 22, borderRadius: 6, backgroundColor: Brand.blue, alignItems: 'center', justifyContent: 'center' },
-  certBrand:        { fontSize: 10, fontWeight: '700', letterSpacing: 1.5, color: 'rgba(255,255,255,0.7)' },
-  verifiedPill:     { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 20, backgroundColor: 'rgba(22,163,74,0.2)' },
-  verifiedDot:      { width: 5, height: 5, borderRadius: 3, backgroundColor: '#4ADE80' },
-  verifiedText:     { fontSize: 9, fontWeight: '700', color: '#4ADE80' },
-  certBody:         { padding: 16, backgroundColor: 'white', gap: 4 },
-  certLabel:        { fontSize: 9, fontWeight: '700', letterSpacing: 1.5, color: Brand.blue, opacity: 0.7 },
-  certTitle:        { fontSize: 16, fontWeight: '800', color: Brand.navy },
-  certSub:          { fontSize: 12, color: Brand.navy, opacity: 0.55 },
-  certDivider:      { height: 1, backgroundColor: Brand.bg4, marginVertical: 10 },
-  certMeta:         { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-end' },
-  certMetaLabel:    { fontSize: 9, fontWeight: '600', color: Brand.navy, opacity: 0.4, marginBottom: 2 },
-  certMetaVal:      { fontSize: 14, fontWeight: '700', color: Brand.navy },
-  certQr:           { width: 40, height: 40, borderRadius: 10, backgroundColor: Brand.navy, alignItems: 'center', justifyContent: 'center' },
-  certChecks:       { marginTop: 10, padding: 12, borderRadius: 12, backgroundColor: Brand.bg2, gap: 6 },
-  certCheckRow:     { flexDirection: 'row', justifyContent: 'space-between' },
-  certCheckLabel:   { fontSize: 10, fontWeight: '600', color: Brand.navy, opacity: 0.45 },
-  certCheckVal:     { fontSize: 10, fontWeight: '700', color: Brand.success },
+  section: { paddingHorizontal: 20, paddingVertical: 28, gap: 15 },
+  sectionAlt: { backgroundColor: Brand.bg2 },
+  eyebrow: { fontSize: 10, fontWeight: '700', letterSpacing: 1.6, color: Brand.blue },
+  sectionTitle: { fontSize: 21, fontWeight: '800', color: Brand.navy, letterSpacing: -0.4, lineHeight: 28 },
+  trustGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  trustItem: { width: '48%', minHeight: 40, flexDirection: 'row', alignItems: 'center', gap: 7, paddingHorizontal: 9, paddingVertical: 8, borderRadius: 12, borderWidth: 1, borderColor: Brand.bg4, backgroundColor: 'white' },
+  trustLabel: { flexShrink: 1, fontSize: 11, fontWeight: '500', color: Brand.navy, opacity: 0.7 },
 
-  // Sections
-  section:          { paddingHorizontal: 24, paddingVertical: 36, gap: 20 },
-  sectionAlt:       { backgroundColor: Brand.bg2 },
-  eyebrow:          { fontSize: 10, fontWeight: '700', letterSpacing: 1.8, color: Brand.blue },
-  sectionTitle:     { fontSize: 22, fontWeight: '800', color: Brand.navy, letterSpacing: -0.3, lineHeight: 30 },
+  stepsList: { gap: 0 },
+  stepRow: { flexDirection: 'row', gap: 13 },
+  stepLeft: { alignItems: 'center', width: 34 },
+  stepIconBox: { width: 34, height: 34, borderRadius: 10, backgroundColor: Brand.navy, alignItems: 'center', justifyContent: 'center' },
+  stepLine: { flex: 1, width: 1.5, backgroundColor: Brand.bg4, marginVertical: 4 },
+  stepContent: { flex: 1, paddingBottom: 20, gap: 2 },
+  stepNum: { fontSize: 9, fontWeight: '700', letterSpacing: 1.4, color: Brand.blue, opacity: 0.7 },
+  stepTitle: { fontSize: 15, fontWeight: '700', color: Brand.navy },
+  stepDesc: { fontSize: 12, color: Brand.navy, opacity: 0.58, lineHeight: 18 },
 
-  // Trust bar
-  trustGrid:        { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
-  trustItem:        { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 20, borderWidth: 1, borderColor: Brand.bg4, backgroundColor: 'white' },
-  trustLabel:       { fontSize: 12, fontWeight: '500', color: Brand.navy, opacity: 0.65 },
+  rolesList: { gap: 10 },
+  roleCard: { padding: 16, borderRadius: 17, borderWidth: 1, borderColor: Brand.bg4, backgroundColor: 'white', gap: 7 },
+  roleCardTop: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  roleIconBox: { width: 34, height: 34, borderRadius: 10, backgroundColor: Brand.lightBlue, alignItems: 'center', justifyContent: 'center' },
+  roleTag: { fontSize: 10, fontWeight: '700', letterSpacing: 1.4, color: Brand.blue, opacity: 0.8 },
+  roleTitle: { fontSize: 15, fontWeight: '700', color: Brand.navy },
+  roleDesc: { fontSize: 12, color: Brand.navy, opacity: 0.58, lineHeight: 18 },
+  roleFeatures: { flexDirection: 'row', flexWrap: 'wrap', gap: 7, marginTop: 2 },
+  roleFeatureItem: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 8, paddingVertical: 6, borderRadius: 10, backgroundColor: Brand.bg2 },
+  roleDot: { width: 4, height: 4, borderRadius: 2, backgroundColor: Brand.blue },
+  roleFeatureText: { fontSize: 11, color: Brand.navy, opacity: 0.65 },
 
-  // Steps
-  stepsList:        { gap: 0 },
-  stepRow:          { flexDirection: 'row', gap: 16 },
-  stepLeft:         { alignItems: 'center', width: 36 },
-  stepIconBox:      { width: 36, height: 36, borderRadius: 10, backgroundColor: Brand.navy, alignItems: 'center', justifyContent: 'center' },
-  stepLine:         { flex: 1, width: 1.5, backgroundColor: Brand.bg4, marginVertical: 4 },
-  stepContent:      { flex: 1, paddingBottom: 24, gap: 2 },
-  stepNum:          { fontSize: 10, fontWeight: '700', letterSpacing: 1.5, color: Brand.blue, opacity: 0.6 },
-  stepTitle:        { fontSize: 15, fontWeight: '700', color: Brand.navy },
-  stepDesc:         { fontSize: 13, color: Brand.navy, opacity: 0.5, lineHeight: 20 },
-
-  // Roles
-  rolesList:        { gap: 12 },
-  roleCard:         { padding: 20, borderRadius: 20, borderWidth: 1, borderColor: Brand.bg4, backgroundColor: 'white', gap: 8 },
-  roleCardTop:      { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  roleIconBox:      { width: 36, height: 36, borderRadius: 10, backgroundColor: Brand.lightBlue, alignItems: 'center', justifyContent: 'center' },
-  roleTag:          { fontSize: 10, fontWeight: '700', letterSpacing: 1.5, color: Brand.blue, opacity: 0.7 },
-  roleTitle:        { fontSize: 15, fontWeight: '700', color: Brand.navy },
-  roleDesc:         { fontSize: 13, color: Brand.navy, opacity: 0.5, lineHeight: 20 },
-  roleFeatures:     { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 4 },
-  roleFeatureItem:  { flexDirection: 'row', alignItems: 'center', gap: 5 },
-  roleDot:          { width: 4, height: 4, borderRadius: 2, backgroundColor: Brand.blue },
-  roleFeatureText:  { fontSize: 12, color: Brand.navy, opacity: 0.6 },
-
-  // Overlay
-  overlay:          { backgroundColor: 'rgba(0,0,0,0.4)' },
-
-  // Bottom sheet
-  sheet:            { position: 'absolute', left: 0, right: 0, bottom: 0, backgroundColor: 'white', borderTopLeftRadius: 32, borderTopRightRadius: 32, overflow: 'hidden', shadowColor: Brand.navy, shadowOffset: { width: 0, height: -8 }, shadowOpacity: 0.12, shadowRadius: 20, elevation: 20 },
-  sheetLayer:       { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, paddingHorizontal: 24, paddingTop: 18, paddingBottom: 22, justifyContent: 'flex-end' },
-
-  // Sheet — collapsed (full CTA panel)
-  brandRow:         { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
-  brandIcon:        { width: 28, height: 28, borderRadius: 8, backgroundColor: Brand.blue, alignItems: 'center', justifyContent: 'center' },
-  brandText:        { fontSize: 24, fontWeight: '800', color: Brand.blue, letterSpacing: -0.3 },
-  sheetHeading:     { marginTop: 14, fontSize: 22, fontWeight: '800', color: Brand.navy, textAlign: 'center', letterSpacing: -0.3, lineHeight: 30 },
-  sheetAccent:      { color: Brand.blue },
-  sheetSub:         { marginTop: 8, fontSize: 13, color: Brand.navy, opacity: 0.5, textAlign: 'center', lineHeight: 20 },
-  sheetBtn:         { marginTop: 20, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingVertical: 15, borderRadius: 16, backgroundColor: Brand.blue, shadowColor: Brand.blue, shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.25, shadowRadius: 10, elevation: 4 },
-
-  // Sheet — collapsed (compact bar)
-  compactBar:       { position: 'absolute', left: 24, right: 24, bottom: 0, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  compactLeft:      { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  compactIcon:      { width: 26, height: 26, borderRadius: 8, backgroundColor: Brand.blue, alignItems: 'center', justifyContent: 'center' },
-  compactBrand:     { fontSize: 17, fontWeight: '800', color: Brand.navy, letterSpacing: -0.2 },
-  compactBtn:       { flexDirection: 'row', alignItems: 'center', gap: 5, paddingVertical: 10, paddingHorizontal: 16, borderRadius: 12, backgroundColor: Brand.blue, shadowColor: Brand.blue, shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.22, shadowRadius: 8, elevation: 3 },
-  compactBtnText:   { fontSize: 13, fontWeight: '700', color: 'white' },
-
-  // Sheet — expanded (login)
-  handleWrap:       { alignSelf: 'center', paddingBottom: 12 },
-  handle:           { width: 40, height: 4, borderRadius: 2, backgroundColor: Brand.bg4 },
-  loginTitle:       { fontSize: 26, fontWeight: '800', color: Brand.navy, textAlign: 'center', letterSpacing: -0.4 },
-  loginSub:         { marginTop: 6, marginBottom: 4, fontSize: 13, color: Brand.navy, opacity: 0.6, textAlign: 'center' },
-  loginLink:        { color: Brand.blue, fontWeight: '700' },
-  orText:           { marginTop: 20, marginBottom: 14, fontSize: 12, color: Brand.navy, opacity: 0.5, textAlign: 'center' },
-  socialRow:        { flexDirection: 'row', gap: 12 },
-  socialBtn:        { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingVertical: 14, borderRadius: 16 },
-  socialApple:      { backgroundColor: Brand.navy },
-  socialGoogle:     { backgroundColor: 'white', borderWidth: 1.5, borderColor: Brand.bg5 },
-  socialText:       { fontSize: 14, fontWeight: '600' },
+  overlay: { backgroundColor: 'rgba(0,0,0,0.4)' },
+  sheet: { position: 'absolute', left: 0, right: 0, bottom: 0, backgroundColor: 'white', borderTopLeftRadius: 26, borderTopRightRadius: 26, overflow: 'hidden', shadowColor: Brand.navy, shadowOffset: { width: 0, height: -8 }, shadowOpacity: 0.12, shadowRadius: 20, elevation: 20 },
+  sheetLayer: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, paddingHorizontal: 24, paddingTop: 12, paddingBottom: 16, justifyContent: 'flex-end' },
+  compactBar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  compactLeft: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8 },
+  compactLogo: { width: 34, height: 34 },
+  compactBrandCopy: { flexShrink: 1 },
+  compactBrand: { fontSize: 14, fontWeight: '800', color: Brand.navy, letterSpacing: -0.2 },
+  compactTagline: { marginTop: 2, fontSize: 10, color: Brand.navy, opacity: 0.55 },
+  compactBtn: { minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5, paddingVertical: 10, paddingHorizontal: 13, borderRadius: 12, backgroundColor: Brand.blue, shadowColor: Brand.blue, shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.18, shadowRadius: 8, elevation: 2 },
+  compactBtnText: { fontSize: 12, fontWeight: '700', color: 'white' },
+  handleWrap: { alignSelf: 'center', paddingBottom: 10 },
+  handle: { width: 38, height: 4, borderRadius: 2, backgroundColor: Brand.bg4 },
+  loginTitle: { fontSize: 23, fontWeight: '800', color: Brand.navy, textAlign: 'center', letterSpacing: -0.4 },
+  loginDescription: { marginTop: 5, fontSize: 12, color: Brand.navy, opacity: 0.55, textAlign: 'center' },
+  loginSub: { marginTop: 10, marginBottom: 2, fontSize: 12, color: Brand.navy, opacity: 0.6, textAlign: 'center' },
+  loginLink: { color: Brand.blue, fontWeight: '700' },
+  sheetBtn: { minHeight: 48, marginTop: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingVertical: 12, borderRadius: 13, backgroundColor: Brand.blue, shadowColor: Brand.blue, shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.2, shadowRadius: 9, elevation: 3 },
+  orText: { marginTop: 14, marginBottom: 10, fontSize: 11, color: Brand.navy, opacity: 0.5, textAlign: 'center' },
+  socialRow: { flexDirection: 'row', gap: 10 },
+  socialBtn: { flex: 1, minHeight: 46, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingVertical: 11, borderRadius: 13 },
+  socialApple: { backgroundColor: Brand.navy },
+  socialGoogle: { backgroundColor: 'white', borderWidth: 1, borderColor: Brand.bg5 },
+  socialText: { fontSize: 13, fontWeight: '600' },
 })

@@ -8,6 +8,13 @@
  * app, or the browser wait ended early) the /sso-callback screen finishes it.
  */
 export const SSO_CALLBACK_PATH = 'sso-callback'
+export const SSO_TIMEOUT_ERROR =
+  "Google sign-in did not finish. Check your connection and confirm this build's callback URL is allowlisted in Clerk."
+
+export function ssoNonceError(redirectUrl?: string) {
+  const callback = redirectUrl ? `"${redirectUrl}"` : "this build's OAuth callback URL"
+  return `Google returned without Clerk's callback nonce. Add ${callback} to the Clerk Dashboard allowed redirect URLs for this instance, then retry.`
+}
 
 let waitingForCallback = false
 

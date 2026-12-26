@@ -14,9 +14,10 @@ import {
 import { Ionicons } from '@expo/vector-icons'
 import { useRouter } from 'expo-router'
 import * as Sharing from 'expo-sharing'
-import Pdf, { type PdfRef } from 'react-native-pdf'
 import { H, cardShadow } from '@/constants/dashboardTheme'
 import { Pressable } from '@/components/ui/pressable'
+import PdfPreview from '@/components/holder/PdfPreview'
+import type { PdfPreviewHandle } from '@/components/holder/PdfPreview.types'
 import { Dialog } from '@/components/dashboard/overlays'
 import { Banner, Button, Chip, EmptyState, HolderScreen, PageTitle, StatusPill, useToast } from '@/components/dashboard/ui'
 import {
@@ -61,7 +62,7 @@ export default function MyCertificates() {
   const [pageCount, setPageCount] = useState(0)
   const [pageNumber, setPageNumber] = useState(1)
   const [scale, setScale] = useState(1)
-  const pdfRef = useRef<PdfRef>(null)
+  const pdfRef = useRef<PdfPreviewHandle>(null)
   const [downloading, setDownloading] = useState(false)
   const [toast, showToast] = useToast()
 
@@ -92,11 +93,13 @@ export default function MyCertificates() {
     setSelected(null)
     setDetailError('')
     setPreview({ visible: true, uri: '', title: certificate.title, certificateId: certificate.certificateId })
-    setPreviewLoading(true)
+    setPreviewLoading(Platform.OS !== 'web')
     setPreviewError('')
     setPageCount(0)
     setPageNumber(1)
     setScale(1)
+    if (Platform.OS === 'web') return
+
     try {
       const uri = await downloadHolderCertificatePdf(await requireToken(), certificate.certificateId, 'cache')
       setPreview(current => ({ ...current, uri }))
@@ -108,6 +111,11 @@ export default function MyCertificates() {
   }
 
   const downloadAndSharePdf = async (certificateId: string) => {
+    if (Platform.OS === 'web') {
+      showToast('PDF downloads are available in the CertifyVault mobile app.')
+      return
+    }
+
     setDownloading(true)
     try {
       const uri = await downloadHolderCertificatePdf(await requireToken(), certificateId, 'documents')
@@ -251,7 +259,7 @@ export default function MyCertificates() {
               <Text numberOfLines={1} style={s.previewTitle}>{preview.title}</Text>
               <Text numberOfLines={1} style={s.previewSubtitle}>{preview.certificateId}.pdf</Text>
             </View>
-            {pageCount > 1 ? (
+            {Platform.OS !== 'web' && pageCount > 1 ? (
               <View style={s.pageControls}>
                 <PressIcon label="Previous page" disabled={pageNumber <= 1} onPress={() => goToPage(pageNumber - 1)} icon="chevron-back" />
                 <Text style={s.pageText}>{pageNumber}/{pageCount}</Text>
@@ -261,32 +269,39 @@ export default function MyCertificates() {
           </View>
 
           <View style={s.previewBody}>
-            {previewLoading ? (
+            {Platform.OS === 'web' ? (
+              <PdfPreview
+                ref={pdfRef}
+                uri={preview.uri}
+                scale={scale}
+                onLoadComplete={setPageCount}
+                onPageChanged={setPageNumber}
+                onError={setPreviewError}
+              />
+            ) : previewLoading ? (
               <View style={s.previewState}><ActivityIndicator color="#FFFFFF" /><Text style={s.previewStateText}>Loading original certificate…</Text></View>
             ) : previewError ? (
               <View style={s.previewState}><Text style={s.previewError}>{previewError}</Text></View>
             ) : preview.uri ? (
-              <Pdf
+              <PdfPreview
                 ref={pdfRef}
-                source={{ uri: preview.uri, cache: true }}
+                uri={preview.uri}
                 scale={scale}
-                minScale={0.5}
-                maxScale={3}
-                fitPolicy={2}
-                enablePaging
-                enableDoubleTapZoom
-                style={s.pdf}
-                onLoadComplete={(pages) => { setPageCount(pages); setPageNumber(1) }}
-                onPageChanged={(page) => setPageNumber(page)}
-                onError={(error) => setPreviewError(error.message || 'This certificate PDF could not be rendered.')}
+                onLoadComplete={pages => { setPageCount(pages); setPageNumber(1) }}
+                onPageChanged={setPageNumber}
+                onError={message => setPreviewError(message || 'This certificate PDF could not be rendered.')}
               />
             ) : null}
           </View>
 
           <View style={s.previewFooter}>
-            <PressIcon label="Zoom out" disabled={scale <= 0.5} onPress={() => setScale(current => Math.max(0.5, current - 0.25))} icon="remove" />
-            <PressIcon label="Reset zoom" onPress={() => setScale(1)} icon="scan" />
-            <PressIcon label="Zoom in" disabled={scale >= 3} onPress={() => setScale(current => Math.min(3, current + 0.25))} icon="add" />
+            {Platform.OS !== 'web' ? (
+              <>
+                <PressIcon label="Zoom out" disabled={scale <= 0.5} onPress={() => setScale(current => Math.max(0.5, current - 0.25))} icon="remove" />
+                <PressIcon label="Reset zoom" onPress={() => setScale(1)} icon="scan" />
+                <PressIcon label="Zoom in" disabled={scale >= 3} onPress={() => setScale(current => Math.min(3, current + 0.25))} icon="add" />
+              </>
+            ) : null}
             <PressIcon label="Download and share PDF" disabled={downloading} onPress={() => void downloadAndSharePdf(preview.certificateId)} icon="download-outline" />
             <PressIcon label="Close preview" onPress={() => setPreview(current => ({ ...current, visible: false }))} icon="close" />
           </View>

@@ -7,8 +7,11 @@
  */
 import { useRef, useState, type ComponentRef } from 'react'
 import {
+  AppState,
   KeyboardAvoidingView,
   Linking,
+  Image,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -20,11 +23,18 @@ import { SafeAreaView } from 'react-native-safe-area-context'
 import { Ionicons } from '@expo/vector-icons'
 import { Redirect, useLocalSearchParams, useRouter } from 'expo-router'
 import * as AuthSession from 'expo-auth-session'
-import { useAuth, useSignIn, useSSO } from '@clerk/expo'
+import { useAuth, useSignIn } from '@clerk/expo'
+import { useSSO } from '@clerk/expo/experimental'
 import { Brand } from '@/constants/theme'
 import { AuthField, ErrorBanner, PrimaryButton, SecondaryButton } from '@/components/auth/AuthUI'
 import { authErrorMessage, EMAIL_PATTERN } from '@/lib/auth/errors'
-import { isSsoCallbackUrl, setWaitingForSsoCallback, SSO_CALLBACK_PATH } from '@/lib/auth/sso'
+import {
+  isSsoCallbackUrl,
+  setWaitingForSsoCallback,
+  SSO_CALLBACK_PATH,
+  SSO_TIMEOUT_ERROR,
+  ssoNonceError,
+} from '@/lib/auth/sso'
 
 type SecondFactor = 'email_code' | 'phone_code' | 'totp' | 'backup_code'
 
@@ -191,10 +201,10 @@ export default function SignInScreen() {
     setError('')
   }
 
-  /** Clerk's browser flow: opens Google, waits for the return link, activates the session. */
+  /** Clerk's current browser flow opens Google and finalizes the returned session. */
   const signInWithGoogle = async () => {
     const redirectUrl = AuthSession.makeRedirectUri({ scheme: 'certifyvault', path: SSO_CALLBACK_PATH })
-    const { createdSessionId, setActive, authSessionResult } = await startSSOFlow({
+    const { authSessionResult } = await startSSOFlow({
       strategy: 'oauth_google',
       redirectUrl,
     })
@@ -206,16 +216,9 @@ export default function SignInScreen() {
     if (authSessionResult.type !== 'success') {
       throw new Error('Google sign-in did not complete. Please try again.')
     }
-    if (!createdSessionId || !setActive) {
-      if (!authSessionResult.url.includes('rotating_token_nonce=')) {
-        // Clerk omits the nonce when the return URL is not on its allowlist.
-        console.warn(`[CertifyVault auth] Clerk returned no nonce. Add ${redirectUrl} to the allowed redirect URLs in the Clerk Dashboard.`)
-      }
-      throw new Error('Google sign-in returned without a session. Please try again.')
+    if (!new URL(authSessionResult.url).searchParams.has('rotating_token_nonce')) {
+      throw new Error(ssoNonceError(redirectUrl))
     }
-
-    // The signed-in redirect above takes over after Clerk activates this session.
-    await setActive({ session: createdSessionId })
   }
 
   const handleGoogle = async () => {
@@ -223,19 +226,46 @@ export default function SignInScreen() {
     setError('')
     await runExclusive(
       async () => {
-        // The user may take any time in the browser, so the limit only starts
-        // when Google returns to the app and only network calls remain.
+        // Bound startup and callback completion, but not time spent in the browser.
         let timer: ReturnType<typeof setTimeout> | undefined
         let subscription: { remove: () => void } | undefined
+        let appStateSubscription: { remove: () => void } | undefined
+        let hasLeftApp = false
         const stalled = new Promise<never>((_, reject) => {
-          subscription = Linking.addEventListener('url', ({ url }) => {
-            if (!isSsoCallbackUrl(url)) return
-            setSsoReturned(true)
-            clearTimeout(timer)
+          const armCompletionTimeout = (returned: boolean) => {
+            if (timer) clearTimeout(timer)
+            if (returned) setSsoReturned(true)
             timer = setTimeout(
-              () => reject(new Error('Google sign-in is taking too long. Check your connection and try again.')),
+              () => reject(new Error(SSO_TIMEOUT_ERROR)),
               30_000,
             )
+          }
+          armCompletionTimeout(false)
+          subscription = Linking.addEventListener('url', ({ url }) => {
+            if (!isSsoCallbackUrl(url)) return
+            let hasNonce = false
+            try {
+              hasNonce = new URL(url).searchParams.has('rotating_token_nonce')
+            } catch {
+              return
+            }
+            if (!hasNonce) {
+              const callbackUrl = new URL(url)
+              callbackUrl.search = ''
+              callbackUrl.hash = ''
+              reject(new Error(ssoNonceError(callbackUrl.toString())))
+              return
+            }
+            armCompletionTimeout(true)
+          })
+          appStateSubscription = AppState.addEventListener('change', state => {
+            if (state !== 'active') {
+              hasLeftApp = true
+              if (timer) clearTimeout(timer)
+              timer = undefined
+            } else if (hasLeftApp) {
+              armCompletionTimeout(true)
+            }
           })
         })
         setWaitingForSsoCallback(true)
@@ -244,6 +274,7 @@ export default function SignInScreen() {
         } finally {
           setWaitingForSsoCallback(false)
           subscription?.remove()
+          appStateSubscription?.remove()
           clearTimeout(timer)
           setSsoReturned(false)
         }
@@ -255,7 +286,7 @@ export default function SignInScreen() {
 
   return (
     <SafeAreaView style={s.safe}>
-      <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <ScrollView
           contentContainerStyle={s.scroll}
           keyboardShouldPersistTaps="handled"
@@ -273,9 +304,11 @@ export default function SignInScreen() {
             </TouchableOpacity>
 
             <View style={s.brandRow}>
-              <View style={s.brandIcon}>
-                <Ionicons name="shield-checkmark" size={14} color="white" />
-              </View>
+              <Image
+                source={require('@/assets/images/logo.webp')}
+                style={s.brandLogo}
+                resizeMode="contain"
+              />
               <Text style={s.brandText}>CertifyVault</Text>
             </View>
 
@@ -420,28 +453,42 @@ export default function SignInScreen() {
 }
 
 const s = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: Brand.bg },
-  scroll: { flexGrow: 1 },
-  formWrap: { padding: 28 },
+  safe: { flex: 1, backgroundColor: Brand.bg2 },
+  scroll: { flexGrow: 1, justifyContent: 'center', paddingHorizontal: 18, paddingVertical: 16 },
+  formWrap: {
+    width: '100%',
+    maxWidth: 460,
+    alignSelf: 'center',
+    padding: 22,
+    borderRadius: 24,
+    borderWidth: 1,
+    borderColor: Brand.bg4,
+    backgroundColor: 'white',
+    shadowColor: Brand.navy,
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.06,
+    shadowRadius: 18,
+    elevation: 2,
+  },
 
-  backButton: { flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', gap: 6, marginBottom: 24 },
+  backButton: { flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', gap: 6, marginBottom: 20 },
   backButtonText: { fontSize: 13, fontWeight: '700', color: Brand.blue },
 
-  brandRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 24 },
-  brandIcon: { width: 26, height: 26, borderRadius: 8, backgroundColor: Brand.blue, alignItems: 'center', justifyContent: 'center' },
+  brandRow: { flexDirection: 'row', alignItems: 'center', gap: 9, marginBottom: 22 },
+  brandLogo: { width: 34, height: 34 },
   brandText: { fontSize: 17, fontWeight: '800', color: Brand.navy, letterSpacing: -0.2 },
 
-  heading: { fontSize: 28, fontWeight: '800', color: Brand.navy, letterSpacing: -0.5, marginBottom: 6 },
-  subheading: { fontSize: 13, color: Brand.navy, opacity: 0.5, marginBottom: 24, lineHeight: 19 },
+  heading: { fontSize: 27, fontWeight: '800', color: Brand.navy, letterSpacing: -0.5, marginBottom: 6 },
+  subheading: { fontSize: 13, color: Brand.navy, opacity: 0.58, marginBottom: 20, lineHeight: 19 },
 
-  fieldGroup: { flexDirection: 'row', marginBottom: 16 },
+  fieldGroup: { flexDirection: 'row', marginBottom: 14 },
   forgotLink: { fontSize: 12, fontWeight: '600', color: Brand.blue },
   resend: { textAlign: 'center', fontSize: 13, fontWeight: '700', color: Brand.blue },
 
-  divider: { flexDirection: 'row', alignItems: 'center', gap: 12, marginVertical: 20 },
+  divider: { flexDirection: 'row', alignItems: 'center', gap: 12, marginVertical: 16 },
   dividerLine: { flex: 1, height: 1, backgroundColor: Brand.bg5 },
   dividerText: { fontSize: 11, fontWeight: '500', color: Brand.navy, opacity: 0.35 },
 
-  signupText: { textAlign: 'center', fontSize: 13, color: Brand.navy, opacity: 0.6, marginTop: 20 },
+  signupText: { textAlign: 'center', fontSize: 13, color: Brand.navy, opacity: 0.6, marginTop: 16 },
   signupLink: { fontWeight: '700', color: Brand.blue },
 })
