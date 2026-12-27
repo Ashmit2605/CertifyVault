@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, lt, or, sql } from "drizzle-orm";
 import { PDFDocument } from "pdf-lib";
 import PDFDocumentKit from "pdfkit";
 import { db, pool } from "../db/index.js";
@@ -294,10 +294,33 @@ async function recomputeJob(jobId: number) {
   }).where(eq(bulkVerificationJobs.id, jobId));
 }
 
+// Longer than the slowest page should take, so a page still marked "processing"
+// after this was abandoned (for example, by a server restart).
+const STALE_PAGE_MS = 10 * 60 * 1000;
+
+function claimablePage() {
+  return or(
+    eq(bulkVerificationItems.status, "queued"),
+    and(
+      eq(bulkVerificationItems.status, "processing"),
+      lt(bulkVerificationItems.processingStartedAt, new Date(Date.now() - STALE_PAGE_MS)),
+    ),
+  );
+}
+
 export async function processBulkVerificationJob(jobId: number) {
   const [job] = await db.select().from(bulkVerificationJobs)
     .where(eq(bulkVerificationJobs.id, jobId)).limit(1);
   if (!job) return;
+
+  const items = await db.select().from(bulkVerificationItems)
+    .where(and(eq(bulkVerificationItems.jobId, jobId), claimablePage()))
+    .orderBy(asc(bulkVerificationItems.pageNumber));
+  if (items.length === 0) {
+    await recomputeJob(jobId);
+    return;
+  }
+
   await db.update(bulkVerificationJobs).set({
     status: "processing",
     processingStartedAt: job.processingStartedAt ?? new Date(),
@@ -305,9 +328,10 @@ export async function processBulkVerificationJob(jobId: number) {
     updatedAt: new Date(),
   }).where(eq(bulkVerificationJobs.id, jobId));
 
-  let pdf: Buffer;
+  let source: PDFDocument;
   try {
-    pdf = await readBulkVerificationPdf(job.originalStorageKey, job.originalHash);
+    const pdf = await readBulkVerificationPdf(job.originalStorageKey, job.originalHash);
+    source = await PDFDocument.load(pdf, { ignoreEncryption: false });
   } catch (error) {
     await db.update(bulkVerificationJobs).set({
       status: "failed",
@@ -317,19 +341,18 @@ export async function processBulkVerificationJob(jobId: number) {
     return;
   }
 
-  const source = await PDFDocument.load(pdf, { ignoreEncryption: false });
-  const items = await db.select().from(bulkVerificationItems)
-    .where(and(eq(bulkVerificationItems.jobId, jobId), inArray(bulkVerificationItems.status, ["queued", "failed"])))
-    .orderBy(asc(bulkVerificationItems.pageNumber));
-
   for (const item of items) {
     const started = Date.now();
-    await db.update(bulkVerificationItems).set({
+    // Claim the page atomically so another worker cannot process it as well.
+    const [claimed] = await db.update(bulkVerificationItems).set({
       status: "processing",
+      finalStatus: null,
       processingStartedAt: new Date(),
       error: null,
       updatedAt: new Date(),
-    }).where(eq(bulkVerificationItems.id, item.id));
+    }).where(and(eq(bulkVerificationItems.id, item.id), claimablePage()))
+      .returning({ id: bulkVerificationItems.id });
+    if (!claimed) continue;
 
     try {
       const single = await PDFDocument.create();
@@ -388,7 +411,12 @@ export async function processPendingBulkVerificationJobsOnce() {
     .orderBy(asc(bulkVerificationJobs.createdAt))
     .limit(10);
   for (const { id } of jobs) {
-    await processBulkVerificationJob(id);
+    try {
+      await processBulkVerificationJob(id);
+    } catch (error) {
+      // One broken batch must not block the others.
+      console.error(`Bulk verification job ${id} failed:`, sanitizeErrorMessage(error));
+    }
   }
 }
 
@@ -396,11 +424,17 @@ let workerStarted = false;
 export function startBulkVerificationWorker() {
   if (workerStarted) return;
   workerStarted = true;
+  let running = false;
   const run = async () => {
+    // A batch usually takes longer than the interval, so never overlap runs.
+    if (running) return;
+    running = true;
     try {
       await processPendingBulkVerificationJobsOnce();
     } catch (error) {
       console.error("Bulk verification worker failed:", sanitizeErrorMessage(error));
+    } finally {
+      running = false;
     }
   };
   void run();
@@ -412,10 +446,18 @@ export async function retryBulkVerificationJob(clerkUserId: string, jobId: numbe
   await db.update(bulkVerificationItems).set({
     status: "queued",
     finalStatus: null,
+    ocrStatus: "pending",
     reason: null,
     error: null,
     updatedAt: new Date(),
-  }).where(and(eq(bulkVerificationItems.jobId, jobId), eq(bulkVerificationItems.status, "failed")));
+  }).where(and(
+    eq(bulkVerificationItems.jobId, jobId),
+    // A page the OCR service could not process is "completed" but was never really checked.
+    or(
+      eq(bulkVerificationItems.status, "failed"),
+      and(eq(bulkVerificationItems.status, "completed"), eq(bulkVerificationItems.ocrStatus, "failed")),
+    ),
+  ));
   await db.update(bulkVerificationJobs).set({
     status: "queued",
     failureMessage: null,

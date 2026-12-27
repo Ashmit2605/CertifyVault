@@ -1,15 +1,24 @@
 import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import { useAuth, useClerk } from "@clerk/clerk-react";
 import {
+  AlertTriangle,
   CheckCircle,
   Loader2,
+  LogOut,
   Save,
   Settings as SettingsIcon,
   ShieldCheck,
   Trash2,
   Upload,
+  X,
 } from "lucide-react";
-import { getSettings, removeAvatar, updateProfile, uploadAvatar } from "../../utils/settingsApi";
+import {
+  getSettings,
+  removeAvatar,
+  revokeAllSessions,
+  updateProfile,
+  uploadAvatar,
+} from "../../utils/settingsApi";
 
 const PREFERENCES_KEY = "certifyvault:verifier:preferences";
 
@@ -92,7 +101,7 @@ function PreferenceToggle({
 
 export default function VerifierProfilePage() {
   const { getToken } = useAuth();
-  const { openUserProfile } = useClerk();
+  const { openUserProfile, signOut } = useClerk();
   const [preferenceState, setPreferenceState] = useState<PreferenceState>(readPreferences);
   const [profileSaved, setProfileSaved] = useState(false);
   
@@ -102,6 +111,9 @@ export default function VerifierProfilePage() {
   const [avatarData, setAvatarData] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [showLogoutAll, setShowLogoutAll] = useState(false);
+  const [loggingOutAll, setLoggingOutAll] = useState(false);
+  const [logoutAllError, setLogoutAllError] = useState("");
   const fileInputRef = useRef<HTMLInputElement>(null);
   const initials =
     fullName
@@ -205,6 +217,26 @@ export default function VerifierProfilePage() {
         setSaving(false);
       }
     })();
+  };
+
+  const openLogoutAll = () => {
+    setLogoutAllError("");
+    setShowLogoutAll(true);
+  };
+
+  const logoutAllDevices = async () => {
+    setLoggingOutAll(true);
+    setLogoutAllError("");
+    try {
+      const token = await getToken();
+      if (!token) throw new Error("Unable to establish a secure session.");
+      await revokeAllSessions(token);
+      await signOut();
+    } catch (logoutError) {
+      setLogoutAllError(logoutError instanceof Error ? logoutError.message : "Could not log out of all devices.");
+    } finally {
+      setLoggingOutAll(false);
+    }
   };
 
   return (
@@ -353,8 +385,74 @@ export default function VerifierProfilePage() {
               <p className="mt-2 font-semibold text-slate-900">Secure account</p>
             </div>
           </div>
+
+          <div className="mt-3 flex items-center justify-between gap-3.5 rounded-xl border border-rose-200 bg-rose-50 p-3.5">
+            <div className="flex min-w-0 flex-1 items-center gap-3">
+              <div className="flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-lg border border-rose-200 bg-white">
+                <LogOut className="h-4 w-4 text-rose-600" />
+              </div>
+              <div>
+                <p className="text-[13.5px] font-semibold text-rose-700">Log out of all devices</p>
+                <span className="text-xs text-rose-600">Ends every active session, including this one</span>
+              </div>
+            </div>
+            <button
+              type="button"
+              disabled={saving || loggingOutAll}
+              onClick={openLogoutAll}
+              className="shrink-0 cursor-pointer rounded-lg border border-rose-200 bg-white px-3.5 py-1.5 text-[12.5px] font-semibold text-rose-600 transition-colors hover:bg-rose-50 disabled:opacity-50"
+            >
+              Log out all
+            </button>
+          </div>
         </section>
       </div>
+
+      {showLogoutAll && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/50 p-4 backdrop-blur-[2px]">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="logout-all-title"
+            className="w-full max-w-[420px] rounded-2xl bg-white p-6 shadow-xl"
+          >
+            <div className="mb-3.5 flex h-[42px] w-[42px] items-center justify-center rounded-[11px] bg-red-50">
+              <AlertTriangle className="h-[21px] w-[21px] text-red-600" />
+            </div>
+            <h3 id="logout-all-title" className="mb-2 text-[16.5px] font-bold text-slate-900">
+              Log out of all devices?
+            </h3>
+            <p className="mb-5 text-[13.5px] leading-relaxed text-slate-500">
+              This immediately ends every active session, including the one you’re using right now.
+            </p>
+            {logoutAllError && (
+              <p role="alert" className="mb-4 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
+                {logoutAllError}
+              </p>
+            )}
+            <div className="flex gap-2.5">
+              <button
+                type="button"
+                disabled={loggingOutAll}
+                onClick={() => setShowLogoutAll(false)}
+                className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-[10px] border-[1.5px] border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-900 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <X className="h-[15px] w-[15px]" />
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={loggingOutAll}
+                onClick={() => void logoutAllDevices()}
+                className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-[10px] bg-red-600 px-4 py-2.5 text-sm font-semibold text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {loggingOutAll && <Loader2 className="h-4 w-4 animate-spin" />}
+                Log out all
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
