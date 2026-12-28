@@ -40,6 +40,72 @@ export interface CertificateListResult {
   pagination: { page: number; pageSize: number; total: number }
 }
 
+export interface CertificateIssueInput {
+  studentName: string
+  certificateNumber: string | null
+  certificateType: string
+  title: string
+  course: string
+  grade: string | null
+  issueDate: string
+  expiryDate: string | null
+  recipientDetails?: {
+    email: string | null
+    institutionReference: string | null
+    contactVerified: boolean
+    contactVerificationEvidence?: string
+  }
+  templateId?: number | null
+  templateVersionId?: number | null
+  templateValues?: Record<string, string>
+}
+
+export interface BulkImportDocument {
+  id: number
+  rowNumber: number
+  status: string
+  error: string | null
+  certificateId: string | null
+}
+
+export type BulkConsolidationStatus = 'pending' | 'processing' | 'completed' | 'failed'
+
+export interface BatchConsolidationSummary {
+  jobId: number
+  batchStatus: 'queued' | 'processing' | 'completed' | 'completed_with_errors' | 'failed'
+  totalDocuments: number
+  completedDocuments: number
+  failedDocuments: number
+  consolidationStatus: BulkConsolidationStatus
+  filename: string | null
+  fileSize: number | null
+  pageCount: number | null
+  error: string | null
+  createdAt: string
+  consolidatedAt: string | null
+  canDownload: boolean
+  canRetry: boolean
+}
+
+export interface BulkImportJob {
+  id: number
+  status: BatchConsolidationSummary['batchStatus']
+  totalDocuments: number
+  completedDocuments: number
+  failedDocuments: number
+  consolidation?: BatchConsolidationSummary
+  documents: BulkImportDocument[]
+}
+
+export interface ActiveBulkImportJob {
+  id: number
+  status: string
+  totalDocuments: number
+  completedDocuments: number
+  failedDocuments: number
+  createdAt: string
+}
+
 type CertificateListOptions = {
   search: string
   status: CertificateStatus | 'all'
@@ -182,6 +248,233 @@ export async function retryRegistration(token: string, certificateId: string): P
     { method: 'POST' },
   ))
   return parseCertificate(data.certificate)
+}
+
+export async function issueCertificate(
+  token: string,
+  input: CertificateIssueInput,
+): Promise<CertificateRecord> {
+  const data = dataOf(await apiRequest('/certificates/issue', token, {
+    method: 'POST',
+    body: JSON.stringify(input),
+  }))
+  return parseCertificate(data.certificate)
+}
+
+export async function queueIssuerClaimInvitation(token: string, certificateId: string): Promise<void> {
+  await apiRequest(`/issuer/credentials/${encodeURIComponent(certificateId)}/invitations`, token, {
+    method: 'POST',
+  })
+}
+
+export async function listActiveBulkImportJobs(token: string): Promise<ActiveBulkImportJob[]> {
+  const data = dataOf(await apiRequest('/issuer/import-jobs', token))
+  if (!Array.isArray(data.jobs)) throw new Error('The issuer service returned an invalid active job list.')
+  return data.jobs.map((job: unknown) => {
+    if (
+      !isRecord(job) ||
+      typeof job.id !== 'number' ||
+      typeof job.status !== 'string' ||
+      typeof job.totalDocuments !== 'number' ||
+      typeof job.completedDocuments !== 'number' ||
+      typeof job.failedDocuments !== 'number' ||
+      typeof job.createdAt !== 'string'
+    ) {
+      throw new Error('The issuer service returned an invalid active job.')
+    }
+    return {
+      id: job.id,
+      status: job.status,
+      totalDocuments: job.totalDocuments,
+      completedDocuments: job.completedDocuments,
+      failedDocuments: job.failedDocuments,
+      createdAt: job.createdAt,
+    }
+  })
+}
+
+export async function createBulkImportJob(
+  token: string,
+  idempotencyKey: string,
+  rows: Record<string, string | null>[],
+): Promise<BulkImportJob> {
+  const data = dataOf(await apiRequest('/issuer/import-jobs', token, {
+    method: 'POST',
+    body: JSON.stringify({ idempotencyKey, rows }),
+  }))
+  return parseBulkImportJob(data.job)
+}
+
+export async function getBulkImportJob(token: string, jobId: number): Promise<BulkImportJob> {
+  const data = dataOf(await apiRequest(`/issuer/import-jobs/${jobId}`, token))
+  return parseBulkImportJob(data.job)
+}
+
+export async function listBulkImportHistory(
+  token: string,
+  limit = 20,
+): Promise<BatchConsolidationSummary[]> {
+  const data = dataOf(await apiRequest(`/issuer/import-jobs/history?limit=${limit}`, token))
+  if (!Array.isArray(data.batches)) throw new Error('The issuer service returned invalid batch history.')
+  return data.batches.map(parseBatchConsolidationSummary)
+}
+
+export async function getBulkConsolidationStatus(
+  token: string,
+  jobId: number,
+): Promise<BatchConsolidationSummary> {
+  const data = dataOf(await apiRequest(`/issuer/import-jobs/${jobId}/consolidation`, token))
+  return parseBatchConsolidationSummary(data.consolidation)
+}
+
+export async function retryBulkConsolidation(
+  token: string,
+  jobId: number,
+): Promise<{ alreadyCompleted: boolean; consolidation: BatchConsolidationSummary }> {
+  const data = dataOf(await apiRequest(`/issuer/import-jobs/${jobId}/consolidation/retry`, token, {
+    method: 'POST',
+  }))
+  if (typeof data.alreadyCompleted !== 'boolean') {
+    throw new Error('The issuer service returned an invalid consolidation retry response.')
+  }
+  return {
+    alreadyCompleted: data.alreadyCompleted,
+    consolidation: parseBatchConsolidationSummary(data.consolidation),
+  }
+}
+
+function parseBatchConsolidationSummary(value: unknown): BatchConsolidationSummary {
+  if (
+    !isRecord(value) ||
+    typeof value.jobId !== 'number' ||
+    typeof value.batchStatus !== 'string' ||
+    !['queued', 'processing', 'completed', 'completed_with_errors', 'failed'].includes(value.batchStatus) ||
+    typeof value.totalDocuments !== 'number' ||
+    typeof value.completedDocuments !== 'number' ||
+    typeof value.failedDocuments !== 'number' ||
+    typeof value.consolidationStatus !== 'string' ||
+    !['pending', 'processing', 'completed', 'failed'].includes(value.consolidationStatus) ||
+    typeof value.createdAt !== 'string' ||
+    typeof value.canDownload !== 'boolean' ||
+    typeof value.canRetry !== 'boolean'
+  ) {
+    throw new Error('The issuer service returned invalid consolidation details.')
+  }
+  const optionalString = (key: string) => {
+    const item = value[key]
+    if (item !== undefined && item !== null && typeof item !== 'string') {
+      throw new Error('The issuer service returned invalid consolidation details.')
+    }
+    return typeof item === 'string' ? item : null
+  }
+  const optionalNumber = (key: string) => {
+    const item = value[key]
+    if (item !== undefined && item !== null && typeof item !== 'number') {
+      throw new Error('The issuer service returned invalid consolidation details.')
+    }
+    return typeof item === 'number' ? item : null
+  }
+  return {
+    jobId: value.jobId,
+    batchStatus: value.batchStatus as BatchConsolidationSummary['batchStatus'],
+    totalDocuments: value.totalDocuments,
+    completedDocuments: value.completedDocuments,
+    failedDocuments: value.failedDocuments,
+    consolidationStatus: value.consolidationStatus as BulkConsolidationStatus,
+    filename: optionalString('filename'),
+    fileSize: optionalNumber('fileSize'),
+    pageCount: optionalNumber('pageCount'),
+    error: optionalString('error'),
+    createdAt: value.createdAt,
+    consolidatedAt: optionalString('consolidatedAt'),
+    canDownload: value.canDownload,
+    canRetry: value.canRetry,
+  }
+}
+
+function parseBulkImportJob(value: unknown): BulkImportJob {
+  if (
+    !isRecord(value) ||
+    typeof value.id !== 'number' ||
+    typeof value.status !== 'string' ||
+    !['queued', 'processing', 'completed', 'completed_with_errors', 'failed'].includes(value.status) ||
+    typeof value.totalDocuments !== 'number' ||
+    typeof value.completedDocuments !== 'number' ||
+    typeof value.failedDocuments !== 'number' ||
+    !Array.isArray(value.documents)
+  ) {
+    throw new Error('The issuer service returned invalid bulk-job details.')
+  }
+  const documents = value.documents.map((document: unknown): BulkImportDocument => {
+    if (
+      !isRecord(document) ||
+      typeof document.id !== 'number' ||
+      typeof document.rowNumber !== 'number' ||
+      typeof document.status !== 'string' ||
+      (typeof document.error !== 'string' && document.error !== null) ||
+      (typeof document.certificateId !== 'string' && document.certificateId !== null)
+    ) {
+      throw new Error('The issuer service returned an invalid bulk-job row.')
+    }
+    return {
+      id: document.id,
+      rowNumber: document.rowNumber,
+      status: document.status,
+      error: document.error,
+      certificateId: document.certificateId,
+    }
+  })
+  const consolidation = value.consolidation == null
+    ? undefined
+    : parseBatchConsolidationSummary(value.consolidation)
+  return {
+    id: value.id,
+    status: value.status as BulkImportJob['status'],
+    totalDocuments: value.totalDocuments,
+    completedDocuments: value.completedDocuments,
+    failedDocuments: value.failedDocuments,
+    ...(consolidation ? { consolidation } : {}),
+    documents,
+  }
+}
+
+export async function downloadAndShareConsolidatedBatchPdf(
+  token: string,
+  batch: BatchConsolidationSummary,
+): Promise<string> {
+  if (!FileSystem.documentDirectory) throw new Error('Document storage is unavailable on this device.')
+  const directory = `${FileSystem.documentDirectory}certificates/`
+  const directoryInfo = await FileSystem.getInfoAsync(directory)
+  if (!directoryInfo.exists) await FileSystem.makeDirectoryAsync(directory, { intermediates: true })
+  const safeName = (batch.filename ?? `certifyvault-batch-${batch.jobId}.pdf`).replace(/[^a-zA-Z0-9._-]/g, '_')
+  const fileUri = `${directory}${safeName}`
+  const existing = await FileSystem.getInfoAsync(fileUri)
+  if (existing.exists) await FileSystem.deleteAsync(fileUri)
+  const result = await FileSystem.downloadAsync(
+    `${apiBaseUrl}/issuer/import-jobs/${batch.jobId}/consolidated/download`,
+    fileUri,
+    { headers: { Authorization: `Bearer ${token}`, Accept: 'application/pdf' } },
+  )
+  if (result.status < 200 || result.status >= 300) {
+    const body = await FileSystem.readAsStringAsync(result.uri).catch(() => '')
+    await FileSystem.deleteAsync(result.uri, { idempotent: true }).catch(() => undefined)
+    throw new Error(serverErrorMessage(body) ?? 'Consolidated PDF download failed.')
+  }
+  const info = await FileSystem.getInfoAsync(result.uri)
+  const header = info.exists && !info.isDirectory
+    ? await FileSystem.readAsStringAsync(result.uri, { encoding: FileSystem.EncodingType.Base64 })
+    : ''
+  if (!info.exists || info.isDirectory || !info.size || !header.startsWith('JVBER')) {
+    await FileSystem.deleteAsync(result.uri, { idempotent: true }).catch(() => undefined)
+    throw new Error('The issuer service did not return a valid PDF.')
+  }
+  if (!(await Sharing.isAvailableAsync())) throw new Error('The PDF was saved, but sharing is not available on this device.')
+  await Sharing.shareAsync(result.uri, {
+    mimeType: 'application/pdf',
+    dialogTitle: safeName,
+    UTI: 'com.adobe.pdf',
+  })
+  return result.uri
 }
 
 export async function revokeCertificate(
