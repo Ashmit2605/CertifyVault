@@ -5,7 +5,15 @@ import { H } from '@/constants/dashboardTheme'
 import { Dialog } from '@/components/dashboard/overlays'
 import { Banner, Button, TextField } from '@/components/dashboard/ui'
 import { DetailRow } from '@/components/issuer/ui'
-import { formatDate, type CertificateRecord } from '@/data/issuerMockData'
+import type { CertificateRecord } from '@/lib/api/certificates'
+
+function formatDate(value: string | null) {
+  if (!value) return '—'
+  const date = new Date(value)
+  return Number.isNaN(date.getTime())
+    ? value
+    : date.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
+}
 
 /** Website Certificates "Revoke certificate?" modal: a free-text reason of 10–1000 characters. */
 export function RevokeReasonDialog({ certificateId, onClose, onConfirm }: { certificateId: string | null; onClose: () => void; onConfirm: (reason: string) => void | Promise<void> }) {

@@ -4,7 +4,6 @@ import { Ionicons } from '@expo/vector-icons'
 import { H } from '@/constants/dashboardTheme'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { IssuerHeader } from '@/components/issuer/IssuerHeader'
-import { IssuerStoreProvider } from '@/components/issuer/IssuerStore'
 
 type IconName = React.ComponentProps<typeof Ionicons>['name']
 
@@ -82,9 +81,7 @@ function IssuerTabsLayoutTabs() {
 export default function IssuerTabsLayout() {
   return (
     <RequireAuth role="issuer">
-      <IssuerStoreProvider>
-        <IssuerTabsLayoutTabs />
-      </IssuerStoreProvider>
+      <IssuerTabsLayoutTabs />
     </RequireAuth>
   )
 }
