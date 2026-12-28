@@ -8,7 +8,7 @@ import { DetailRow } from '@/components/issuer/ui'
 import { formatDate, type CertificateRecord } from '@/data/issuerMockData'
 
 /** Website Certificates "Revoke certificate?" modal: a free-text reason of 10–1000 characters. */
-export function RevokeReasonDialog({ certificateId, onClose, onConfirm }: { certificateId: string | null; onClose: () => void; onConfirm: (reason: string) => void }) {
+export function RevokeReasonDialog({ certificateId, onClose, onConfirm }: { certificateId: string | null; onClose: () => void; onConfirm: (reason: string) => void | Promise<void> }) {
   const [reason, setReason] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -20,18 +20,22 @@ export function RevokeReasonDialog({ certificateId, onClose, onConfirm }: { cert
     onClose()
   }
 
-  const confirm = () => {
+  const confirm = async () => {
     if (reason.trim().length < 10) {
       setError('Enter at least 10 characters explaining the revocation.')
       return
     }
     setBusy(true)
-    setTimeout(() => {
-      setBusy(false)
-      onConfirm(reason.trim())
+    setError('')
+    try {
+      await onConfirm(reason.trim())
       setReason('')
       setError('')
-    }, 700)
+    } catch (confirmError) {
+      setError(confirmError instanceof Error ? confirmError.message : 'Certificate could not be revoked.')
+    } finally {
+      setBusy(false)
+    }
   }
 
   return (
