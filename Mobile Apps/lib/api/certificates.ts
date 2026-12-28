@@ -571,3 +571,43 @@ export async function downloadAndShareCertificatePdf(
   })
   return result.uri
 }
+
+export async function downloadCertificatePdfForPreview(
+  token: string,
+  certificateId: string,
+): Promise<string> {
+  if (!FileSystem.documentDirectory) throw new Error('Document storage is unavailable on this device.')
+  const directory = `${FileSystem.documentDirectory}certificates/`
+  const directoryInfo = await FileSystem.getInfoAsync(directory)
+  if (!directoryInfo.exists) await FileSystem.makeDirectoryAsync(directory, { intermediates: true })
+  const safeId = certificateId.replace(/[^a-zA-Z0-9._-]/g, '_')
+  const fileUri = `${directory}preview-${safeId}.pdf`
+  const existing = await FileSystem.getInfoAsync(fileUri)
+  if (existing.exists) await FileSystem.deleteAsync(fileUri)
+
+  let result: FileSystem.FileSystemDownloadResult
+  try {
+    result = await FileSystem.downloadAsync(
+      `${apiBaseUrl}/certificates/${encodeURIComponent(certificateId)}/download`,
+      fileUri,
+      { headers: { Authorization: `Bearer ${token}`, Accept: 'application/pdf' } },
+    )
+  } catch (error) {
+    await FileSystem.deleteAsync(fileUri, { idempotent: true }).catch(() => undefined)
+    throw error
+  }
+  if (result.status < 200 || result.status >= 300) {
+    const body = await FileSystem.readAsStringAsync(result.uri).catch(() => '')
+    await FileSystem.deleteAsync(result.uri, { idempotent: true }).catch(() => undefined)
+    throw new Error(serverErrorMessage(body) ?? 'The certificate PDF could not be opened.')
+  }
+  const info = await FileSystem.getInfoAsync(result.uri)
+  const base64 = info.exists && !info.isDirectory
+    ? await FileSystem.readAsStringAsync(result.uri, { encoding: FileSystem.EncodingType.Base64 })
+    : ''
+  if (!info.exists || info.isDirectory || !info.size || !base64.startsWith('JVBER')) {
+    await FileSystem.deleteAsync(result.uri, { idempotent: true }).catch(() => undefined)
+    throw new Error('The certificate service did not return a valid PDF.')
+  }
+  return result.uri
+}
