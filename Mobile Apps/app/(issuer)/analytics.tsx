@@ -1,24 +1,12 @@
-import { useMemo, useState } from 'react'
-import { StyleSheet, Text, View } from 'react-native'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { ActivityIndicator, RefreshControl, StyleSheet, Text, View } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
 import { H } from '@/constants/dashboardTheme'
 import { SelectField } from '@/components/dashboard/overlays'
-import { Card, HolderScreen, PageTitle } from '@/components/dashboard/ui'
+import { Banner, Button, Card, HolderScreen, PageTitle } from '@/components/dashboard/ui'
 import { IconButton, issuerStyles as is } from '@/components/issuer/ui'
-import { useIssuerStore } from '@/components/issuer/IssuerStore'
-import { fakeHex, type IssuerClaimRequest, type MockCertificate } from '@/data/issuerMockData'
-
-/** Same response shape as the website's `AnalyticsData` (GET /issuer/analytics?days=). */
-type AnalyticsDays = 7 | 30 | 90 | 365
-type AnalyticsData = {
-  window: { days: number; unit: 'day' | 'week' | 'month' }
-  issuanceTrend: { bucket: string; value: number }[]
-  revocationTrend: { bucket: string; value: number }[]
-  claimTrend: { bucket: string; claimed: number; requested: number; rejected: number }[]
-  typeBreakdown: { type: string; count: number }[]
-  statusBreakdown: { status: string; count: number }[]
-  blockchain: { confirmed: number; submitted: number; failed: number; notSubmitted: number }
-}
+import { useApiQuery } from '@/lib/api/useApiQuery'
+import { getIssuerAnalytics, type AnalyticsDays } from '@/lib/api/certificates'
 
 const C = { brand: '#0050F5', emerald: '#10B981', amber: '#F59E0B', rose: '#F43F5E', violet: '#8B5CF6', cyan: '#06B6D4', slate: '#64748B' }
 const PIE_PALETTE = [C.brand, C.emerald, C.amber, C.rose, C.violet, C.cyan, C.slate]
@@ -32,52 +20,6 @@ const RANGE_OPTIONS: { label: string; value: AnalyticsDays }[] = [
   { label: 'Last year', value: 365 },
 ]
 
-/** Small deterministic "history" so trends have shape beyond the handful of local records. */
-const seeded = (key: string, max: number) => parseInt(fakeHex(key, 4), 16) % (max + 1)
-
-function buildAnalytics(days: AnalyticsDays, certificates: MockCertificate[], claims: IssuerClaimRequest[]): AnalyticsData {
-  const unit = days === 7 ? 'day' : days === 365 ? 'month' : 'week'
-  const count = days === 7 ? 7 : days === 30 ? 5 : days === 90 ? 13 : 12
-  const now = new Date()
-  const buckets = Array.from({ length: count }, (_, i) => {
-    const end = new Date(now)
-    if (unit === 'month') end.setMonth(now.getMonth() - (count - 1 - i))
-    else end.setDate(now.getDate() - (count - 1 - i) * (unit === 'week' ? 7 : 1))
-    const key = unit === 'month' ? end.toISOString().slice(0, 7) : end.toISOString().slice(0, 10)
-    const start = new Date(end)
-    if (unit === 'month') start.setDate(1)
-    else start.setDate(end.getDate() - (unit === 'week' ? 6 : 0))
-    return { key, start: start.toISOString().slice(0, 10), end: end.toISOString().slice(0, 10) }
-  })
-  const inBucket = (date: string | null | undefined, b: (typeof buckets)[number]) => {
-    if (!date) return false
-    const d = date.slice(0, 10)
-    return unit === 'month' ? d.startsWith(b.key) : d >= b.start && d <= b.end
-  }
-  const scale = unit === 'month' ? 12 : unit === 'week' ? 6 : 2
-  return {
-    window: { days, unit },
-    issuanceTrend: buckets.map(b => ({ bucket: b.key, value: certificates.filter(c => inBucket(c.issuedAt, b)).length + seeded(`iss${b.key}`, scale) })),
-    revocationTrend: buckets.map(b => ({ bucket: b.key, value: certificates.filter(c => c.status === 'revoked' && inBucket(c.issueDate, b)).length + (seeded(`rev${b.key}`, 4) === 0 ? 1 : 0) })),
-    claimTrend: buckets.map(b => ({
-      bucket: b.key,
-      claimed: claims.filter(c => c.status === 'claimed' && inBucket(c.createdAt, b)).length + seeded(`cl${b.key}`, Math.ceil(scale / 2)),
-      requested: claims.filter(c => c.status === 'requested' && inBucket(c.createdAt, b)).length + seeded(`rq${b.key}`, Math.ceil(scale / 3)),
-      rejected: claims.filter(c => c.status === 'rejected' && inBucket(c.createdAt, b)).length,
-    })),
-    typeBreakdown: Object.entries(certificates.reduce<Record<string, number>>((acc, c) => ({ ...acc, [c.certificateType]: (acc[c.certificateType] ?? 0) + 1 }), {}))
-      .map(([type, n]) => ({ type, count: n })).sort((a, b) => b.count - a.count),
-    statusBreakdown: Object.entries(certificates.reduce<Record<string, number>>((acc, c) => ({ ...acc, [c.status]: (acc[c.status] ?? 0) + 1 }), {}))
-      .map(([status, n]) => ({ status, count: n })),
-    blockchain: {
-      confirmed: certificates.filter(c => c.registrationStatus === 'confirmed').length,
-      submitted: certificates.filter(c => c.registrationStatus === 'submitted').length,
-      failed: certificates.filter(c => c.registrationStatus === 'failed').length,
-      notSubmitted: certificates.filter(c => c.registrationStatus === 'not_submitted').length,
-    },
-  }
-}
-
 function fmtBucket(bucket: string, unit: string) {
   if (unit === 'month') {
     const [y, m] = bucket.split('-')
@@ -88,47 +30,76 @@ function fmtBucket(bucket: string, unit: string) {
 
 /** Website Analytics: range selector and six chart cards (charts drawn with Views on mobile). */
 export default function Analytics() {
-  const { certificates, claims } = useIssuerStore()
   const [days, setDays] = useState<AnalyticsDays>(30)
-  const [loading, setLoading] = useState(false)
-  const data = useMemo(() => buildAnalytics(days, certificates, claims), [certificates, claims, days])
-  const unit = data.window.unit
-  const bc = data.blockchain
+  const [committedDays, setCommittedDays] = useState<AnalyticsDays>(30)
+  const [refreshing, setRefreshing] = useState(false)
+  const fetchAnalytics = useCallback((token: string) => getIssuerAnalytics(token, committedDays), [committedDays])
+  const { data, loading, error, reload } = useApiQuery(fetchAnalytics, 'Analytics could not be loaded.')
+  const skipFirstRangeReload = useRef(true)
+  const unit = data?.window.unit ?? 'day'
+  const bc = data?.blockchain ?? { confirmed: 0, submitted: 0, failed: 0, notSubmitted: 0 }
   const bcTotal = bc.confirmed + bc.submitted + bc.failed + bc.notSubmitted
-  const typesTotal = data.typeBreakdown.reduce((s, r) => s + r.count, 0)
+  const issuanceTrend = data?.issuanceTrend ?? []
+  const revocationTrend = data?.revocationTrend ?? []
+  const claimTrend = data?.claimTrend ?? []
+  const typeBreakdown = data?.typeBreakdown ?? []
+  const statusBreakdown = data?.statusBreakdown ?? []
+  const typesTotal = typeBreakdown.reduce((sum, row) => sum + row.count, 0)
 
-  const reload = (next?: AnalyticsDays) => {
-    setLoading(true)
-    if (next) setDays(next)
-    setTimeout(() => setLoading(false), 500)
+  useEffect(() => {
+    setCommittedDays(days)
+  }, [days])
+
+  useEffect(() => {
+    if (skipFirstRangeReload.current) {
+      skipFirstRangeReload.current = false
+      return
+    }
+    void reload()
+  }, [committedDays, reload])
+
+  const refresh = async () => {
+    setRefreshing(true)
+    try {
+      await reload()
+    } finally {
+      setRefreshing(false)
+    }
   }
 
   return (
-    <HolderScreen>
+    <HolderScreen refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} />}>
       <PageTitle title="Analytics" subtitle="Trends across issuance, claims, and on-chain activity." />
       <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
         <View style={{ flex: 1 }}>
-          <SelectField<AnalyticsDays> value={days} options={RANGE_OPTIONS} onChange={v => reload(v)} />
+          <SelectField<AnalyticsDays> value={days} options={RANGE_OPTIONS} onChange={setDays} />
         </View>
-        <IconButton icon="refresh" label="Refresh" disabled={loading} onPress={() => reload()} />
+        <IconButton icon="refresh" label="Refresh" disabled={loading} onPress={() => void reload()} />
       </View>
+      {error ? (
+        <View style={{ gap: 8 }}>
+          <Banner tone="error">{error}</Banner>
+          <Button small variant="outline" label="Retry analytics" onPress={() => void reload()} />
+        </View>
+      ) : null}
+      {loading && !data ? <ActivityIndicator color={H.brand} /> : null}
 
-      <ChartCard title="Certificates Issued" description="Volume of certificates issued in the selected window" loading={loading}>
-        <Columns data={data.issuanceTrend.map(r => ({ label: fmtBucket(r.bucket, unit), parts: [{ value: r.value, color: C.brand }] }))} />
+      <ChartCard title="Certificates Issued" description="Volume of certificates issued in the selected window" loading={loading && !data}>
+        <Columns data={issuanceTrend.map(row => ({ label: fmtBucket(row.bucket, unit), parts: [{ value: row.value, color: C.brand }] }))} />
       </ChartCard>
 
-      <ChartCard title="Claim Activity" description="Credential claims by outcome over time" loading={loading}>
-        <Columns data={data.claimTrend.map(r => ({ label: fmtBucket(r.bucket, unit), parts: [{ value: r.claimed, color: C.emerald }, { value: r.requested, color: C.amber }, { value: r.rejected, color: C.rose }] }))} />
+      <ChartCard title="Claim Activity" description="Credential claims by outcome over time" loading={loading && !data}>
+        <Columns data={claimTrend.map(row => ({ label: fmtBucket(row.bucket, unit), parts: [{ value: row.claimed, color: C.emerald }, { value: row.requested, color: C.amber }, { value: row.rejected, color: C.rose }] }))} />
         <Legend items={[{ label: 'Claimed', color: C.emerald }, { label: 'Pending', color: C.amber }, { label: 'Rejected', color: C.rose }]} />
       </ChartCard>
 
-      <ChartCard title="Certificate Types" description={`${typesTotal.toLocaleString()} certificates total`} loading={loading}>
-        {data.typeBreakdown.length === 0 ? <Text style={is.rowSub}>No certificates issued yet.</Text> : (
+      <ChartCard title="Certificate Types" description={`${typesTotal.toLocaleString()} certificates total`} loading={loading && !data}>
+        {typeBreakdown.length === 0 ? <Text style={is.rowSub}>No certificates issued yet.</Text> : (
           <>
             <View style={s.stack}>
-              {data.typeBreakdown.map((t, i) => <View key={t.type} style={{ flex: t.count, backgroundColor: PIE_PALETTE[i % PIE_PALETTE.length] }} />)}
+              {typeBreakdown.map((t, i) => <View key={t.type} style={{ flex: t.count, backgroundColor: PIE_PALETTE[i % PIE_PALETTE.length] }} />)}
             </View>
-            {data.typeBreakdown.map((t, i) => (
+            {typeBreakdown.map((t, i) => (
               <View key={t.type} style={s.legendRow}>
                 <View style={[s.dot, { backgroundColor: PIE_PALETTE[i % PIE_PALETTE.length] }]} />
                 <Text style={s.legendLabel}>{TYPE_LABELS[t.type] ?? t.type}</Text>
@@ -139,16 +110,16 @@ export default function Analytics() {
         )}
       </ChartCard>
 
-      <ChartCard title="Certificate Status Snapshot" description="Current distribution across all certificates" loading={loading}>
-        {data.statusBreakdown.length === 0 ? <Text style={is.rowSub}>No certificates issued yet.</Text>
-          : <HBars data={data.statusBreakdown.map(r => ({ label: STATUS_LABELS[r.status] ?? r.status, value: r.count, color: STATUS_COLORS[r.status] ?? C.slate }))} />}
+      <ChartCard title="Certificate Status Snapshot" description="Current distribution across all certificates" loading={loading && !data}>
+        {statusBreakdown.length === 0 ? <Text style={is.rowSub}>No certificates issued yet.</Text>
+          : <HBars data={statusBreakdown.map(row => ({ label: STATUS_LABELS[row.status] ?? row.status, value: row.count, color: STATUS_COLORS[row.status] ?? C.slate }))} />}
       </ChartCard>
 
-      <ChartCard title="Revocations" description="Certificates revoked in the selected window" loading={loading}>
-        <Columns data={data.revocationTrend.map(r => ({ label: fmtBucket(r.bucket, unit), parts: [{ value: r.value, color: C.rose }] }))} />
+      <ChartCard title="Revocations" description="Certificates revoked in the selected window" loading={loading && !data}>
+        <Columns data={revocationTrend.map(row => ({ label: fmtBucket(row.bucket, unit), parts: [{ value: row.value, color: C.rose }] }))} />
       </ChartCard>
 
-      <ChartCard title="Blockchain Registration Health" description="All-time on-chain registration outcomes" loading={loading}>
+      <ChartCard title="Blockchain Registration Health" description="All-time on-chain registration outcomes" loading={loading && !data}>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
           <Metric icon="link-outline" label="Total" value={bcTotal.toLocaleString()} />
           <Metric icon="checkmark-circle-outline" label="Confirmed" value={bcTotal > 0 ? `${((bc.confirmed / bcTotal) * 100).toFixed(1)}%` : '—'} color={C.emerald} />
@@ -163,7 +134,7 @@ export default function Analytics() {
           ]} />
         )}
       </ChartCard>
-      <Text style={[is.rowMeta, { textAlign: 'center' }]}>Demo data: trends combine local records with sample history.</Text>
+      <Text style={[is.rowMeta, { textAlign: 'center' }]}>Analytics use the selected reporting window and current all-time certificate totals.</Text>
     </HolderScreen>
   )
 }

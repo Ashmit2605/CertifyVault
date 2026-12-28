@@ -106,6 +106,26 @@ export interface ActiveBulkImportJob {
   createdAt: string
 }
 
+export type AnalyticsDays = 7 | 30 | 90 | 365
+
+export interface AnalyticsData {
+  window: { days: number; unit: string; from: string; to: string }
+  issuanceTrend: { bucket: string; value: number }[]
+  revocationTrend: { bucket: string; value: number }[]
+  claimTrend: { bucket: string; claimed: number; requested: number; rejected: number }[]
+  typeBreakdown: { type: string; count: number }[]
+  statusBreakdown: { status: string; count: number }[]
+  blockchain: { confirmed: number; submitted: number; failed: number; notSubmitted: number }
+}
+
+export interface CertificateAuditRecord {
+  id: number
+  certificateId: string
+  action: string
+  metadata: Record<string, unknown> | null
+  createdAt: string
+}
+
 type CertificateListOptions = {
   search: string
   status: CertificateStatus | 'all'
@@ -610,4 +630,110 @@ export async function downloadCertificatePdfForPreview(
     throw new Error('The certificate service did not return a valid PDF.')
   }
   return result.uri
+}
+
+function parseAnalyticsTypeBreakdown(value: unknown): AnalyticsData['typeBreakdown'] {
+  if (!Array.isArray(value)) throw new Error('The analytics service returned an invalid response.')
+  return value.map(item => {
+    if (!isRecord(item) || typeof item.type !== 'string' || typeof item.count !== 'number') {
+      throw new Error('The analytics service returned invalid breakdown data.')
+    }
+    return { type: item.type, count: item.count }
+  })
+}
+
+function parseAnalyticsStatusBreakdown(value: unknown): AnalyticsData['statusBreakdown'] {
+  if (!Array.isArray(value)) throw new Error('The analytics service returned an invalid response.')
+  return value.map(item => {
+    if (!isRecord(item) || typeof item.status !== 'string' || typeof item.count !== 'number') {
+      throw new Error('The analytics service returned invalid breakdown data.')
+    }
+    return { status: item.status, count: item.count }
+  })
+}
+
+function parseAnalyticsTrend(value: unknown): { bucket: string; value: number }[] {
+  if (!Array.isArray(value)) throw new Error('The analytics service returned an invalid trend.')
+  return value.map(item => {
+    if (!isRecord(item) || typeof item.bucket !== 'string' || typeof item.value !== 'number') {
+      throw new Error('The analytics service returned invalid trend data.')
+    }
+    return { bucket: item.bucket, value: item.value }
+  })
+}
+
+export async function getIssuerAnalytics(token: string, days: AnalyticsDays): Promise<AnalyticsData> {
+  const data = dataOf(await apiRequest(`/issuer/analytics?days=${days}`, token))
+  if (
+    !isRecord(data.window) ||
+    typeof data.window.days !== 'number' ||
+    typeof data.window.unit !== 'string' ||
+    typeof data.window.from !== 'string' ||
+    typeof data.window.to !== 'string' ||
+    !isRecord(data.blockchain) ||
+    typeof data.blockchain.confirmed !== 'number' ||
+    typeof data.blockchain.submitted !== 'number' ||
+    typeof data.blockchain.failed !== 'number' ||
+    typeof data.blockchain.notSubmitted !== 'number'
+  ) {
+    throw new Error('The analytics service returned an invalid response.')
+  }
+  if (!Array.isArray(data.claimTrend)) throw new Error('The analytics service returned invalid claim trend data.')
+  const claimTrend = data.claimTrend.map(item => {
+    if (
+      !isRecord(item) ||
+      typeof item.bucket !== 'string' ||
+      typeof item.claimed !== 'number' ||
+      typeof item.requested !== 'number' ||
+      typeof item.rejected !== 'number'
+    ) {
+      throw new Error('The analytics service returned invalid claim trend data.')
+    }
+    return { bucket: item.bucket, claimed: item.claimed, requested: item.requested, rejected: item.rejected }
+  })
+  const typeBreakdown = parseAnalyticsTypeBreakdown(data.typeBreakdown)
+  const statusBreakdown = parseAnalyticsStatusBreakdown(data.statusBreakdown)
+  return {
+    window: {
+      days: data.window.days,
+      unit: data.window.unit,
+      from: data.window.from,
+      to: data.window.to,
+    },
+    issuanceTrend: parseAnalyticsTrend(data.issuanceTrend),
+    revocationTrend: parseAnalyticsTrend(data.revocationTrend),
+    claimTrend,
+    typeBreakdown,
+    statusBreakdown,
+    blockchain: {
+      confirmed: data.blockchain.confirmed,
+      submitted: data.blockchain.submitted,
+      failed: data.blockchain.failed,
+      notSubmitted: data.blockchain.notSubmitted,
+    },
+  }
+}
+
+export async function getIssuerAuditLogs(token: string, limit = 100): Promise<CertificateAuditRecord[]> {
+  const data = dataOf(await apiRequest(`/issuer/audit-logs?limit=${limit}`, token))
+  if (!Array.isArray(data.logs)) throw new Error('The issuer service returned an invalid audit log list.')
+  return data.logs.map((value: unknown): CertificateAuditRecord => {
+    if (
+      !isRecord(value) ||
+      typeof value.id !== 'number' ||
+      !Number.isSafeInteger(value.id) ||
+      typeof value.certificateId !== 'string' ||
+      typeof value.action !== 'string' ||
+      typeof value.createdAt !== 'string'
+    ) {
+      throw new Error('The issuer service returned an invalid audit record.')
+    }
+    return {
+      id: value.id,
+      certificateId: value.certificateId,
+      action: value.action,
+      metadata: isRecord(value.metadata) ? value.metadata : null,
+      createdAt: value.createdAt,
+    }
+  })
 }
