@@ -1,4 +1,53 @@
 import { apiRequest } from '@/lib/auth/api'
+import * as FileSystem from 'expo-file-system/legacy'
+import { apiBaseUrl } from '@/lib/auth/config'
+import { downloadAuthenticatedFile } from '@/lib/api/authenticatedFile'
+
+export const CLAIM_PROOF_TYPE_LABELS: Record<string, string> = {
+  student_id: 'College / Student ID card',
+  government_id: 'Government photo ID',
+  physical_marksheet: 'Physical marksheet / certificate copy',
+  admission_receipt: 'Admission / fee receipt',
+  bonafide_letter: 'Bonafide / institution letter',
+  other: 'Other supporting document',
+}
+
+export interface IssuerClaimEvidenceFile {
+  id: number
+  proofType: string
+  fileName: string
+  mimeType: string
+  size: number
+  note: string | null
+  createdAt: string
+}
+
+export interface IssuerClaimRequest {
+  id: number
+  certificateId: string
+  studentName: string
+  title: string
+  course: string | null
+  issueDate: string | null
+  status: string
+  claimMethod: string
+  evidenceCategory: string | null
+  decisionReason: string | null
+  reviewedAt: string | null
+  createdAt: string
+  requesterName: string | null
+  requesterEmail: string | null
+  recordEmail: string | null
+  evidenceFiles: IssuerClaimEvidenceFile[]
+}
+
+const claimProofExtensions: Record<string, string> = {
+  'application/pdf': 'pdf',
+  'image/png': 'png',
+  'image/jpeg': 'jpg',
+  'image/gif': 'gif',
+  'image/webp': 'webp',
+}
 
 export interface IssuerRecipient {
   id: number
@@ -498,4 +547,104 @@ export async function queueIssuerClaimInvitation(
     invitationStatus: 'pending',
     resendCount: data.resendCount,
   }
+}
+
+export async function listIssuerClaims(token: string): Promise<IssuerClaimRequest[]> {
+  const claims = dataOf(await apiRequest('/issuer/claim-requests', token)).claims
+  if (!Array.isArray(claims)) throw new Error('The issuer service returned an invalid claim list.')
+  return claims.map((value: unknown): IssuerClaimRequest => {
+    if (
+      !isRecord(value) ||
+      typeof value.id !== 'number' ||
+      !Number.isSafeInteger(value.id) ||
+      typeof value.certificateId !== 'string' ||
+      typeof value.studentName !== 'string' ||
+      typeof value.title !== 'string' ||
+      (typeof value.course !== 'string' && value.course !== null) ||
+      (typeof value.issueDate !== 'string' && value.issueDate !== null) ||
+      typeof value.status !== 'string' ||
+      typeof value.claimMethod !== 'string' ||
+      (typeof value.evidenceCategory !== 'string' && value.evidenceCategory !== null) ||
+      (typeof value.decisionReason !== 'string' && value.decisionReason !== null) ||
+      (typeof value.reviewedAt !== 'string' && value.reviewedAt !== null) ||
+      typeof value.createdAt !== 'string' ||
+      (typeof value.requesterName !== 'string' && value.requesterName !== null) ||
+      (typeof value.requesterEmail !== 'string' && value.requesterEmail !== null) ||
+      (typeof value.recordEmail !== 'string' && value.recordEmail !== null) ||
+      !Array.isArray(value.evidenceFiles)
+    ) {
+      throw new Error('The issuer service returned an invalid claim request.')
+    }
+    const evidenceFiles = value.evidenceFiles.map((file: unknown): IssuerClaimEvidenceFile => {
+      if (
+        !isRecord(file) ||
+        typeof file.id !== 'number' ||
+        !Number.isSafeInteger(file.id) ||
+        typeof file.proofType !== 'string' ||
+        typeof file.fileName !== 'string' ||
+        typeof file.mimeType !== 'string' ||
+        typeof file.size !== 'number' ||
+        !Number.isSafeInteger(file.size) ||
+        (typeof file.note !== 'string' && file.note !== null) ||
+        typeof file.createdAt !== 'string'
+      ) {
+        throw new Error('The issuer service returned invalid claim evidence information.')
+      }
+      return {
+        id: file.id,
+        proofType: file.proofType,
+        fileName: file.fileName,
+        mimeType: file.mimeType,
+        size: file.size,
+        note: file.note,
+        createdAt: file.createdAt,
+      }
+    })
+    return {
+      id: value.id,
+      certificateId: value.certificateId,
+      studentName: value.studentName,
+      title: value.title,
+      course: value.course,
+      issueDate: value.issueDate,
+      status: value.status,
+      claimMethod: value.claimMethod,
+      evidenceCategory: value.evidenceCategory,
+      decisionReason: value.decisionReason,
+      reviewedAt: value.reviewedAt,
+      createdAt: value.createdAt,
+      requesterName: value.requesterName,
+      requesterEmail: value.requesterEmail,
+      recordEmail: value.recordEmail,
+      evidenceFiles,
+    }
+  })
+}
+
+export async function downloadIssuerClaimEvidence(
+  token: string,
+  claimId: number,
+  file: IssuerClaimEvidenceFile,
+): Promise<string> {
+  const extension = claimProofExtensions[file.mimeType]
+  if (!extension) throw new Error('This supporting proof type cannot be opened in the app.')
+  if (!FileSystem.cacheDirectory) throw new Error('Temporary file storage is unavailable on this device.')
+  return downloadAuthenticatedFile(
+    `${apiBaseUrl}/issuer/claim-requests/${claimId}/evidence/${file.id}`,
+    token,
+    `${FileSystem.cacheDirectory}claim-${claimId}-evidence-${file.id}.${extension}`,
+    file.mimeType,
+  )
+}
+
+export async function decideIssuerClaim(
+  token: string,
+  claimId: number,
+  decision: 'approve' | 'reject',
+  reason: string,
+): Promise<void> {
+  await apiRequest(`/issuer/claim-requests/${claimId}/decision`, token, {
+    method: 'POST',
+    body: JSON.stringify({ decision, reason }),
+  })
 }
