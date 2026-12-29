@@ -64,6 +64,24 @@ def _extract_text_layer_blocks(page: fitz.Page) -> list[TextBlock]:
                 poly = [[x1, y1], [x2, y1], [x2, y2], [x1, y2]]
             else:
                 poly = []
+
+            # Preserve the dominant span style. A line can contain multiple
+            # styles, but this gives the template designer useful defaults
+            # without changing the existing line-level OCR contract.
+            styled_spans = [span for span in spans if str(span.get("text", "")).strip()]
+            dominant_span = max(styled_spans, key=lambda span: len(str(span.get("text", "")))) if styled_spans else {}
+            font_name = str(dominant_span.get("font", "")).strip() or None
+            raw_size = dominant_span.get("size")
+            font_size = float(raw_size) if isinstance(raw_size, (int, float)) and float(raw_size) > 0 else None
+            raw_flags = dominant_span.get("flags", 0)
+            flags = int(raw_flags) if isinstance(raw_flags, (int, float)) else 0
+            font_weight = "bold" if flags & 16 else "normal"
+            font_style = "italic" if flags & 2 else "normal"
+            raw_color = dominant_span.get("color")
+            font_color = None
+            if isinstance(raw_color, (int, float)):
+                color = int(raw_color) & 0xFFFFFF
+                font_color = f"#{color:06X}"
             blocks.append(
                 TextBlock(
                     text=text,
@@ -71,6 +89,11 @@ def _extract_text_layer_blocks(page: fitz.Page) -> list[TextBlock]:
                     # Embedded PDF text layers are deterministic; not an OCR probability.
                     confidence=0.99,
                     source="text_layer",
+                    font_name=font_name,
+                    font_size=font_size,
+                    font_weight=font_weight,
+                    font_style=font_style,
+                    font_color=font_color,
                 )
             )
     return sort_text_blocks_reading_order(blocks)

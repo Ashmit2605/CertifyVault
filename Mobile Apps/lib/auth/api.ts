@@ -81,25 +81,29 @@ export async function apiRequest(
   let response: Response
   let body: unknown
   try {
-    const isMultipartBody =
-      typeof FormData !== 'undefined' && options.body instanceof FormData
+    // JSON requests in this client always pass a string body. Do not rely on
+    // `instanceof FormData` here: React Native/Expo can provide a FormData
+    // object from a different runtime realm, which would make the check false
+    // and incorrectly add `Content-Type: application/json` to file uploads.
+    const isJsonBody = typeof options.body === 'string'
     response = await fetch(`${apiBaseUrl}${path}`, {
       ...options,
       signal: controller.signal,
       headers: {
         Authorization: `Bearer ${token}`,
-        ...(!isMultipartBody ? { 'Content-Type': 'application/json' } : {}),
+        ...(isJsonBody ? { 'Content-Type': 'application/json' } : {}),
         Accept: 'application/json',
         ...options.headers,
       },
     })
     body = await response.json().catch(() => null)
     if (timedOut) throw new Error('Timed out while reading the response.')
-  } catch {
+  } catch (error) {
     console.error('[CertifyVault API] Network request failed:', {
       method,
       endpoint,
       error: timedOut ? 'Request timed out' : 'Network request failed',
+      detail: error instanceof Error ? error.message : String(error),
     })
 
     throw new ApiError(
@@ -118,6 +122,10 @@ export async function apiRequest(
       endpoint,
       status: response.status,
       error: 'HTTP request failed',
+      detail:
+        typeof body === 'object' && body !== null && 'message' in body
+          ? body.message
+          : body,
     })
     const message =
       typeof body === 'object' &&

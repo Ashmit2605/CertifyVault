@@ -65,6 +65,13 @@ class TextBlock(BaseModel):
     bbox: list[list[float]]  # 4-point polygon [[x1,y1], [x2,y2], [x3,y3], [x4,y4]]
     confidence: float = Field(ge=0.0, le=1.0)
     source: Literal["text_layer", "ocr"]
+    # These values are available for embedded PDF text. They are intentionally
+    # optional because image OCR does not contain font metadata.
+    font_name: str | None = None
+    font_size: float | None = Field(default=None, gt=0)
+    font_weight: Literal["normal", "bold"] | None = None
+    font_style: Literal["normal", "italic"] | None = None
+    font_color: str | None = None
 
 
 class PageResult(BaseModel):

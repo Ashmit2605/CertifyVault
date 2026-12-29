@@ -207,6 +207,9 @@ async function buildPdfmeSchemasFromOcr(
     const estimatedFontSize = Math.round(
       Math.max(6, Math.min(36, extracted.normalizedBbox.height * pageHeightPt * 0.72)),
     );
+    const preservedFontSize = extracted.fontSize && Number.isFinite(extracted.fontSize)
+      ? Math.round(Math.max(6, Math.min(72, extracted.fontSize)))
+      : estimatedFontSize;
 
     pageSchemas.push({
       name: uniqueName(extracted.name),
@@ -218,12 +221,18 @@ async function buildPdfmeSchemasFromOcr(
       },
       width: Number(width.toFixed(2)),
       height: Number(height.toFixed(2)),
-      fontSize: estimatedFontSize,
+      fontSize: preservedFontSize,
       lineHeight: 1.1,
       characterSpacing: 0,
       alignment: "left",
       verticalAlignment: "middle",
-      fontColor: "#000000",
+      fontColor: extracted.fontColor ?? "#000000",
+      // PDFme uses registered font files for fontName. Keep the extracted
+      // family as metadata for future font registration, but do not pass an
+      // unregistered PDF font name to the generator.
+      ...(extracted.fontName ? { _sourceFontName: extracted.fontName } : {}),
+      ...(extracted.fontWeight ? { _sourceFontWeight: extracted.fontWeight } : {}),
+      ...(extracted.fontStyle ? { _sourceFontStyle: extracted.fontStyle } : {}),
       backgroundColor: options.maskOriginalText ? "#FFFFFF" : "",
       required: false,
       readOnly: false,

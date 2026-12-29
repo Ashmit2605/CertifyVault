@@ -82,6 +82,15 @@ export interface DocumentVerificationReport {
   qrAnalysis: Record<string, unknown> | null
   pdfHashComparison: Record<string, unknown> | null
   comparison: Record<string, unknown> | null
+  authenticityAssessment: {
+    authenticityScore: number
+    riskScore: number
+    verdict: string
+    overallOutcome?: string
+    summary: string
+    factors: Array<Record<string, unknown>>
+    disclaimer: string
+  } | null
   ambiguousMatches?: { count: number; candidates: Record<string, unknown>[] }
 }
 
@@ -233,7 +242,37 @@ export async function verifyDocument(
   hints: { certificateId?: string; certificateNumber?: string; prn?: string } = {},
 ): Promise<DocumentVerificationReport> {
   const form = new FormData()
-  form.append('file', { uri: file.uri, name: file.name, type: file.mimeType ?? 'application/octet-stream' } as unknown as Blob)
+  // Resolve the picker URI through native fetch. Using expo-file-system's
+  // File.bytes() here can fail on Android with a missing READ permission for
+  // content:// URIs. The fetched Blob is accepted by native FormData and keeps
+  // the document provider's temporary read grant.
+  const documentResponse = await fetch(file.uri)
+  if (!documentResponse.ok) {
+    throw new Error('The selected document could not be read.')
+  }
+  // Keep the bytes returned by native fetch, but normalize the multipart
+  // content type. Android local-URI responses can report text/plain or an
+  // empty type even when the selected file is a PDF/image, which Multer
+  // correctly rejects before the backend can inspect the file signature.
+  const extension = file.name.toLowerCase().split('.').pop()
+  const fallbackMimeType =
+    extension === 'pdf'
+      ? 'application/pdf'
+      : extension === 'png'
+        ? 'image/png'
+        : extension === 'jpg' || extension === 'jpeg'
+          ? 'image/jpeg'
+          : 'application/octet-stream'
+  const mimeType =
+    file.mimeType === 'application/pdf' ||
+    file.mimeType === 'image/png' ||
+    file.mimeType === 'image/jpeg' ||
+    file.mimeType === 'image/jpg'
+      ? file.mimeType
+      : fallbackMimeType
+  const fetchedBlob = await documentResponse.blob()
+  const documentBlob = new Blob([fetchedBlob], { type: mimeType })
+  form.append('file', documentBlob, file.name)
   form.append('includeDiffMap', 'false')
   if (hints.certificateId) form.append('certificateId', hints.certificateId)
   if (hints.certificateNumber) form.append('certificateNumber', hints.certificateNumber)

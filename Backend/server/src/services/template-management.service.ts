@@ -11,6 +11,7 @@ import {
 import { generate } from "@pdfme/generator";
 import { text, image, svg, barcodes, table, line, rectangle, ellipse, multiVariableText, list } from "@pdfme/schemas";
 import type { Template } from "@pdfme/common";
+import { prepareTemplateFonts } from "./template-font.service.js";
 
 export class TemplateServiceError extends Error {
   constructor(message: string, public statusCode = 400) {
@@ -340,11 +341,12 @@ export async function previewTemplate(clerkUserId: string, templateId: number) {
     if (field.readOnly || !dynamicSchemaTypes.has(field.type)) continue;
     inputs[field.name] = sampleValues[field.type] ?? "Sample value";
   }
-  const templateForGenerator = { ...pdfmeTemplate, basePdf } as Template;
+  const prepared = await prepareTemplateFonts({ ...pdfmeTemplate, basePdf } as Template);
   const result = await generate({
-    template: templateForGenerator,
+    template: prepared.template,
     inputs: [inputs],
     plugins: pdfmePlugins,
+    options: { font: prepared.font },
   });
   return Buffer.from(result);
 }
@@ -396,10 +398,12 @@ export async function renderTemplateForIssuance(
     inputs[field.name] = value;
   }
   for (const field of qrFields) inputs[field.name] = verificationUrl;
+  const prepared = await prepareTemplateFonts({ ...pdfmeTemplate, basePdf } as Template);
   const result = await generate({
-    template: { ...pdfmeTemplate, basePdf } as Template,
+    template: prepared.template,
     inputs: [inputs],
     plugins: pdfmePlugins,
+    options: { font: prepared.font },
   });
   return { pdf: Buffer.from(result), templateVersionId: version.id };
 }
