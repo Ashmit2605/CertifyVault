@@ -6,9 +6,28 @@ import { H } from '@/constants/dashboardTheme'
 import { Banner, Button, Chip, HolderScreen, TextField } from '@/components/dashboard/ui'
 import { Heading, Panel, v } from '@/components/verifier/ui'
 import { useApiToken } from '@/lib/api/useApiQuery'
-import { verifyByReference, verifyDocument, saveVerifierReport, type ReferenceVerificationReport, type DocumentVerificationReport } from '@/lib/api/verification'
+import {
+  verifyByReference,
+  verifyDocument,
+  saveVerifierReport,
+  type ReferenceVerificationReport,
+  type DocumentVerificationReport,
+  type VerificationRecipient,
+  type VerificationReportSummary,
+} from '@/lib/api/verification'
 
 type Mode = 'reference' | 'document' | 'qr'
+
+function extractedText(report: DocumentVerificationReport, field: string): string | null {
+  const uploaded = report.uploadedDocument
+  if (!uploaded || typeof uploaded.extraction !== 'object' || uploaded.extraction === null) return null
+  const value = (uploaded.extraction as Record<string, unknown>)[field]
+  if (typeof value === 'string') return value
+  if (typeof value === 'object' && value !== null && typeof (value as Record<string, unknown>).value === 'string') {
+    return (value as Record<string, unknown>).value as string
+  }
+  return null
+}
 
 export default function VerifyCertificate() {
   const requireToken = useApiToken()
@@ -18,6 +37,8 @@ export default function VerifyCertificate() {
   const [error, setError] = useState('')
   const [referenceResult, setReferenceResult] = useState<ReferenceVerificationReport | null>(null)
   const [documentResult, setDocumentResult] = useState<DocumentVerificationReport | null>(null)
+  const [sendTo, setSendTo] = useState<VerificationRecipient>('none')
+  const [savedReport, setSavedReport] = useState<VerificationReportSummary | null>(null)
   const [permission, requestPermission] = useCameraPermissions()
   const scanLock = useRef(false)
 
@@ -60,32 +81,37 @@ export default function VerifyCertificate() {
     try {
       const token = await requireToken()
       if (referenceResult) {
-        await saveVerifierReport(token, {
+        const saved = await saveVerifierReport(token, {
           verificationMode: 'reference_lookup',
           certificateId: referenceResult.certificateId,
           status: referenceResult.status,
           overallOutcome: referenceResult.valid ? 'VERIFIED_AUTHENTIC' : 'MANUAL_REVIEW',
           authenticityScore: referenceResult.valid ? 100 : null,
+          riskScore: referenceResult.valid ? 0 : null,
           studentName: referenceResult.certificate?.studentName ?? null,
           certificateTitle: referenceResult.certificate?.title ?? null,
           institutionName: referenceResult.certificate?.institutionName ?? null,
           reportJson: referenceResult as unknown as Record<string, unknown>,
-          sendTo: 'none',
+          sendTo,
           isSaved: true,
         })
+        setSavedReport(saved.report)
       } else if (documentResult) {
-        await saveVerifierReport(token, {
+        const saved = await saveVerifierReport(token, {
           verificationMode: 'ocr_document',
           certificateId: documentResult.originalRecord?.certificateId ?? null,
           status: documentResult.status,
-          overallOutcome: documentResult.status === 'VERIFIED_MATCH' ? 'VERIFIED_AUTHENTIC' : documentResult.status === 'MISMATCH' ? 'VERIFIED_TAMPERED' : 'MANUAL_REVIEW',
-          studentName: null,
-          certificateTitle: null,
-          institutionName: documentResult.originalRecord?.institutionName ?? null,
+          overallOutcome: documentResult.authenticityAssessment?.overallOutcome ?? (documentResult.status === 'VERIFIED_MATCH' ? 'VERIFIED_AUTHENTIC' : documentResult.status === 'MISMATCH' ? 'VERIFIED_TAMPERED' : 'MANUAL_REVIEW'),
+          authenticityScore: documentResult.authenticityAssessment?.authenticityScore ?? null,
+          riskScore: documentResult.authenticityAssessment?.riskScore ?? null,
+          studentName: extractedText(documentResult, 'student_name'),
+          certificateTitle: documentResult.originalRecord?.certificateType ?? extractedText(documentResult, 'certificate_type'),
+          institutionName: documentResult.originalRecord?.institutionName ?? extractedText(documentResult, 'institution_name'),
           reportJson: documentResult as unknown as Record<string, unknown>,
-          sendTo: 'none',
+          sendTo,
           isSaved: true,
         })
+        setSavedReport(saved.report)
       }
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : 'Could not save the report.')
@@ -97,7 +123,7 @@ export default function VerifyCertificate() {
     return (
       <HolderScreen>
         <Heading eyebrow="Verification result" title={result?.valid || documentResult?.status === 'VERIFIED_MATCH' ? 'Verified' : 'Verification result'} />
-        <Button label="Verify another" icon="refresh" variant="outline" onPress={() => { setReferenceResult(null); setDocumentResult(null) }} />
+        <Button label="Verify another" icon="refresh" variant="outline" onPress={() => { setReferenceResult(null); setDocumentResult(null); setSavedReport(null); setSendTo('none') }} />
         {error ? <Banner tone="error">{error}</Banner> : null}
         <Panel>
           {result ? (
@@ -113,6 +139,25 @@ export default function VerifyCertificate() {
           ) : documentResult ? (
             <>
               <Text style={v.sectionTitle}>{documentResult.status.replaceAll('_', ' ')}</Text>
+              {documentResult.authenticityAssessment ? (
+                <>
+                  <Text style={v.sectionTitle}>
+                    Authenticity score: {Math.round(documentResult.authenticityAssessment.authenticityScore)}/100
+                  </Text>
+                  <Text style={v.body}>
+                    Verdict: {documentResult.authenticityAssessment.verdict.replaceAll('_', ' ')}
+                  </Text>
+                  <Text style={v.body}>
+                    Fraud risk score: {Math.round(documentResult.authenticityAssessment.riskScore)}/100
+                  </Text>
+                  <Text style={v.body}>{documentResult.authenticityAssessment.summary}</Text>
+                  {documentResult.authenticityAssessment.factors.map((factor, index) => (
+                    <Text key={`${String(factor.key ?? index)}-${index}`} style={v.body}>
+                      {String(factor.label ?? factor.key ?? 'Assessment factor')}: {String(factor.status ?? 'INFO')} — {String(factor.detail ?? '')}
+                    </Text>
+                  ))}
+                </>
+              ) : null}
               {documentResult.reasons.map(reason => <Text key={reason} style={v.body}>• {reason}</Text>)}
               {documentResult.originalRecord ? (
                 <>
@@ -121,9 +166,24 @@ export default function VerifyCertificate() {
                   <Text style={v.body}>Lifecycle: {documentResult.originalRecord.lifecycleStatus}</Text>
                 </>
               ) : null}
+              <Text style={v.body}>Holder: {extractedText(documentResult, 'student_name') ?? '—'}</Text>
+              <Text style={v.body}>Certificate type: {documentResult.originalRecord?.certificateType ?? extractedText(documentResult, 'certificate_type') ?? '—'}</Text>
+              <Text style={v.body}>Disclaimer: {documentResult.authenticityAssessment?.disclaimer ?? documentResult.disclaimer}</Text>
             </>
           ) : null}
           <Button label={loading ? 'Saving…' : 'Save verification report'} icon="bookmark-outline" loading={loading} onPress={() => void saveResult()} />
+          <Text style={v.sectionTitle}>Send verification report</Text>
+          <View style={s.recipientTabs}>
+            {(['none', 'holder', 'issuer', 'both'] as VerificationRecipient[]).map(recipient => (
+              <Chip
+                key={recipient}
+                label={recipient === 'none' ? 'Nobody' : recipient === 'both' ? 'Holder + issuer' : recipient[0].toUpperCase() + recipient.slice(1)}
+                active={sendTo === recipient}
+                onPress={() => setSendTo(recipient)}
+              />
+            ))}
+          </View>
+          {savedReport ? <Text style={v.body}>Issuer alert status: {savedReport.sentTo === 'issuer' || savedReport.sentTo === 'both' ? savedReport.issuerStatus : 'not sent'}</Text> : null}
         </Panel>
       </HolderScreen>
     )
@@ -175,6 +235,7 @@ export default function VerifyCertificate() {
 
 const s = StyleSheet.create({
   tabs: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  recipientTabs: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   cameraWrap: { height: 360, borderRadius: 16, overflow: 'hidden', backgroundColor: H.navy },
   camera: { flex: 1 },
 })
