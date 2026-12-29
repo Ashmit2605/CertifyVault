@@ -318,9 +318,9 @@ export default function BulkVerificationPage() {
     setBusyAction(format);
     try {
       const token = await getToken();
-      if (!token) return;
-      const blob = await downloadBulkVerificationReport(token, job.id, format);
-      blobDownload(blob, `certifyvault-bulk-verification-${job.id}.${format}`);
+      if (!token) throw new Error("A valid sign-in session is required.");
+      const { blob, filename } = await downloadBulkVerificationReport(token, job.id, format);
+      blobDownload(blob, filename);
     } catch (downloadError) {
       setError(downloadError instanceof Error ? downloadError.message : "The report could not be downloaded.");
     } finally {
@@ -352,6 +352,7 @@ export default function BulkVerificationPage() {
   const percent = total > 0 ? Math.round((processed / total) * 100) : 0;
   const retryable = items.filter((item) => item.status === "failed" || (item.status === "completed" && item.ocrStatus === "failed")).length;
   const isRunning = job !== null && !TERMINAL_STATUSES.includes(job.status);
+  const reportReady = job?.status === "completed" || job?.status === "completed_with_errors";
 
   const counts = useMemo(() => {
     const result = Object.fromEntries(RESULT_KEYS.map((key) => [key, 0])) as Record<FinalStatus, number>;
@@ -486,9 +487,9 @@ export default function BulkVerificationPage() {
                   </button>
                 )}
                 {(["csv", "pdf"] as const).map((format) => (
-                  <button key={format} type="button" onClick={() => void download(format)} disabled={busyAction !== null} aria-label={`Download ${format.toUpperCase()} report`} className={SECONDARY_BUTTON}>
+                  <button key={format} type="button" onClick={() => void download(format)} disabled={busyAction !== null || !reportReady} title={reportReady ? undefined : "Available when every page has been checked"} aria-label={format === "pdf" ? "Download PDF report" : "Download CSV data"} className={SECONDARY_BUTTON}>
                     {busyAction === format ? <LoaderCircle size={15} className="animate-spin" /> : <Download size={15} />}
-                    {format.toUpperCase()}
+                    {busyAction === format ? "Preparing…" : format === "pdf" ? "PDF report" : "CSV data"}
                   </button>
                 ))}
               </div>

@@ -1,4 +1,6 @@
+import * as FileSystem from 'expo-file-system/legacy'
 import { apiRequest } from '@/lib/auth/api'
+import { apiBaseUrl } from '@/lib/auth/config'
 
 export type VerificationMode = 'ocr_document' | 'reference_lookup' | 'qr_signed'
 export type VerificationUiStatus = 'verified' | 'review' | 'failed'
@@ -328,20 +330,107 @@ export async function saveVerifierReport(
   }
 }
 
+export const BULK_RESULTS = ['VERIFIED', 'INVALID', 'INCONCLUSIVE', 'MANUAL_REVIEW', 'NOT_FOUND', 'REVOKED', 'EXPIRED'] as const
+export type BulkResult = (typeof BULK_RESULTS)[number]
+
+const BULK_STATUSES = ['queued', 'processing', 'completed', 'completed_with_errors', 'failed'] as const
+export type BulkJobStatus = (typeof BULK_STATUSES)[number]
+
+export interface BulkVerificationJob {
+  id: number
+  status: BulkJobStatus
+  originalFilename: string
+  totalCount: number
+  createdAt: string
+  failureMessage: string | null
+}
+
+export interface BulkVerificationDetail {
+  job: BulkVerificationJob
+  /** Counted from the pages: the job's own counters are only written when the batch ends. */
+  processed: number
+  counts: Record<BulkResult, number>
+}
+
+function parseBulkJob(value: unknown): BulkVerificationJob {
+  if (
+    !isRecord(value) ||
+    typeof value.id !== 'number' ||
+    !BULK_STATUSES.includes(value.status as BulkJobStatus) ||
+    typeof value.originalFilename !== 'string' ||
+    typeof value.totalCount !== 'number' ||
+    typeof value.createdAt !== 'string'
+  ) {
+    throw new Error('The bulk verification service returned an invalid job.')
+  }
+  return {
+    id: value.id,
+    status: value.status as BulkJobStatus,
+    originalFilename: value.originalFilename,
+    totalCount: value.totalCount,
+    createdAt: value.createdAt,
+    failureMessage: typeof value.failureMessage === 'string' ? value.failureMessage : null,
+  }
+}
+
+function parseBulkDetail(response: unknown): BulkVerificationDetail {
+  const data = getData(response)
+  if (!Array.isArray(data.items)) throw new Error('The bulk verification service returned invalid results.')
+  const counts = Object.fromEntries(BULK_RESULTS.map(result => [result, 0])) as Record<BulkResult, number>
+  let processed = 0
+  for (const item of data.items) {
+    if (!isRecord(item)) continue
+    if (item.status === 'completed' || item.status === 'failed') processed += 1
+    if (BULK_RESULTS.includes(item.finalStatus as BulkResult)) counts[item.finalStatus as BulkResult] += 1
+  }
+  return { job: parseBulkJob(data.job), processed, counts }
+}
+
+/** POST /verification/bulk */
 export async function createBulkVerification(
   token: string,
   file: { uri: string; name: string; mimeType?: string },
-): Promise<{ jobId: string; status: string }> {
+): Promise<BulkVerificationDetail> {
   const form = new FormData()
   form.append('file', { uri: file.uri, name: file.name, type: file.mimeType ?? 'application/pdf' } as unknown as Blob)
-  const response = await apiRequest('/verification/bulk', token, { method: 'POST', body: form })
-  const data = getData(response)
-  if (!isRecord(data.job) && !isRecord(data)) {
-    throw new Error('The bulk verification service returned an invalid response.')
+  return parseBulkDetail(await apiRequest('/verification/bulk', token, { method: 'POST', body: form }))
+}
+
+/** GET /verification/bulk (newest first) */
+export async function listBulkVerifications(token: string): Promise<BulkVerificationJob[]> {
+  const { jobs } = getData(await apiRequest('/verification/bulk', token))
+  if (!Array.isArray(jobs)) throw new Error('The bulk verification service returned an invalid history.')
+  return jobs.map(parseBulkJob)
+}
+
+/** GET /verification/bulk/:jobId */
+export async function getBulkVerification(token: string, jobId: number): Promise<BulkVerificationDetail> {
+  return parseBulkDetail(await apiRequest(`/verification/bulk/${jobId}`, token))
+}
+
+/** GET /verification/bulk/:jobId/report.{pdf,csv}. Saves the server's report to the cache and returns its URI. */
+export async function downloadBulkReport(token: string, jobId: number, format: 'pdf' | 'csv'): Promise<string> {
+  if (!FileSystem.cacheDirectory) throw new Error('File storage is unavailable on this device.')
+  // Same naming as the backend's bulkReportFilename().
+  const kind = format === 'pdf' ? 'Report' : 'Data'
+  const date = new Date().toISOString().slice(0, 10)
+  const fileUri = `${FileSystem.cacheDirectory}CertifyVault_Bulk_Verification_${kind}_Job_${jobId}_${date}.${format}`
+
+  let status: number
+  try {
+    const result = await FileSystem.downloadAsync(`${apiBaseUrl}/verification/bulk/${jobId}/report.${format}`, fileUri, {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+    status = result.status
+  } catch {
+    await FileSystem.deleteAsync(fileUri, { idempotent: true }).catch(() => undefined)
+    throw new Error('The report could not be downloaded. Check your connection and try again.')
   }
-  const job = isRecord(data.job) ? data.job : data
-  if (typeof job.jobId !== 'string' || typeof job.status !== 'string') {
-    throw new Error('The bulk verification service returned an invalid job.')
+  if (status !== 200) {
+    // On an error the saved file holds the server's JSON message, not a report.
+    const body: unknown = await FileSystem.readAsStringAsync(fileUri).then(JSON.parse).catch(() => null)
+    await FileSystem.deleteAsync(fileUri, { idempotent: true }).catch(() => undefined)
+    throw new Error(isRecord(body) && typeof body.message === 'string' ? body.message : 'The report could not be downloaded.')
   }
-  return { jobId: job.jobId, status: job.status }
+  return fileUri
 }
