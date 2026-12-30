@@ -1,66 +1,128 @@
 import { useMemo, useState } from 'react'
-import { Share, Text, View } from 'react-native'
+import { ActivityIndicator, RefreshControl, Text, View } from 'react-native'
+import * as FileSystem from 'expo-file-system/legacy'
+import * as Sharing from 'expo-sharing'
+import { H } from '@/constants/dashboardTheme'
 import { SelectField } from '@/components/dashboard/overlays'
-import { Button, EmptyState, HolderScreen } from '@/components/dashboard/ui'
-import { PageHeader, Pagination, SearchBar, issuerStyles as is, paginate } from '@/components/issuer/ui'
-import { useIssuerStore } from '@/components/issuer/IssuerStore'
-import { formatDateTime, type CertificateAuditRecord } from '@/data/issuerMockData'
+import { Banner, Button, EmptyState, HolderScreen } from '@/components/dashboard/ui'
+import { PageHeader, Pagination, SearchBar, issuerStyles as is } from '@/components/issuer/ui'
+import { useApiQuery } from '@/lib/api/useApiQuery'
+import { getIssuerAuditLogs, type CertificateAuditRecord } from '@/lib/api/certificates'
 
 const AUDIT_LOG_LIMIT = 100
 const PAGE_SIZE = 10
-const ALL = 'All actions'
+const ALL_ACTIONS = 'All actions'
 
-const csvCell = (value: string) => `"${value.replaceAll('"', '""')}"`
-
-/** Same CSV as the website's "Export CSV"; on mobile it opens the share sheet. */
-function exportAuditLogs(logs: CertificateAuditRecord[]) {
-  const rows = [
-    ['Action', 'Certificate', 'Time', 'Metadata'],
-    ...logs.map(log => [log.action, log.certificateId, log.createdAt, log.metadata == null ? '' : JSON.stringify(log.metadata)]),
-  ]
-  const csv = rows.map(row => row.map(csvCell).join(',')).join('\r\n')
-  void Share.share({ title: 'certifyvault-issuer-audit-log.csv', message: csv })
+function csvCell(value: string) {
+  return `"${value.replaceAll('"', '""')}"`
 }
 
-/** Website Audit Logs: search, action filter, CSV export and a paginated log. */
-export default function AuditLogs() {
-  const { auditLogs } = useIssuerStore()
-  const [query, setQuery] = useState('')
-  const [actionFilter, setActionFilter] = useState(ALL)
-  const [page, setPage] = useState(1)
-  const logs = auditLogs.slice(0, AUDIT_LOG_LIMIT)
+function formatDateTime(value: string) {
+  const date = new Date(value)
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString()
+}
 
-  const actions = useMemo(() => [...new Set(logs.map(l => l.action))].sort(), [logs])
+function metadataText(metadata: CertificateAuditRecord['metadata']) {
+  return metadata === null ? '' : JSON.stringify(metadata)
+}
+
+export default function AuditLogs() {
+  const fetchLogs = (token: string) => getIssuerAuditLogs(token, AUDIT_LOG_LIMIT)
+  const { data, loading, error, reload } = useApiQuery(fetchLogs, 'Audit logs could not be loaded.')
+  const logs = useMemo(() => data ?? [], [data])
+  const [query, setQuery] = useState('')
+  const [actionFilter, setActionFilter] = useState(ALL_ACTIONS)
+  const [page, setPage] = useState(1)
+  const [refreshing, setRefreshing] = useState(false)
+  const [exporting, setExporting] = useState(false)
+  const [exportError, setExportError] = useState('')
+
+  const actions = useMemo(() => [...new Set(logs.map(log => log.action))].sort(), [logs])
   const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase()
-    return logs.filter(l =>
-      (!q || l.action.toLowerCase().includes(q) || l.certificateId.toLowerCase().includes(q) || JSON.stringify(l.metadata ?? {}).toLowerCase().includes(q)) &&
-      (actionFilter === ALL || l.action === actionFilter))
+    const normalized = query.trim().toLowerCase()
+    return logs.filter(log =>
+      (!normalized ||
+        log.action.toLowerCase().includes(normalized) ||
+        log.certificateId.toLowerCase().includes(normalized) ||
+        JSON.stringify(log.metadata ?? {}).toLowerCase().includes(normalized)) &&
+      (actionFilter === ALL_ACTIONS || log.action === actionFilter),
+    )
   }, [actionFilter, logs, query])
+  const currentPage = Math.min(page, Math.max(1, Math.ceil(filtered.length / PAGE_SIZE)))
+  const visible = filtered.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE)
+
+  const refresh = async () => {
+    setRefreshing(true)
+    try {
+      await reload()
+    } finally {
+      setRefreshing(false)
+    }
+  }
+
+  const exportCsv = async () => {
+    if (filtered.length === 0 || exporting) return
+    setExporting(true)
+    setExportError('')
+    try {
+      if (!FileSystem.cacheDirectory) throw new Error('Temporary file storage is unavailable on this device.')
+      if (!await Sharing.isAvailableAsync()) throw new Error('File sharing is not available on this device.')
+      const rows = [
+        ['Action', 'Certificate', 'Time', 'Metadata'],
+        ...filtered.map(log => [log.action, log.certificateId, log.createdAt, metadataText(log.metadata)]),
+      ]
+      const csv = rows.map(row => row.map(csvCell).join(',')).join('\r\n')
+      const uri = `${FileSystem.cacheDirectory}certifyvault-issuer-audit-log.csv`
+      await FileSystem.writeAsStringAsync(uri, csv, { encoding: FileSystem.EncodingType.UTF8 })
+      await Sharing.shareAsync(uri, {
+        mimeType: 'text/csv',
+        dialogTitle: 'Share issuer audit log CSV',
+        UTI: 'public.comma-separated-values-text',
+      })
+    } catch (exportFailure) {
+      setExportError(exportFailure instanceof Error ? exportFailure.message : 'The audit log CSV could not be shared.')
+    } finally {
+      setExporting(false)
+    }
+  }
 
   return (
-    <HolderScreen>
+    <HolderScreen refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} />}>
       <PageHeader title="Audit Logs" description="A record of certificate activity for your institution." />
-      <SearchBar value={query} onChangeText={v => { setQuery(v); setPage(1) }} placeholder="Search action, certificate, or details…" />
-      <SelectField label="Filter by action" value={actionFilter} options={[ALL, ...actions].map(a => ({ value: a, label: a }))} onChange={v => { setActionFilter(v); setPage(1) }} />
-      <Button label="Export CSV" icon="download-outline" variant="outline" disabled={filtered.length === 0} onPress={() => exportAuditLogs(filtered)} style={{ alignSelf: 'flex-start' }} />
-
-      {filtered.length === 0 ? <EmptyState>No matching audit log entries.</EmptyState> : (
+      <SearchBar value={query} onChangeText={value => { setQuery(value); setPage(1) }} placeholder="Search action, certificate, or details…" />
+      <SelectField<string>
+        label="Filter by action"
+        value={actionFilter}
+        options={[ALL_ACTIONS, ...actions].map(action => ({ value: action, label: action }))}
+        onChange={value => { setActionFilter(value); setPage(1) }}
+      />
+      <Button label={exporting ? 'Preparing CSV…' : 'Export CSV'} icon="download-outline" variant="outline"
+        disabled={filtered.length === 0 || exporting} loading={exporting} onPress={() => void exportCsv()} style={{ alignSelf: 'flex-start' }} />
+      {error ? (
+        <View style={{ gap: 8 }}>
+          <Banner tone="error">{error}</Banner>
+          <Button small variant="outline" label="Retry loading audit logs" onPress={() => void reload()} />
+        </View>
+      ) : null}
+      {exportError ? <Banner tone="error">{exportError}</Banner> : null}
+      {loading && !data ? <ActivityIndicator color={H.brand} /> : null}
+      {!loading && !error && filtered.length === 0 ? <EmptyState>No matching audit log entries.</EmptyState> : null}
+      {visible.length > 0 ? (
         <View style={is.listCard}>
-          {paginate(filtered, page, PAGE_SIZE).map((log, index) => (
+          {visible.map((log, index) => (
             <View key={log.id} style={[is.listRow, index === 0 && { borderTopWidth: 0 }]}>
               <Text style={is.rowTitle}>{log.action}</Text>
               <Text style={is.mono}>{log.certificateId}</Text>
               <Text style={is.rowMeta}>{formatDateTime(log.createdAt)}</Text>
-              <Text style={is.rowSub} numberOfLines={3} selectable>{log.metadata == null ? '—' : JSON.stringify(log.metadata)}</Text>
+              <Text style={is.rowSub} numberOfLines={3} selectable>{log.metadata === null ? '—' : JSON.stringify(log.metadata)}</Text>
             </View>
           ))}
         </View>
-      )}
+      ) : null}
       <Text style={is.rowMeta}>
         {filtered.length === 0 ? 'No audit entries to display.' : `${filtered.length} matching entries.`} The latest {AUDIT_LOG_LIMIT} audit events are loaded.
       </Text>
-      <Pagination page={page} pageSize={PAGE_SIZE} total={filtered.length} noun="entries" onChange={setPage} />
+      <Pagination page={currentPage} pageSize={PAGE_SIZE} total={filtered.length} noun="entries" onChange={setPage} />
     </HolderScreen>
   )
 }

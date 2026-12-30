@@ -1,33 +1,71 @@
-import { useMemo, useState } from 'react'
-import { Text, View } from 'react-native'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { ActivityIndicator, RefreshControl, Text, View } from 'react-native'
 import { useRouter } from 'expo-router'
-import { Ionicons } from '@expo/vector-icons'
-import { H } from '@/constants/dashboardTheme'
-import { Button, EmptyState, HolderScreen } from '@/components/dashboard/ui'
-import { IconButton, PageHeader, Pagination, SearchBar, issuerStyles as is, paginate } from '@/components/issuer/ui'
-import { useIssuerStore } from '@/components/issuer/IssuerStore'
+import { Banner, Button, EmptyState, HolderScreen } from '@/components/dashboard/ui'
 import { AddRecipientDialog } from '@/components/issuer/dialogs'
-import { formatDate } from '@/data/issuerMockData'
+import { IconButton, PageHeader, Pagination, SearchBar, issuerStyles as is } from '@/components/issuer/ui'
+import { useApiQuery, useApiToken } from '@/lib/api/useApiQuery'
+import { createIssuerRecipientRecord, listIssuerRecipients } from '@/lib/api/issuerLifecycle'
 
 const PAGE_SIZE = 10
 
-/** Website Students: recipients list with search, pagination, Add Recipient modal and certificate history. */
+function formatDate(value: string) {
+  const date = new Date(value)
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleDateString()
+}
+
 export default function Students() {
   const router = useRouter()
-  const { recipients, addRecipient } = useIssuerStore()
+  const requireToken = useApiToken()
   const [query, setQuery] = useState('')
   const [page, setPage] = useState(1)
   const [showAdd, setShowAdd] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
+  const [notice, setNotice] = useState('')
+  const skipInitialSearch = useRef(true)
+  const fetchRecipients = useCallback(
+    (token: string) => listIssuerRecipients(token, query.trim() || undefined),
+    [query],
+  )
+  const { data, loading, error, reload } = useApiQuery(fetchRecipients, 'Recipients could not be loaded.')
+  const recipients = data ?? []
+  const visible = useMemo(
+    () => recipients.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE),
+    [page, recipients],
+  )
 
-  const rows = useMemo(() => {
-    const q = query.trim().toLowerCase()
-    return recipients.filter(r => !q || r.recipientName.toLowerCase().includes(q) || (r.institutionReference ?? '').toLowerCase().includes(q))
-  }, [query, recipients])
+  useEffect(() => {
+    if (skipInitialSearch.current) {
+      skipInitialSearch.current = false
+      return
+    }
+    const timer = setTimeout(() => {
+      setPage(1)
+      void reload()
+    }, 300)
+    return () => clearTimeout(timer)
+  }, [query, reload])
+
+  const refresh = async () => {
+    setRefreshing(true)
+    try {
+      await reload()
+    } finally {
+      setRefreshing(false)
+    }
+  }
+
+  const addRecipient = async (input: { recipientName: string; email: string | null; institutionReference: string | null }) => {
+    await createIssuerRecipientRecord(await requireToken(), input)
+    setShowAdd(false)
+    setPage(1)
+    setNotice('Recipient record created.')
+    await reload()
+  }
 
   return (
     <View style={{ flex: 1 }}>
-      <HolderScreen>
+      <HolderScreen refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} />}>
         <PageHeader
           title="Students"
           description="Manage credential recipients. Each recipient can hold one or more certificates."
@@ -35,45 +73,52 @@ export default function Students() {
         />
         <SearchBar
           value={query}
-          onChangeText={v => { setQuery(v); setPage(1) }}
+          onChangeText={value => { setQuery(value); setPage(1); setNotice('') }}
           placeholder="Search by name or reference…"
-          right={<IconButton icon="refresh" label="Refresh" disabled={refreshing} onPress={() => { setRefreshing(true); setTimeout(() => setRefreshing(false), 600) }} />}
+          right={<IconButton icon="refresh" label="Refresh" disabled={refreshing || loading} onPress={() => void refresh()} />}
         />
-
-        {rows.length === 0 ? (
+        {notice ? <Banner tone="success">{notice}</Banner> : null}
+        {error ? (
+          <View style={{ gap: 8 }}>
+            <Banner tone="error">{error}</Banner>
+            <Button small variant="outline" label="Retry loading recipients" onPress={() => void reload()} />
+          </View>
+        ) : null}
+        {loading && !data ? <ActivityIndicator /> : null}
+        {!loading && recipients.length === 0 ? (
           <EmptyState>{query ? 'No recipients match your search.' : 'No recipients yet. Add one to get started.'}</EmptyState>
-        ) : (
+        ) : null}
+        {recipients.length > 0 ? (
           <View style={is.listCard}>
-            {paginate(rows, page, PAGE_SIZE).map((r, index) => (
-              <View key={r.id} style={[is.listRow, index === 0 && { borderTopWidth: 0 }]}>
+            {visible.map((recipient, index) => (
+              <View key={recipient.id} style={[is.listRow, index === 0 && { borderTopWidth: 0 }]}>
                 <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 8 }}>
-                  <Text style={[is.rowTitle, { flex: 1 }]}>{r.recipientName}</Text>
-                  <Text style={is.rowMeta}>Added {formatDate(r.createdAt)}</Text>
+                  <Text style={[is.rowTitle, { flex: 1 }]}>{recipient.recipientName}</Text>
+                  <Text style={is.rowMeta}>Added {formatDate(recipient.createdAt)}</Text>
                 </View>
-                {r.email ? (
+                {recipient.email ? (
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                    <Ionicons name="mail-outline" size={13} color={H.muted3} />
-                    <Text style={[is.rowSub, { flexShrink: 1 }]}>{r.email}</Text>
-                    {r.emailVerifiedAt
-                      ? <Text style={{ fontSize: 12, fontWeight: '600', color: H.green }}>✓ Verified</Text>
+                    <Text style={[is.rowSub, { flexShrink: 1 }]}>{recipient.email}</Text>
+                    {recipient.emailVerifiedAt
+                      ? <Text style={{ fontSize: 12, fontWeight: '600', color: '#059669' }}>✓ Verified</Text>
                       : <Text style={is.rowMeta}>Unverified</Text>}
                   </View>
                 ) : <Text style={is.rowMeta}>No email</Text>}
-                <Text style={is.mono}>{r.institutionReference ?? '—'}</Text>
+                <Text style={is.mono}>{recipient.institutionReference ?? '—'}</Text>
                 <Button small variant="outline" icon="documents-outline" label="Certificates" style={{ alignSelf: 'flex-start', marginTop: 4 }}
-                  onPress={() => router.push({ pathname: '/(issuer)/student-history', params: { id: String(r.id) } })} />
+                  onPress={() => router.push({ pathname: '/(issuer)/student-history', params: { id: String(recipient.id) } })} />
               </View>
             ))}
           </View>
-        )}
-        <Pagination page={page} pageSize={PAGE_SIZE} total={rows.length} noun="recipients" onChange={setPage} />
+        ) : null}
+        <Pagination page={page} pageSize={PAGE_SIZE} total={recipients.length} noun="recipients" onChange={setPage} />
       </HolderScreen>
 
       <AddRecipientDialog
         visible={showAdd}
         title="Add Recipient"
         onClose={() => setShowAdd(false)}
-        onAdd={input => { addRecipient(input); setPage(1); setShowAdd(false) }}
+        onAdd={addRecipient}
       />
     </View>
   )

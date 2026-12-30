@@ -13,7 +13,7 @@
  * Clerk's hosted account page, the mobile stand-in for openUserProfile().
  */
 import { useEffect, useRef, useState } from 'react'
-import { Image, StyleSheet, Text, View } from 'react-native'
+import { ActivityIndicator, Image, RefreshControl, StyleSheet, Text, View } from 'react-native'
 import { Pressable } from '@/components/ui/pressable'
 import { Ionicons } from '@expo/vector-icons'
 import * as ImagePicker from 'expo-image-picker'
@@ -69,12 +69,13 @@ export default function IssuerSettings() {
   const { user } = useUser()
   const requireToken = useApiToken()
   const signOutAllDevices = useSignOutAllDevices()
-  const { data: profile, setData: setProfile, loading, error: loadError } = useApiQuery(getSettings, 'Unable to load account settings.')
+  const { data: profile, setData: setProfile, loading, error: loadError, reload } = useApiQuery(getSettings, 'Unable to load account settings.')
 
   const [fullName, setFullName] = useState('')
   const [institutionName, setInstitutionName] = useState('')
   const [modal, setModal] = useState<ModalKind | null>(null)
   const [saving, setSaving] = useState(false)
+  const [refreshing, setRefreshing] = useState(false)
   const [error, setError] = useState('')
   const [nameError, setNameError] = useState('')
   const [accountInfo, setAccountInfo] = useState(false)
@@ -119,7 +120,13 @@ export default function IssuerSettings() {
 
   const pickAvatar = async () => {
     setError('')
-    const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsEditing: true, aspect: [1, 1], quality: 0.8 })
+    let result: Awaited<ReturnType<typeof ImagePicker.launchImageLibraryAsync>>
+    try {
+      result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsEditing: true, aspect: [1, 1], quality: 0.8 })
+    } catch (pickerError) {
+      setError(errorText(pickerError, 'Unable to open the photo library.'))
+      return
+    }
     if (result.canceled) return
     const asset = result.assets[0]
     const type = (asset.mimeType ?? 'image/jpeg') as AvatarType
@@ -129,6 +136,7 @@ export default function IssuerSettings() {
     try {
       const avatarData = await uploadAvatar(await requireToken(), asset.uri, type)
       setProfile(current => (current ? { ...current, avatarData } : current))
+      await reload()
       showToast('Profile photo updated.')
     } catch (uploadError) {
       setError(errorText(uploadError, 'Unable to save your profile photo.'))
@@ -143,6 +151,7 @@ export default function IssuerSettings() {
     try {
       await removeAvatar(await requireToken())
       setProfile(current => (current ? { ...current, avatarData: null } : current))
+      await reload()
       showToast('Profile photo removed.')
     } catch (removeError) {
       setError(errorText(removeError, 'Unable to remove your profile photo.'))
@@ -184,6 +193,7 @@ export default function IssuerSettings() {
         const merged = { ...updated, institutionName: updated.institutionName ?? institutionToSend ?? savedInstitutionName }
         setProfile(merged)
         fillForm(merged)
+        await reload()
         showToast('Your changes have been saved.')
       } else {
         const saved = await getSettings(token)
@@ -202,11 +212,20 @@ export default function IssuerSettings() {
   }
 
   const copy = modal ? MODAL_COPY[modal] : null
-  const shownError = error || (!profile ? loadError : '')
+  const shownError = error || loadError
+
+  const refresh = async () => {
+    setRefreshing(true)
+    try {
+      await reload()
+    } finally {
+      setRefreshing(false)
+    }
+  }
 
   return (
     <View style={{ flex: 1 }}>
-      <HolderScreen>
+      <HolderScreen refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} />}>
         {/* Header card, with the toast inline as on the website */}
         <View style={s.panel}>
           <Text style={s.eyebrow}>SETTINGS</Text>
@@ -220,7 +239,13 @@ export default function IssuerSettings() {
           ) : null}
         </View>
 
-        {shownError ? <Banner tone="error">{shownError}</Banner> : null}
+        {shownError ? (
+          <View style={{ gap: 8 }}>
+            <Banner tone="error">{shownError}</Banner>
+            <Button small variant="outline" label="Retry loading settings" onPress={() => void reload()} />
+          </View>
+        ) : null}
+        {loading && !profile ? <ActivityIndicator color={H.brand} /> : null}
 
         {/* Your profile */}
         <View style={s.panel}>
