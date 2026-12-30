@@ -16,6 +16,16 @@ This is an [Expo](https://expo.dev) project created with [`create-expo-app`](htt
    npx expo start
    ```
 
+## Connecting to the local API from a phone
+
+Set `EXPO_PUBLIC_API_URL` in `.env` to the computer's LAN address, for example
+`http://192.168.1.20:5000/api`, and keep the phone and computer on the same
+network. Restart Metro after changing `.env`. For a physical iPhone using a
+development build, rebuild and reinstall after changing the native app
+configuration; development builds allow local HTTP, while production builds
+require an HTTPS API URL. Android emulators use `http://10.0.2.2:5000/api`
+instead of the computer's LAN address.
+
 In the output, you'll find options to open the app in a
 
 - [development build](https://docs.expo.dev/develop/development-builds/introduction/)
