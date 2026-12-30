@@ -9,7 +9,16 @@ import { Pressable } from '@/components/ui/pressable'
 import { Ionicons } from '@expo/vector-icons'
 import { H, cardShadow } from '@/constants/dashboardTheme'
 import { Button, PageTitle, StatusPill, type IconName, type Tone } from '@/components/dashboard/ui'
-import { STATUS_LABELS, type CertificateStatus } from '@/data/issuerMockData'
+import { type CertificateStatus } from '@/lib/api/certificates'
+
+const STATUS_LABELS: Record<CertificateStatus, string> = {
+  issued: 'Issued',
+  pending_registration: 'Pending',
+  registration_failed: 'Registration failed',
+  revocation_pending: 'Revocation pending',
+  revoked: 'Revoked',
+  expired: 'Expired',
+}
 
 /** Website `PageHeader`: title, description and an optional brand action button. */
 export function PageHeader({ title, description, action }: { title: string; description?: string; action?: { label: string; icon?: IconName; onPress: () => void } }) {

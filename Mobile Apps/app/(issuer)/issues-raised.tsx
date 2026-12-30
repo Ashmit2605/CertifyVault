@@ -1,187 +1,476 @@
-import { useMemo, useState } from 'react'
-import { StyleSheet, Text, View } from 'react-native'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { ActivityIndicator, RefreshControl, Text, View } from 'react-native'
 import { Pressable } from '@/components/ui/pressable'
-import { useRouter } from 'expo-router'
-import { Ionicons } from '@expo/vector-icons'
+import * as Sharing from 'expo-sharing'
 import { H } from '@/constants/dashboardTheme'
-import { Dialog } from '@/components/dashboard/overlays'
-import { Banner, Button, Card, Chip, EmptyState, HolderScreen, LinkButton, PageTitle, StatusPill, type Tone } from '@/components/dashboard/ui'
-import { Eyebrow, SearchBar, SummaryTile, TileGrid, issuerStyles as is } from '@/components/issuer/ui'
-import { useIssuerStore } from '@/components/issuer/IssuerStore'
-import type { CertificateIssue, IssueStatus } from '@/data/issuerMockData'
+import { Dialog, SelectField } from '@/components/dashboard/overlays'
+import { Banner, Button, Card, EmptyState, HolderScreen, StatusPill, TextField } from '@/components/dashboard/ui'
+import PdfPreview from '@/components/holder/PdfPreview'
+import { Pagination, SearchBar, SummaryTile, TileGrid, issuerStyles as is } from '@/components/issuer/ui'
+import { useApiQuery, useApiToken } from '@/lib/api/useApiQuery'
+import { downloadCertificatePdfForPreview } from '@/lib/api/certificates'
+import {
+  downloadIssuerIssueAttachment,
+  getIssuerIssue,
+  getIssuerIssueTypeOptions,
+  listIssuerIssues,
+  updateIssuerIssueStatus,
+  type IssueActivity,
+  type IssueAttachment,
+  type IssueStatus,
+  type IssueType,
+  type IssueTypeOption,
+  type IssuerIssue,
+  type IssuerIssueCounts,
+  type IssuerIssueDetail,
+} from '@/lib/api/issues'
 
-const STATUS_FILTERS = ['All issues', 'New', 'Under review', 'Resolved', 'Declined'] as const
-type StatusFilter = (typeof STATUS_FILTERS)[number]
-const statusTone: Record<IssueStatus, Tone> = { New: 'blue', 'Under review': 'amber', Resolved: 'green', Declined: 'gray' }
+const PAGE_SIZE = 8
+type StatusFilter = IssueStatus | 'ALL'
 
-/** Website IssuerIssues: holder-raised certificate issues with summary, filters and a review panel. */
+const statusLabels: Record<StatusFilter, string> = {
+  ALL: 'All issues',
+  NEW: 'New',
+  UNDER_REVIEW: 'Under review',
+  RESOLVED: 'Resolved',
+  DECLINED: 'Declined',
+}
+
+const statusTones: Record<IssueStatus, 'blue' | 'amber' | 'green' | 'gray'> = {
+  NEW: 'blue',
+  UNDER_REVIEW: 'amber',
+  RESOLVED: 'green',
+  DECLINED: 'gray',
+}
+
+const emptyCounts: IssuerIssueCounts = { all: 0, NEW: 0, UNDER_REVIEW: 0, RESOLVED: 0, DECLINED: 0 }
+
+function formatDate(value: string) {
+  const date = new Date(value)
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString()
+}
+
+function formatFileSize(size: number) {
+  return size >= 1024 * 1024 ? `${(size / (1024 * 1024)).toFixed(1)} MB` : `${Math.max(1, Math.round(size / 1024))} KB`
+}
+
+function canTransition(current: IssueStatus, next: IssueStatus) {
+  const transitions: Record<IssueStatus, IssueStatus[]> = {
+    NEW: ['UNDER_REVIEW', 'RESOLVED', 'DECLINED'],
+    UNDER_REVIEW: ['RESOLVED', 'DECLINED'],
+    RESOLVED: ['UNDER_REVIEW'],
+    DECLINED: ['UNDER_REVIEW'],
+  }
+  return transitions[current].includes(next)
+}
+
 export default function IssuesRaised() {
-  const { issues, setIssueStatus } = useIssuerStore()
-  const [filter, setFilter] = useState<StatusFilter>('All issues')
+  const requireToken = useApiToken()
+  const [status, setStatus] = useState<StatusFilter>('ALL')
+  const [category, setCategory] = useState<IssueType | 'ALL'>('ALL')
   const [search, setSearch] = useState('')
-  const [selectedId, setSelectedId] = useState<string | null>(null)
-  const count = (status: IssueStatus) => issues.filter(i => i.status === status).length
-  const selected = issues.find(i => i.id === selectedId)
+  const [debouncedSearch, setDebouncedSearch] = useState('')
+  const [page, setPage] = useState(1)
+  const [selectedId, setSelectedId] = useState<number | null>(null)
+  const [refreshing, setRefreshing] = useState(false)
+  const [actionError, setActionError] = useState('')
+  const [notice, setNotice] = useState('')
+  const fetchIssues = useCallback(async (token: string) => {
+    const filters = { status, category, search: debouncedSearch, page, pageSize: PAGE_SIZE }
+    const result = await listIssuerIssues(token, filters)
+    const lastPage = Math.max(1, Math.ceil(result.total / PAGE_SIZE))
+    return page > lastPage
+      ? listIssuerIssues(token, { ...filters, page: lastPage })
+      : result
+  }, [category, debouncedSearch, page, status])
+  const { data, loading, error, reload } = useApiQuery(fetchIssues, 'Issuer issues could not be loaded.')
+  const loadTypes = useCallback((token: string) => getIssuerIssueTypeOptions(token), [])
+  const { data: issueTypesData, loading: typesLoading, error: typeError, reload: reloadTypes } = useApiQuery(loadTypes, 'Issue types could not be loaded.')
+  const issues = data?.items ?? []
+  const counts = data?.counts ?? emptyCounts
+  const issueTypes: IssueTypeOption[] = useMemo(() => issueTypesData ?? [], [issueTypesData])
+  const skipFirstFilterReload = useRef(true)
 
-  const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase()
-    return issues.filter(i =>
-      (filter === 'All issues' || i.status === filter) &&
-      (!q || [i.id, i.holder, i.email, i.certificateId, i.credential, i.category].some(v => v.toLowerCase().includes(q))))
-  }, [filter, issues, search])
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(search)
+      setPage(1)
+    }, 300)
+    return () => clearTimeout(timer)
+  }, [search])
+
+  useEffect(() => {
+    if (skipFirstFilterReload.current) {
+      skipFirstFilterReload.current = false
+      return
+    }
+    void reload()
+  }, [category, debouncedSearch, page, reload, status])
+
+  const [detail, setDetail] = useState<IssuerIssueDetail | null>(null)
+  const [detailLoading, setDetailLoading] = useState(false)
+  const [detailError, setDetailError] = useState('')
+  const [detailRetry, setDetailRetry] = useState(0)
+  const [updating, setUpdating] = useState(false)
+  const [updatingStatus, setUpdatingStatus] = useState<IssueStatus | null>(null)
+  const [downloadingAttachment, setDownloadingAttachment] = useState<number | null>(null)
+  const [downloadError, setDownloadError] = useState('')
+  const [certificateUri, setCertificateUri] = useState<string | null>(null)
+  const [certificateLoading, setCertificateLoading] = useState(false)
+  const [certificateError, setCertificateError] = useState('')
+  const [certificatePreviewError, setCertificatePreviewError] = useState('')
+  const [note, setNote] = useState('')
+
+  useEffect(() => {
+    if (selectedId === null) return
+    let active = true
+    const loadDetail = async () => {
+      try {
+        const result = await getIssuerIssue(await requireToken(), selectedId)
+        if (active) setDetail(result)
+      } catch (loadError) {
+        if (active) setDetailError(loadError instanceof Error ? loadError.message : 'Issue details could not be loaded.')
+      } finally {
+        if (active) setDetailLoading(false)
+      }
+    }
+    void loadDetail()
+    return () => { active = false }
+  }, [requireToken, selectedId, detailRetry])
+
+  const openIssue = (issueId: number) => {
+    setSelectedId(issueId)
+    setDetail(null)
+    setDetailLoading(true)
+    setDetailError('')
+    setActionError('')
+    setDownloadError('')
+    setNote('')
+    setCertificateUri(null)
+    setCertificateError('')
+    setCertificatePreviewError('')
+  }
+
+  const refresh = async () => {
+    setRefreshing(true)
+    try {
+      await Promise.all([reload(), reloadTypes()])
+    } finally {
+      setRefreshing(false)
+    }
+  }
+
+  const updateStatus = async (nextStatus: IssueStatus) => {
+    if (!detail || updating || !canTransition(detail.status, nextStatus)) return
+    setUpdating(true)
+    setUpdatingStatus(nextStatus)
+    setActionError('')
+    setNotice('')
+    try {
+      const updated = await updateIssuerIssueStatus(await requireToken(), detail.id, nextStatus, note)
+      setDetail(updated)
+      setNote('')
+      setNotice(`Issue ${updated.referenceNo} updated to ${statusLabels[updated.status]}.`)
+      await reload()
+    } catch (updateError) {
+      setActionError(updateError instanceof Error ? updateError.message : 'The issue status could not be updated.')
+    } finally {
+      setUpdating(false)
+      setUpdatingStatus(null)
+    }
+  }
+
+  const downloadAttachment = async (attachment: IssueAttachment) => {
+    if (!detail || downloadingAttachment !== null) return
+    setDownloadingAttachment(attachment.id)
+    setDownloadError('')
+    try {
+      const uri = await downloadIssuerIssueAttachment(await requireToken(), detail.id, attachment)
+      if (!await Sharing.isAvailableAsync()) throw new Error('File sharing is not available on this device.')
+      await Sharing.shareAsync(uri, { mimeType: attachment.mimeType, dialogTitle: attachment.fileName })
+    } catch (downloadError) {
+      setDownloadError(downloadError instanceof Error ? downloadError.message : 'The attachment could not be downloaded.')
+    } finally {
+      setDownloadingAttachment(null)
+    }
+  }
+
+  const loadCertificate = async () => {
+    if (!detail) return
+    setCertificateLoading(true)
+    setCertificateError('')
+    setCertificatePreviewError('')
+    try {
+      setCertificateUri(await downloadCertificatePdfForPreview(await requireToken(), detail.certificateId))
+    } catch (loadError) {
+      setCertificateError(loadError instanceof Error ? loadError.message : 'The certificate PDF could not be loaded.')
+    } finally {
+      setCertificateLoading(false)
+    }
+  }
+
+  const categoryOptions = useMemo(() => [
+    { value: 'ALL' as const, label: 'All issue types' },
+    ...issueTypes.map(item => ({ value: item.value, label: item.label })),
+  ], [issueTypes])
+
+  const closeDetails = () => {
+    if (updating || downloadingAttachment !== null) return
+    setSelectedId(null)
+    setDetail(null)
+    setNote('')
+  }
 
   return (
     <View style={{ flex: 1 }}>
-      <HolderScreen>
+      <HolderScreen refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} />}>
         <View>
-          <Eyebrow icon="chatbox-ellipses-outline">Holder support</Eyebrow>
-          <PageTitle title="Issues raised" subtitle="Review certificate corrections and requests submitted by your credential holders." />
-          <View style={s.queue}><Ionicons name="shield-checkmark-outline" size={16} color="#059669" /><Text style={s.queueText}>Issuer review queue</Text></View>
+          <Text style={{ fontSize: 24, fontWeight: '700', color: H.navy }}>Issues raised</Text>
+          <Text style={[is.cardDesc, { marginTop: 4 }]}>Review certificate corrections and requests submitted by credential holders.</Text>
         </View>
-
+        {notice ? <Banner tone="success">{notice}</Banner> : null}
+        {typeError ? (
+          <View style={{ gap: 8 }}>
+            <Banner tone="error">{typeError}</Banner>
+            <Button small variant="outline" label="Retry loading issue types" onPress={() => void reloadTypes()} />
+          </View>
+        ) : null}
+        {error ? (
+          <View style={{ gap: 8 }}>
+            <Banner tone="error">{error}</Banner>
+            <Button small variant="outline" label="Retry loading issuer issues" onPress={() => void reload()} />
+          </View>
+        ) : null}
         <TileGrid>
-          <SummaryTile label="Total issues" value={issues.length} icon="chatbox-ellipses-outline" tone="blue" />
-          <SummaryTile label="New requests" value={count('New')} icon="alert-circle-outline" tone="amber" />
-          <SummaryTile label="Under review" value={count('Under review')} icon="time-outline" tone="violet" />
-          <SummaryTile label="Resolved" value={count('Resolved')} icon="checkmark-done-outline" tone="green" />
+          <SummaryTile label="Total issues" value={counts.all} icon="chatbox-ellipses-outline" tone="blue" />
+          <SummaryTile label="New requests" value={counts.NEW} icon="alert-circle-outline" tone="amber" />
+          <SummaryTile label="Under review" value={counts.UNDER_REVIEW} icon="time-outline" tone="violet" />
+          <SummaryTile label="Resolved" value={counts.RESOLVED} icon="checkmark-done-outline" tone="green" />
         </TileGrid>
-
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-          {STATUS_FILTERS.map(f => (
-            <Chip key={f} rounded="md" active={filter === f} onPress={() => setFilter(f)}
-              label={`${f} (${f === 'All issues' ? issues.length : count(f)})`} />
-          ))}
-        </View>
-        <SearchBar value={search} onChangeText={setSearch} placeholder="Search holder or certificate" />
-
-        <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
-          <Text style={is.rowTitle}>Requests</Text>
-          <Text style={is.rowMeta}>{filtered.length} shown</Text>
-        </View>
-        {filtered.length === 0 ? <EmptyState>No matching issues. Try another search or status filter.</EmptyState> : (
+        <Card style={{ gap: 12 }}>
+          <Text style={is.cardTitle}>Issuer review queue</Text>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+            {(Object.keys(statusLabels) as StatusFilter[]).map(filter => (
+              <Button key={filter} small variant={status === filter ? 'primary' : 'outline'}
+                label={`${statusLabels[filter]} (${filter === 'ALL' ? counts.all : counts[filter]})`}
+                onPress={() => { setStatus(filter); setPage(1) }} />
+            ))}
+          </View>
+          <SearchBar value={search} onChangeText={value => { setSearch(value); setPage(1) }}
+            placeholder="Search holder, email, certificate or issue ID" />
+          <SelectField<IssueType | 'ALL'> label="Issue type" value={category} options={categoryOptions}
+            disabled={typesLoading || !!typeError} onChange={value => { setCategory(value); setPage(1) }} />
+        </Card>
+        {loading && !data ? <ActivityIndicator color={H.brand} /> : null}
+        {!loading && !error && issues.length === 0 ? <EmptyState>No matching issues. Try another search, category or status.</EmptyState> : null}
+        {issues.length > 0 ? (
           <View style={is.listCard}>
-            {filtered.map((issue, index) => (
-              <Pressable key={issue.id} onPress={() => setSelectedId(issue.id)} accessibilityRole="button"
-                style={({ pressed }) => [is.listRow, index === 0 && { borderTopWidth: 0 }, pressed && { backgroundColor: H.softBlue }]}>
-                <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 8 }}>
-                  <View style={{ flex: 1 }}>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                      <Text style={[is.rowTitle, { flexShrink: 1 }]} numberOfLines={1}>{issue.holder}</Text>
-                      {issue.priority === 'High' ? <Text style={s.priority}>Priority</Text> : null}
-                    </View>
-                    <Text style={is.rowSub}>{issue.category}</Text>
-                  </View>
-                  <StatusPill label={issue.status} tone={statusTone[issue.status]} />
-                </View>
-                <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 8 }}>
-                  <Text style={[is.rowMeta, { flexShrink: 1 }]}>{issue.certificateId}</Text>
-                  <Text style={is.rowMeta}>{issue.submittedAt}</Text>
-                </View>
-                <Text style={is.rowSub} numberOfLines={2}>{issue.description}</Text>
+            {issues.map((issue, index) => (
+              <Pressable key={issue.id} accessibilityRole="button"
+                style={({ pressed }) => [is.listRow, index === 0 && { borderTopWidth: 0 }, pressed && { backgroundColor: H.softBlue }]}
+                onPress={() => openIssue(issue.id)}>
+                <IssueRow issue={issue} issueTypes={issueTypes} />
               </Pressable>
             ))}
           </View>
-        )}
-        <Text style={[is.rowMeta, { textAlign: 'center' }]}>Review holder-submitted details and supporting documents before changing certificate records.</Text>
+        ) : null}
+        <Pagination page={data?.page ?? page} pageSize={PAGE_SIZE} total={data?.total ?? 0} noun="issues" onChange={setPage} />
       </HolderScreen>
 
-      <Dialog visible={!!selected} onClose={() => setSelectedId(null)} title={selected?.category ?? ''} subtitle={selected?.id}>
-        {selected ? <IssueDetails issue={selected} onStatusChange={status => setIssueStatus(selected.id, status)} onClose={() => setSelectedId(null)} /> : null}
-      </Dialog>
+      <IssueDetailDialog
+        issue={detail}
+        visible={selectedId !== null}
+        loading={detailLoading}
+        error={detailError}
+        actionError={actionError}
+        isUpdating={updating}
+        updatingStatus={updatingStatus}
+        note={note}
+        onNoteChange={setNote}
+        onClose={closeDetails}
+        onRetry={() => {
+          setDetailError('')
+          setDetailLoading(true)
+          setDetailRetry(value => value + 1)
+        }}
+        onStatusChange={statusValue => void updateStatus(statusValue)}
+        issueTypes={issueTypes}
+        onDownload={attachment => void downloadAttachment(attachment)}
+        downloadingAttachment={downloadingAttachment}
+        downloadError={downloadError}
+        certificateUri={certificateUri}
+        certificateLoading={certificateLoading}
+        certificateError={certificateError}
+        certificatePreviewError={certificatePreviewError}
+        onCertificatePreviewError={setCertificatePreviewError}
+        onLoadCertificate={() => void loadCertificate()}
+      />
     </View>
   )
 }
 
-function IssueDetails({ issue, onStatusChange, onClose }: { issue: CertificateIssue; onStatusChange: (status: IssueStatus) => void; onClose: () => void }) {
-  const router = useRouter()
-  const { certificates } = useIssuerStore()
-  const [note, showToast] = useState('')
-  const linked = certificates.find(c => c.certificateId === issue.certificateId)
-  const closed = issue.status === 'Resolved' || issue.status === 'Declined'
-
+function IssueRow({ issue, issueTypes }: { issue: IssuerIssue; issueTypes: IssueTypeOption[] }) {
+  const category = issueTypes.find(item => item.value === issue.issueType)?.label ?? issue.issueType
   return (
-    <View style={{ gap: 14 }}>
-      <StatusPill label={issue.status} tone={statusTone[issue.status]} />
-      <Card style={s.box}>
-        <Text style={s.boxLabel}>HOLDER</Text>
-        <Text style={is.rowTitle}>{issue.holder}</Text>
-        <Text style={is.rowSub} selectable>{issue.email}</Text>
-      </Card>
-      <Card style={s.box}>
-        <Text style={s.boxLabel}>SUBMITTED</Text>
-        <Text style={is.rowTitle}>{issue.submittedAt}</Text>
-        <Text style={is.rowSub}>Request reference: {issue.id}</Text>
-      </Card>
-      <View style={s.related}>
-        <Text style={s.boxLabel}>RELATED CERTIFICATE</Text>
-        <Text style={is.rowTitle}>{issue.credential}</Text>
-        <Text style={[is.mono, { color: H.brand }]}>{issue.certificateId}</Text>
-        <LinkButton
-          label="View certificate ↗"
-          underline={false}
-          onPress={() => {
-            if (!linked) return showToast('This certificate is not in your local records (demo data).')
-            onClose()
-            router.push({ pathname: '/(issuer)/certificate-details', params: { id: linked.certificateId } })
-          }}
-        />
+    <View style={{ gap: 6, alignItems: 'flex-start' }}>
+      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', width: '100%', gap: 8 }}>
+        <Text style={[is.rowTitle, { flex: 1 }]}>{issue.holderName}</Text>
+        <StatusPill label={statusLabels[issue.status]} tone={statusTones[issue.status]} />
       </View>
-      <View style={{ gap: 6 }}>
-        <Text style={is.rowTitle}>Holder’s description</Text>
-        <Text style={s.description}>{issue.description}</Text>
-      </View>
-      <View style={{ gap: 8 }}>
-        <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 8 }}>
-          <View style={{ flex: 1 }}>
-            <Text style={is.rowTitle}>Supporting proof</Text>
-            <Text style={is.rowMeta}>Documents provided by the certificate holder</Text>
-          </View>
-          <Text style={is.rowMeta}>{issue.attachments.length} {issue.attachments.length === 1 ? 'file' : 'files'}</Text>
-        </View>
-        {issue.attachments.map(a => (
-          <View key={a.name} style={s.attachment}>
-            <Ionicons name={a.type === 'Image' ? 'image-outline' : 'document-text-outline'} size={18} color={a.type === 'Image' ? '#7C3AED' : H.rose} />
-            <View style={{ flex: 1 }}>
-              <Text style={is.rowTitle} numberOfLines={1}>{a.name}</Text>
-              <Text style={is.rowMeta}>{a.type} · {a.size}</Text>
-            </View>
-            <Pressable onPress={() => showToast('Attachment preview is not connected in this UI demo.')} accessibilityLabel={`Download ${a.name}`} hitSlop={8}>
-              <Ionicons name="download-outline" size={18} color={H.muted2} />
-            </Pressable>
-          </View>
-        ))}
-      </View>
-      <View style={{ borderTopWidth: 1, borderTopColor: H.divider, paddingTop: 12, gap: 10 }}>
-        <Text style={is.rowTitle}>Review decision</Text>
-        {closed ? (
-          <View style={[s.closed, { backgroundColor: issue.status === 'Resolved' ? H.greenBg : H.divider }]}>
-            <Text style={{ flex: 1, fontWeight: '600', color: issue.status === 'Resolved' ? H.greenDark : H.muted }}>This request has been {issue.status.toLowerCase()}.</Text>
-            <LinkButton label="Reopen" onPress={() => onStatusChange('Under review')} />
-          </View>
-        ) : (
-          <>
-            <Text style={is.rowSub}>Check the supporting proof against the original record before updating this request.</Text>
-            <View style={is.actions}>
-              {issue.status === 'New' ? <Button small variant="outline" icon="time-outline" label="Start review" onPress={() => onStatusChange('Under review')} /> : null}
-              <Button small icon="checkmark" label="Resolve issue" onPress={() => onStatusChange('Resolved')} style={{ backgroundColor: '#059669', borderColor: '#059669' }} />
-              <Button small variant="dangerOutline" label="Decline request" onPress={() => onStatusChange('Declined')} />
-            </View>
-          </>
-        )}
-      </View>
-      {note ? <Banner tone="info">{note}</Banner> : null}
+      {issue.priority === 'HIGH' ? <StatusPill label="Priority" tone="red" /> : null}
+      <Text style={is.rowSub}>{category}</Text>
+      <Text style={is.rowMeta}>{issue.referenceNo} · {issue.certificateId}</Text>
+      <Text style={is.rowMeta}>{formatDate(issue.submittedAt)}</Text>
+      <Text style={is.rowSub} numberOfLines={2}>{issue.description}</Text>
     </View>
   )
 }
 
-const s = StyleSheet.create({
-  queue: { flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start', marginTop: 12, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 10, borderWidth: 1, borderColor: H.border, backgroundColor: '#FFFFFF' },
-  queueText: { fontSize: 13, fontWeight: '500', color: H.text2 },
-  priority: { fontSize: 10, fontWeight: '700', color: H.rose, backgroundColor: H.roseBg, paddingHorizontal: 7, paddingVertical: 2, borderRadius: 999, overflow: 'hidden' },
-  box: { padding: 14, gap: 3, backgroundColor: '#FAFBFD' },
-  boxLabel: { fontSize: 11, fontWeight: '700', letterSpacing: 0.8, color: H.muted3 },
-  related: { borderWidth: 1, borderColor: '#DCE7FF', backgroundColor: '#F7F9FF', borderRadius: 12, padding: 14, gap: 4 },
-  description: { fontSize: 14, color: H.text2, lineHeight: 21, borderWidth: 1, borderColor: H.divider, borderRadius: 12, padding: 12 },
-  attachment: { flexDirection: 'row', alignItems: 'center', gap: 10, borderWidth: 1, borderColor: H.border, borderRadius: 12, padding: 12 },
-  closed: { flexDirection: 'row', alignItems: 'center', gap: 8, borderRadius: 12, padding: 12 },
-})
+function IssueDetailDialog({
+  issue,
+  visible,
+  loading,
+  error,
+  actionError,
+  isUpdating,
+  updatingStatus,
+  note,
+  onNoteChange,
+  onClose,
+  onRetry,
+  onStatusChange,
+  issueTypes,
+  onDownload,
+  downloadingAttachment,
+  downloadError,
+  certificateUri,
+  certificateLoading,
+  certificateError,
+  certificatePreviewError,
+  onCertificatePreviewError,
+  onLoadCertificate,
+}: {
+  issue: IssuerIssueDetail | null
+  visible: boolean
+  loading: boolean
+  error: string
+  actionError: string
+  isUpdating: boolean
+  updatingStatus: IssueStatus | null
+  note: string
+  onNoteChange: (value: string) => void
+  onClose: () => void
+  onRetry: () => void
+  onStatusChange: (status: IssueStatus) => void
+  issueTypes: IssueTypeOption[]
+  onDownload: (attachment: IssueAttachment) => void
+  downloadingAttachment: number | null
+  downloadError: string
+  certificateUri: string | null
+  certificateLoading: boolean
+  certificateError: string
+  certificatePreviewError: string
+  onCertificatePreviewError: (message: string) => void
+  onLoadCertificate: () => void
+}) {
+  const closed = issue?.status === 'RESOLVED' || issue?.status === 'DECLINED'
+  const currentStatus = issue?.status
+  const options: IssueStatus[] = currentStatus === 'NEW'
+    ? ['UNDER_REVIEW', 'RESOLVED', 'DECLINED']
+    : currentStatus === 'UNDER_REVIEW'
+      ? ['RESOLVED', 'DECLINED']
+      : currentStatus === 'RESOLVED' || currentStatus === 'DECLINED'
+        ? ['UNDER_REVIEW']
+        : []
+  const category = issue ? issueTypes.find(item => item.value === issue.issueType)?.label ?? issue.issueType : ''
+  return (
+    <Dialog visible={visible} onClose={onClose} title={category} subtitle={issue?.referenceNo}>
+      {loading ? <ActivityIndicator color={H.brand} /> : null}
+      {error ? (
+        <View style={{ gap: 8 }}>
+          <Banner tone="error">{error}</Banner>
+          <Button small variant="outline" label="Retry issue details" onPress={onRetry} />
+        </View>
+      ) : null}
+      {actionError ? <Banner tone="error">{actionError}</Banner> : null}
+      {issue ? (
+        <>
+          <StatusPill label={statusLabels[issue.status]} tone={statusTones[issue.status]} />
+          {issue.priority === 'HIGH' ? <StatusPill label="Priority" tone="red" /> : null}
+          <View style={is.softBox}>
+            <Text style={is.rowMeta}>Holder</Text>
+            <Text style={is.rowTitle}>{issue.holderName}</Text>
+            <Text style={is.rowSub} selectable>{issue.email}</Text>
+          </View>
+          <View style={is.softBox}>
+            <Text style={is.rowMeta}>Submitted {formatDate(issue.submittedAt)}</Text>
+            <Text style={is.rowMeta}>Request reference: {issue.referenceNo}</Text>
+          </View>
+          <Card style={{ gap: 8 }}>
+            <Text style={is.cardTitle}>Related certificate</Text>
+            <Text style={is.rowTitle}>{issue.credential}</Text>
+            <Text style={is.mono}>{issue.certificateId}</Text>
+            {certificateLoading ? <ActivityIndicator color={H.brand} /> : certificateError ? (
+              <View style={{ gap: 8 }}>
+                <Banner tone="error">{certificateError}</Banner>
+                <Button small variant="outline" label="Retry certificate PDF" onPress={onLoadCertificate} />
+              </View>
+            ) : certificateUri ? (
+              <>
+                <View style={{ height: 300 }}>
+                  <PdfPreview uri={certificateUri} scale={1} onLoadComplete={() => undefined} onPageChanged={() => undefined} onError={onCertificatePreviewError} />
+                </View>
+                {certificatePreviewError ? <Banner tone="error">{certificatePreviewError}</Banner> : null}
+              </>
+            ) : <Button small variant="outline" icon="eye-outline" label="View certificate PDF" onPress={onLoadCertificate} />}
+          </Card>
+          <View style={{ gap: 6 }}>
+            <Text style={is.cardTitle}>Holder’s description</Text>
+            <Text style={[is.rowSub, { padding: 12, borderWidth: 1, borderColor: H.divider, borderRadius: 10 }]}>{issue.description}</Text>
+          </View>
+          <Card style={{ gap: 8 }}>
+            <Text style={is.cardTitle}>Supporting proof ({issue.attachments.length})</Text>
+            {issue.attachments.length === 0 ? <Text style={is.rowMeta}>No attachments were submitted.</Text> : issue.attachments.map(attachment => (
+              <View key={attachment.id} style={[is.softBox, { flexDirection: 'row', alignItems: 'center', gap: 10 }]}>
+                <View style={{ flex: 1 }}>
+                  <Text style={is.rowTitle} numberOfLines={1}>{attachment.fileName}</Text>
+                  <Text style={is.rowMeta}>{attachment.mimeType.startsWith('image/') ? 'Image' : 'PDF document'} · {formatFileSize(attachment.size)}</Text>
+                </View>
+                <Button small variant="outline" icon="download-outline"
+                  label={downloadingAttachment === attachment.id ? 'Sharing…' : 'Download'}
+                  loading={downloadingAttachment === attachment.id} disabled={downloadingAttachment !== null}
+                  onPress={() => onDownload(attachment)} />
+              </View>
+            ))}
+            {downloadError ? <Banner tone="error">{downloadError}</Banner> : null}
+          </Card>
+          <Card style={{ gap: 8 }}>
+            <Text style={is.cardTitle}>Activity</Text>
+            {issue.activity.length === 0 ? <Text style={is.rowMeta}>No activity recorded.</Text> : issue.activity.map((activity: IssueActivity) => (
+              <View key={activity.id} style={{ borderBottomWidth: 1, borderBottomColor: H.divider, paddingVertical: 6, gap: 3 }}>
+                <Text style={is.rowTitle}>{activity.label}</Text>
+                <Text style={is.rowMeta}>{activity.actorName} · {activity.actorRole} · {formatDate(activity.createdAt)}</Text>
+                {activity.note ? <Text style={is.rowSub}>{activity.note}</Text> : null}
+              </View>
+            ))}
+          </Card>
+          <Card style={{ gap: 10 }}>
+            <Text style={is.cardTitle}>Review decision</Text>
+            {closed ? <Text style={is.rowSub}>This request has been {statusLabels[issue.status].toLowerCase()}.</Text> : (
+              <Text style={is.rowSub}>Check the submitted details and supporting documents before updating this issue.</Text>
+            )}
+            <TextField label="Review note" optional multiline maxLength={500} value={note} onChangeText={onNoteChange}
+              placeholder="Add a note to the issue activity history." editable={!isUpdating} />
+            <View style={is.actions}>
+              {options.map(next => (
+                <Button key={next} small variant={next === 'DECLINED' ? 'dangerOutline' : 'outline'}
+                  label={next === 'UNDER_REVIEW' && closed ? 'Reopen' : next === 'UNDER_REVIEW' ? 'Start review' : next === 'RESOLVED' ? 'Resolve issue' : 'Decline request'}
+                  loading={updatingStatus === next} disabled={isUpdating} onPress={() => onStatusChange(next)} />
+              ))}
+            </View>
+          </Card>
+        </>
+      ) : null}
+    </Dialog>
+  )
+}

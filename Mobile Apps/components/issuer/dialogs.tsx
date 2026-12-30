@@ -5,10 +5,18 @@ import { H } from '@/constants/dashboardTheme'
 import { Dialog } from '@/components/dashboard/overlays'
 import { Banner, Button, TextField } from '@/components/dashboard/ui'
 import { DetailRow } from '@/components/issuer/ui'
-import { formatDate, type CertificateRecord } from '@/data/issuerMockData'
+import type { CertificateRecord } from '@/lib/api/certificates'
+
+function formatDate(value: string | null) {
+  if (!value) return '—'
+  const date = new Date(value)
+  return Number.isNaN(date.getTime())
+    ? value
+    : date.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
+}
 
 /** Website Certificates "Revoke certificate?" modal: a free-text reason of 10–1000 characters. */
-export function RevokeReasonDialog({ certificateId, onClose, onConfirm }: { certificateId: string | null; onClose: () => void; onConfirm: (reason: string) => void }) {
+export function RevokeReasonDialog({ certificateId, onClose, onConfirm }: { certificateId: string | null; onClose: () => void; onConfirm: (reason: string) => void | Promise<void> }) {
   const [reason, setReason] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -20,18 +28,22 @@ export function RevokeReasonDialog({ certificateId, onClose, onConfirm }: { cert
     onClose()
   }
 
-  const confirm = () => {
+  const confirm = async () => {
     if (reason.trim().length < 10) {
       setError('Enter at least 10 characters explaining the revocation.')
       return
     }
     setBusy(true)
-    setTimeout(() => {
-      setBusy(false)
-      onConfirm(reason.trim())
+    setError('')
+    try {
+      await onConfirm(reason.trim())
       setReason('')
       setError('')
-    }, 700)
+    } catch (confirmError) {
+      setError(confirmError instanceof Error ? confirmError.message : 'Certificate could not be revoked.')
+    } finally {
+      setBusy(false)
+    }
   }
 
   return (
@@ -81,7 +93,7 @@ export function AddRecipientDialog({ visible, title, subtitle, onClose, onAdd }:
   title: string
   subtitle?: string
   onClose: () => void
-  onAdd: (input: { recipientName: string; email: string | null; institutionReference: string | null }) => void
+  onAdd: (input: { recipientName: string; email: string | null; institutionReference: string | null }) => Promise<void>
 }) {
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
@@ -91,15 +103,20 @@ export function AddRecipientDialog({ visible, title, subtitle, onClose, onAdd }:
 
   const reset = () => { setName(''); setEmail(''); setReference(''); setError('') }
   const close = () => { if (!busy) { reset(); onClose() } }
-  const submit = () => {
+  const submit = async () => {
     if (!name.trim() || busy) return
     if (email.trim() && !EMAIL.test(email.trim())) return setError('Enter a valid email address.')
     setBusy(true)
-    setTimeout(() => {
-      onAdd({ recipientName: name.trim(), email: email.trim() || null, institutionReference: reference.trim() || null })
-      setBusy(false)
+    setError('')
+    try {
+      await onAdd({ recipientName: name.trim(), email: email.trim() || null, institutionReference: reference.trim() || null })
       reset()
-    }, 600)
+      onClose()
+    } catch (addError) {
+      setError(addError instanceof Error ? addError.message : 'Recipient could not be created.')
+    } finally {
+      setBusy(false)
+    }
   }
 
   return (
@@ -108,7 +125,7 @@ export function AddRecipientDialog({ visible, title, subtitle, onClose, onAdd }:
       <TextField label="Email" optional value={email} onChangeText={v => { setEmail(v); setError('') }} maxLength={320} placeholder="student@example.edu" keyboardType="email-address" autoCapitalize="none" />
       <TextField label="Institution reference" optional value={reference} onChangeText={setReference} maxLength={255} placeholder="e.g. STU-2026-041" />
       {error ? <Banner tone="error">{error}</Banner> : null}
-      <Button label={busy ? 'Adding…' : title} icon="add" loading={busy} disabled={!name.trim()} onPress={submit} />
+      <Button label={busy ? 'Adding…' : title} icon="add" loading={busy} disabled={!name.trim() || busy} onPress={() => void submit()} />
     </Dialog>
   )
 }

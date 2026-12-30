@@ -1,6 +1,7 @@
 import * as FileSystem from 'expo-file-system/legacy'
 import { apiBaseUrl } from '@/lib/auth/config'
 import { apiRequest } from '@/lib/auth/api'
+import { downloadAuthenticatedFile } from '@/lib/api/authenticatedFile'
 
 export type IssueStatus = 'NEW' | 'UNDER_REVIEW' | 'RESOLVED' | 'DECLINED'
 export type IssueType =
@@ -51,6 +52,41 @@ export interface IssueActivity {
   actorName: string
   actorRole: string
   createdAt: string
+}
+
+export interface IssuerIssue {
+  id: number
+  referenceNo: string
+  holderName: string
+  email: string
+  certificateId: string
+  credential: string
+  issueType: IssueType
+  description: string
+  submittedAt: string
+  status: IssueStatus
+  priority: 'HIGH' | 'NORMAL'
+}
+
+export interface IssuerIssueDetail extends IssuerIssue {
+  attachments: IssueAttachment[]
+  activity: IssueActivity[]
+}
+
+export interface IssuerIssueCounts {
+  all: number
+  NEW: number
+  UNDER_REVIEW: number
+  RESOLVED: number
+  DECLINED: number
+}
+
+export interface IssuerIssueList {
+  items: IssuerIssue[]
+  total: number
+  page: number
+  pageSize: number
+  counts: IssuerIssueCounts
 }
 
 export interface HolderIssueDetail extends Omit<HolderIssue, 'latestIssuerNote'> {
@@ -242,6 +278,71 @@ function parseIssueDetail(value: unknown): HolderIssueDetail {
   }
 }
 
+function parseIssuerIssue(value: unknown): IssuerIssue {
+  if (
+    !isRecord(value) ||
+    typeof value.id !== 'number' ||
+    !Number.isSafeInteger(value.id) ||
+    typeof value.referenceNo !== 'string' ||
+    typeof value.holderName !== 'string' ||
+    typeof value.email !== 'string' ||
+    typeof value.certificateId !== 'string' ||
+    typeof value.credential !== 'string' ||
+    !isIssueType(value.issueType) ||
+    typeof value.description !== 'string' ||
+    typeof value.submittedAt !== 'string' ||
+    !isIssueStatus(value.status) ||
+    (value.priority !== 'HIGH' && value.priority !== 'NORMAL')
+  ) {
+    throw new Error('The issues service returned an invalid issuer issue.')
+  }
+  return {
+    id: value.id,
+    referenceNo: value.referenceNo,
+    holderName: value.holderName,
+    email: value.email,
+    certificateId: value.certificateId,
+    credential: value.credential,
+    issueType: value.issueType,
+    description: value.description,
+    submittedAt: value.submittedAt,
+    status: value.status,
+    priority: value.priority,
+  }
+}
+
+function parseIssuerIssueDetail(value: unknown): IssuerIssueDetail {
+  const summary = parseIssuerIssue(value)
+  if (!isRecord(value) || !Array.isArray(value.attachments) || !Array.isArray(value.activity)) {
+    throw new Error('The issues service returned invalid issue details.')
+  }
+  return {
+    ...summary,
+    attachments: value.attachments.map(parseAttachment),
+    activity: value.activity.map(parseActivity),
+  }
+}
+
+function parseIssuerIssueCounts(value: unknown): IssuerIssueCounts {
+  if (
+    !isRecord(value) ||
+    typeof value.all !== 'number' ||
+    typeof value.NEW !== 'number' ||
+    typeof value.UNDER_REVIEW !== 'number' ||
+    typeof value.RESOLVED !== 'number' ||
+    typeof value.DECLINED !== 'number'
+  ) {
+    throw new Error('The issuer issue counts response is invalid.')
+  }
+  return {
+    all: value.all,
+    NEW: value.NEW,
+    UNDER_REVIEW: value.UNDER_REVIEW,
+    RESOLVED: value.RESOLVED,
+    DECLINED: value.DECLINED,
+  }
+}
+
 export async function getIssueTypeOptions(token: string): Promise<IssueTypeOption[]> {
   const types = dataOf(await apiRequest('/issues/types', token), 'issue types').types
   if (!Array.isArray(types)) throw new Error('The issue types response is invalid.')
@@ -333,4 +434,77 @@ export async function downloadIssueAttachment(
   }
 
   return fileUri
+}
+
+export async function getIssuerIssueTypeOptions(token: string): Promise<IssueTypeOption[]> {
+  return getIssueTypeOptions(token)
+}
+
+export async function listIssuerIssues(
+  token: string,
+  filters: {
+    status: IssueStatus | 'ALL'
+    category: IssueType | 'ALL'
+    search: string
+    page: number
+    pageSize: number
+  },
+): Promise<IssuerIssueList> {
+  const query = new URLSearchParams({
+    page: String(filters.page),
+    pageSize: String(filters.pageSize),
+  })
+  if (filters.status !== 'ALL') query.set('status', filters.status)
+  if (filters.category !== 'ALL') query.set('category', filters.category)
+  if (filters.search.trim()) query.set('search', filters.search.trim())
+  const data = dataOf(await apiRequest(`/issuer/issues?${query.toString()}`, token), 'issues')
+  if (
+    !Array.isArray(data.items) ||
+    typeof data.total !== 'number' ||
+    typeof data.page !== 'number' ||
+    typeof data.pageSize !== 'number'
+  ) {
+    throw new Error('The issuer issue list response is invalid.')
+  }
+  return {
+    items: data.items.map(parseIssuerIssue),
+    total: data.total,
+    page: data.page,
+    pageSize: data.pageSize,
+    counts: parseIssuerIssueCounts(data.counts),
+  }
+}
+
+export async function getIssuerIssue(token: string, issueId: number): Promise<IssuerIssueDetail> {
+  const data = dataOf(await apiRequest(`/issuer/issues/${issueId}`, token), 'issues')
+  return parseIssuerIssueDetail(data.issue)
+}
+
+export async function updateIssuerIssueStatus(
+  token: string,
+  issueId: number,
+  status: IssueStatus,
+  note?: string,
+): Promise<IssuerIssueDetail> {
+  const data = dataOf(await apiRequest(`/issuer/issues/${issueId}/status`, token, {
+    method: 'PATCH',
+    body: JSON.stringify({ status, ...(note?.trim() ? { note: note.trim() } : {}) }),
+  }), 'issues')
+  return parseIssuerIssueDetail(data.issue)
+}
+
+export async function downloadIssuerIssueAttachment(
+  token: string,
+  issueId: number,
+  attachment: IssueAttachment,
+): Promise<string> {
+  const extension = MIME_EXTENSIONS[attachment.mimeType]
+  if (!extension) throw new Error('This attachment type cannot be opened in the app.')
+  if (!FileSystem.cacheDirectory) throw new Error('Temporary file storage is unavailable on this device.')
+  return downloadAuthenticatedFile(
+    `${apiBaseUrl}/issues/${issueId}/attachments/${attachment.id}`,
+    token,
+    `${FileSystem.cacheDirectory}issuer-issue-${issueId}-attachment-${attachment.id}.${extension}`,
+    attachment.mimeType,
+  )
 }

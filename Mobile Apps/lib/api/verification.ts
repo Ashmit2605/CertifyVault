@@ -23,6 +23,7 @@ export interface VerificationReportSummary {
   verifierNote: string | null
   sentTo: VerificationRecipient
   sentToHolderAt: string | null
+  sentToIssuerAt: string | null
   issuerStatus: IssuerAlertStatus
   isSaved: boolean
   createdAt: string
@@ -157,6 +158,7 @@ function parseSummary(value: unknown): VerificationReportSummary {
     !nullableString(value.verifierNote) ||
     !isOneOf(value.sentTo, recipients) ||
     !nullableString(value.sentToHolderAt) ||
+    !nullableString(value.sentToIssuerAt) ||
     !isOneOf(value.issuerStatus, issuerStatuses) ||
     typeof value.isSaved !== 'boolean' ||
     typeof value.createdAt !== 'string' ||
@@ -181,6 +183,7 @@ function parseSummary(value: unknown): VerificationReportSummary {
     verifierNote: value.verifierNote,
     sentTo: value.sentTo,
     sentToHolderAt: value.sentToHolderAt,
+    sentToIssuerAt: value.sentToIssuerAt,
     issuerStatus: value.issuerStatus,
     isSaved: value.isSaved,
     createdAt: value.createdAt,
@@ -225,6 +228,30 @@ export async function getVerificationReportDetail(
     verifierEmail: data.report.verifierEmail,
     reportJson: data.report.reportJson,
   }
+}
+
+export async function listIssuerVerifierAlerts(token: string): Promise<VerificationReportSummary[]> {
+  const data = getData(await apiRequest('/issuer/verifier-alerts', token))
+  if (!Array.isArray(data.alerts)) {
+    throw new Error('The verification service returned an invalid issuer alert list.')
+  }
+  return data.alerts.map(parseSummary)
+}
+
+export async function updateIssuerVerifierAlertStatus(
+  token: string,
+  reportId: number,
+  issuerStatus: IssuerAlertStatus,
+): Promise<VerificationReportSummary> {
+  if (!Number.isSafeInteger(reportId) || reportId < 1 || !issuerStatuses.includes(issuerStatus)) {
+    throw new Error('The verifier alert update is invalid.')
+  }
+  const data = getData(await apiRequest(`/issuer/verifier-alerts/${reportId}/status`, token, {
+    method: 'PATCH',
+    body: JSON.stringify({ issuerStatus }),
+  }))
+  if (!isRecord(data.report)) throw new Error('The verification service returned an invalid alert update.')
+  return parseSummary(data.report)
 }
 
 export async function verifyByReference(token: string, reference: string): Promise<ReferenceVerificationReport> {

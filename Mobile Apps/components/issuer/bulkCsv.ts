@@ -1,12 +1,12 @@
 /**
- * CSV parsing and row validation for bulk issuance, ported from the
- * website's IssueCertificate (`parseCsv`, `parseBulkRows`). Pure functions,
- * so the same rules apply once rows are sent to the real bulk-import API.
+ * CSV/XLSX parsing and row validation for bulk issuance, matching the
+ * website's IssueCertificate (`parseCsv`, `parseBulkRows`, `parseBulkExcel`).
  */
-import type { CertificateTemplate, TemplateField } from '@/data/issuerMockData'
+import * as XLSX from 'xlsx'
+import type { CertificateTemplate } from '@/lib/api/templates'
 
 export const MAX_BULK_DOCUMENTS = 500
-export const MAX_BULK_FILE_BYTES = 1024 * 1024
+export const MAX_BULK_FILE_BYTES = 1_000_000
 
 export type BulkInput = {
   studentName: string
@@ -20,6 +20,7 @@ export type BulkInput = {
   recipientEmail: string | null
   institutionReference: string | null
   templateId?: number
+  templateVersionId?: number
   templateValues?: Record<string, string>
 }
 
@@ -30,15 +31,37 @@ export type BulkRow = {
   error: string | null
   certificateNumber?: string
   resultCertificateId?: string
-  resultStatus?: 'created' | 'failed'
+  resultStatus?: string
   resultError?: string
 }
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/
 
 /** Fields an issuer fills during issuance (dynamic, not system QR). */
-export function getDynamicTemplateFields(template?: CertificateTemplate): TemplateField[] {
-  return (template?.fields ?? []).filter(f => !f.readOnly && f.type !== 'qrcode')
+export interface DynamicTemplateField {
+  name: string
+  type: string
+  required: boolean
+  readOnly: boolean
+}
+
+export function getDynamicTemplateFields(template?: CertificateTemplate): DynamicTemplateField[] {
+  const fields = template?.version?.schemaJson.fields
+  if (!Array.isArray(fields)) return []
+  return fields.filter((field): field is DynamicTemplateField =>
+    typeof field === 'object' &&
+    field !== null &&
+    'name' in field &&
+    typeof field.name === 'string' &&
+    'type' in field &&
+    typeof field.type === 'string' &&
+    'required' in field &&
+    typeof field.required === 'boolean' &&
+    'readOnly' in field &&
+    typeof field.readOnly === 'boolean' &&
+    !field.readOnly &&
+    field.type !== 'qrcode',
+  )
 }
 
 export function parseCsv(text: string): string[][] {
@@ -108,13 +131,16 @@ export function parseBulkRows(rows: string[][], template?: CertificateTemplate):
       ...(template
         ? {
             templateId: template.id,
+            templateVersionId: template.version?.id,
             templateValues: Object.fromEntries(dynamicIndexes.filter(d => d.index >= 0).map(d => [d.name, cells[d.index]?.trim() ?? ''])),
           }
         : {}),
     }
     const errors: string[] = []
+    if (template && !template.version?.id) errors.push('The selected template has no saved version.')
     for (const d of dynamicIndexes) {
-      if (d.index < 0 || !cells[d.index]?.trim()) errors.push(`Template field "${d.name}" is required.`)
+      const field = dynamicFields.find(item => item.name === d.name)
+      if (field?.required && (d.index < 0 || !cells[d.index]?.trim())) errors.push(`Template field "${d.name}" is required.`)
     }
     if (!input.studentName) errors.push('Student name is required.')
     if (!template && !input.title) errors.push('Title is required.')
@@ -141,6 +167,28 @@ export function parseBulkRows(rows: string[][], template?: CertificateTemplate):
     row.certificateNumber && (counts.get(row.certificateNumber.toLocaleLowerCase()) ?? 0) > 1
       ? { ...row, input: null, error: [row.error, 'Certificate number is duplicated in this file.'].filter(Boolean).join(' ') }
       : row)
+}
+
+function excelCellToString(value: unknown): string {
+  if (value instanceof Date && !Number.isNaN(value.getTime())) {
+    const year = value.getFullYear()
+    const month = String(value.getMonth() + 1).padStart(2, '0')
+    const day = String(value.getDate()).padStart(2, '0')
+    return `${year}-${month}-${day}`
+  }
+  return value == null ? '' : String(value).trim()
+}
+
+export function parseBulkWorkbook(bytes: Uint8Array, template?: CertificateTemplate): BulkRow[] {
+  const workbook = XLSX.read(bytes, { type: 'array', cellDates: true })
+  const firstSheetName = workbook.SheetNames[0]
+  if (!firstSheetName) throw new Error('The Excel workbook does not contain a worksheet.')
+  const worksheet = workbook.Sheets[firstSheetName]
+  if (!worksheet) throw new Error('The Excel workbook does not contain a worksheet.')
+  const rows = XLSX.utils.sheet_to_json<unknown[]>(worksheet, { header: 1, defval: '' })
+    .filter(row => row.some(value => value != null && String(value).trim()))
+    .map(row => row.map(excelCellToString))
+  return parseBulkRows(rows, template)
 }
 
 /** The "Download CSV template" file: headers plus one example row. */
