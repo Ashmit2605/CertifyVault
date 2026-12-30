@@ -196,36 +196,27 @@ function FlagIcon({ kind }: { kind: FlagKind }) {
   return <FileWarning size={12} className="shrink-0 text-amber-500" />;
 }
 
-/* ── summary card ── */
-function SummaryCard({ label, value, icon: Icon, tone, active, onClick }: {
+/* ── summary card (non-interactive) ── */
+function SummaryCard({ label, value, icon: Icon, tone }: {
   label: string; value: number | string; icon: typeof ShieldAlert;
   tone: "rose" | "amber" | "emerald" | "blue";
-  active?: boolean; onClick?: () => void;
 }) {
   const iconCls = {
-    rose: "bg-rose-50 text-rose-500",
-    amber: "bg-amber-50 text-amber-600",
-    emerald: "bg-emerald-50 text-emerald-600",
-    blue: "bg-[#EAF1FF] text-brand",
+    rose: "bg-rose-50 text-rose-600 ring-1 ring-rose-100",
+    amber: "bg-amber-50 text-amber-600 ring-1 ring-amber-100",
+    emerald: "bg-emerald-50 text-emerald-600 ring-1 ring-emerald-100",
+    blue: "bg-[#EAF1FF] text-brand ring-1 ring-blue-100",
   }[tone];
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      className={`flex items-center justify-between rounded-2xl border p-4 shadow-sm transition-all sm:p-5 w-full text-left ${
-        active
-          ? "border-brand bg-[#EAF1FF] shadow-[0_0_0_2px_#0050F5]"
-          : "border-slate-100 bg-white hover:border-slate-200 hover:shadow-md"
-      }`}
-    >
-      <div>
-        <p className="text-xs font-semibold text-slate-500">{label}</p>
-        <p className="mt-1 text-2xl font-extrabold tracking-tight text-navy">{value}</p>
+    <div className="flex w-full items-center justify-between rounded-2xl border border-slate-100 bg-white p-4 shadow-sm sm:p-5">
+      <div className="min-w-0">
+        <p className="truncate text-xs font-semibold text-slate-500">{label}</p>
+        <p className="mt-1 text-2xl font-extrabold tabular-nums tracking-tight text-navy">{value}</p>
       </div>
-      <span className={`flex h-10 w-10 items-center justify-center rounded-xl ${iconCls}`}>
-        <Icon size={19} />
+      <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${iconCls}`}>
+        <Icon size={18} />
       </span>
-    </button>
+    </div>
   );
 }
 
@@ -316,27 +307,27 @@ function AlertDetail({ alert, onClose, onPrev, onNext, hasPrev, hasNext }: {
   ];
 
   return (
-    <article className="flex flex-col min-w-0 h-full">
+    <article className="flex min-h-0 flex-1 flex-col overflow-hidden min-w-0">
       {/* header */}
-      <div className="border-b border-slate-100 bg-white px-5 py-4 sm:px-6 shrink-0">
+      <div className="shrink-0 border-b border-slate-100 bg-white px-5 py-4 sm:px-6">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
             <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Alert detail</p>
-            <h2 className="mt-0.5 text-base font-extrabold text-navy truncate">{alert.studentName}</h2>
-            <p className="mt-0.5 text-xs text-slate-500 truncate">{alert.title} · {alert.course}</p>
+            <h2 className="mt-0.5 truncate text-base font-extrabold text-navy">{alert.studentName}</h2>
+            <p className="mt-0.5 truncate text-xs text-slate-500">{alert.title} · {alert.course}</p>
           </div>
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex shrink-0 items-center gap-2">
             <span className={`rounded-full border px-3 py-1 text-xs font-bold ${statusCls}`}>
               {alert.status}
             </span>
             <div className="flex items-center gap-1">
               <button type="button" onClick={onPrev} disabled={!hasPrev}
-                className="flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 text-slate-400 hover:bg-slate-50 disabled:opacity-30 disabled:cursor-not-allowed"
+                className="flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 text-slate-400 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-30"
                 aria-label="Previous alert">
                 <ChevronLeft size={14} />
               </button>
               <button type="button" onClick={onNext} disabled={!hasNext}
-                className="flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 text-slate-400 hover:bg-slate-50 disabled:opacity-30 disabled:cursor-not-allowed"
+                className="flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 text-slate-400 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-30"
                 aria-label="Next alert">
                 <ChevronRight size={14} />
               </button>
@@ -351,12 +342,12 @@ function AlertDetail({ alert, onClose, onPrev, onNext, hasPrev, hasNext }: {
       </div>
 
       {/* scrollable body */}
-      <div className="overflow-y-auto flex-1 p-5 sm:p-6 space-y-4">
+      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-5 sm:p-6">
         {/* risk meter */}
-        <div className="rounded-xl border border-slate-100 bg-slate-50/60 p-4">
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-xs font-bold text-slate-500 uppercase tracking-wider">Risk Score</span>
-            <span className={`text-xl font-extrabold ${riskText(alert.riskLevel)}`}>
+        <div className="shrink-0 rounded-xl border border-slate-100 bg-slate-50/60 p-4">
+          <div className="mb-2 flex items-center justify-between">
+            <span className="text-xs font-bold uppercase tracking-wider text-slate-500">Risk Score</span>
+            <span className={`text-xl font-extrabold tabular-nums ${riskText(alert.riskLevel)}`}>
               {alert.risk}<span className="text-sm font-semibold text-slate-400">/100</span>
             </span>
           </div>
@@ -370,47 +361,47 @@ function AlertDetail({ alert, onClose, onPrev, onNext, hasPrev, hasNext }: {
         </div>
 
         {/* cert info */}
-        <div className="rounded-xl border border-[#DCE7FF] bg-[#F7F9FF] p-4">
+        <div className="shrink-0 rounded-xl border border-[#DCE7FF] bg-[#F7F9FF] p-4">
           <div className="flex flex-wrap items-start justify-between gap-2">
-            <div>
+            <div className="min-w-0">
               <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Certificate</p>
-              <p className="mt-0.5 font-mono text-sm font-bold text-brand">{alert.certificateId}</p>
+              <p className="mt-0.5 break-all font-mono text-sm font-bold text-brand">{alert.certificateId}</p>
               <p className="mt-0.5 text-xs text-slate-500">Issued {fmtDate(alert.issuedAt)}</p>
               {alert.blockchainNetwork && <p className="mt-0.5 text-xs text-slate-500">Network: {alert.blockchainNetwork}</p>}
               {alert.blockchainBlockNumber && <p className="mt-0.5 text-xs text-slate-500">Block: #{alert.blockchainBlockNumber}</p>}
             </div>
             <Link to="/issuerdashboard/certificates"
-              className="inline-flex items-center gap-1 text-xs font-bold text-brand hover:underline">
+              className="inline-flex shrink-0 items-center gap-1 text-xs font-bold text-brand hover:underline">
               View <ArrowUpRight size={12} />
             </Link>
           </div>
         </div>
 
         {/* integrity checks + flags */}
-        <div className="rounded-xl border border-slate-100 bg-white overflow-hidden">
-          <div className="flex items-center gap-1.5 px-3 py-2 border-b border-slate-100 bg-slate-50/70">
-            <Activity size={12} className="text-slate-400" />
-            <span className="text-[10px] font-bold text-navy uppercase tracking-wider">Integrity checks</span>
-            <span className={`ml-auto text-[10px] font-bold px-1.5 py-0.5 rounded-full ${
+        <div className="shrink-0 overflow-hidden rounded-xl border border-slate-100 bg-white">
+          <div className="flex items-center gap-1.5 border-b border-slate-100 bg-slate-50/70 px-3.5 py-2.5">
+            <Activity size={13} className="text-slate-400" />
+            <span className="text-[11px] font-bold uppercase tracking-wider text-navy">Integrity checks</span>
+            <span className={`ml-auto rounded-full px-2 py-0.5 text-[10px] font-bold ${
               integrityChecks.every(c => c.pass) ? "bg-emerald-50 text-emerald-600" : "bg-rose-50 text-rose-500"
             }`}>
               {integrityChecks.filter(c => c.pass).length}/{integrityChecks.length} passed
             </span>
           </div>
-          <div className="grid grid-cols-2 divide-x divide-y divide-slate-100">
+          <div className="grid grid-cols-1 divide-y divide-slate-100 sm:grid-cols-2 sm:divide-x">
             {integrityChecks.map((c) => (
-              <div key={c.label} className="flex items-start gap-2 px-3 py-2">
-                <span className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full ${
+              <div key={c.label} className="flex items-start gap-2.5 px-3.5 py-2.5">
+                <span className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full ${
                   c.pass ? "bg-emerald-50" : "bg-rose-50"
                 }`}>
                   {c.pass
-                    ? <ShieldCheck size={9} className="text-emerald-600" />
-                    : <ShieldAlert size={9} className="text-rose-500" />}
+                    ? <ShieldCheck size={11} className="text-emerald-600" />
+                    : <ShieldAlert size={11} className="text-rose-500" />}
                 </span>
                 <div className="min-w-0">
-                  <p className="text-[10px] font-semibold text-slate-500 leading-tight">{c.label}</p>
-                  <p className={`text-[11px] font-medium truncate ${
-                    c.pass ? "text-emerald-600" : "text-rose-500"
+                  <p className="text-[11px] font-semibold leading-tight text-slate-500">{c.label}</p>
+                  <p className={`mt-0.5 truncate text-xs font-medium ${
+                    c.pass ? "text-emerald-600" : "text-rose-600"
                   }`}>{c.detail}</p>
                 </div>
               </div>
@@ -419,16 +410,16 @@ function AlertDetail({ alert, onClose, onPrev, onNext, hasPrev, hasNext }: {
 
           {alert.flags.length > 0 && (
             <>
-              <div className="flex items-center gap-1.5 px-3 py-2 border-t border-slate-100 bg-slate-50/70">
-                <AlertTriangle size={12} className="text-slate-400" />
-                <span className="text-[10px] font-bold text-navy uppercase tracking-wider">Detected flags</span>
-                <span className="ml-auto text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-rose-50 text-rose-500">
+              <div className="flex items-center gap-1.5 border-t border-slate-100 bg-slate-50/70 px-3.5 py-2.5">
+                <AlertTriangle size={13} className="text-slate-400" />
+                <span className="text-[11px] font-bold uppercase tracking-wider text-navy">Detected flags</span>
+                <span className="ml-auto rounded-full bg-rose-50 px-2 py-0.5 text-[10px] font-bold text-rose-500">
                   {alert.flags.length}
                 </span>
               </div>
-              <div className="flex flex-wrap gap-1.5 px-3 py-2.5">
+              <div className="flex flex-wrap gap-1.5 px-3.5 py-3">
                 {alert.flags.map((f, i) => (
-                  <span key={i} className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold ${
+                  <span key={i} className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold ${
                     f.kind === "blockchain" || f.kind === "revoked"
                       ? "bg-rose-50 text-rose-600"
                       : "bg-amber-50 text-amber-700"
@@ -442,49 +433,94 @@ function AlertDetail({ alert, onClose, onPrev, onNext, hasPrev, hasNext }: {
           )}
         </div>
 
-        {/* timeline — horizontal stepper */}
-        <div className="rounded-xl border border-slate-100 bg-white overflow-hidden">
-          <div className="flex items-center gap-1.5 px-3 py-2 border-b border-slate-100 bg-slate-50/70">
-            <Clock3 size={12} className="text-slate-400" />
-            <span className="text-[10px] font-bold text-navy uppercase tracking-wider">Timeline</span>
+        {/* timeline — responsive stepper (horizontal on sm+, vertical on mobile) */}
+        <div className="shrink-0 overflow-hidden rounded-xl border border-slate-100 bg-white">
+          <div className="flex items-center gap-1.5 border-b border-slate-100 bg-slate-50/70 px-3.5 py-2.5">
+            <Clock3 size={13} className="text-slate-400" />
+            <span className="text-[11px] font-bold uppercase tracking-wider text-navy">Timeline</span>
           </div>
-          <div className="px-3 py-3">
-            <div className="flex items-start">
-              {timeline.map((step, idx) => (
-                <div key={step.label} className="flex flex-1 flex-col items-center relative">
-                  {idx < timeline.length - 1 && (
-                    <div className={`absolute top-[9px] left-1/2 w-full h-0.5 ${
-                      step.done ? "bg-brand" : "bg-slate-100"
-                    }`} />
-                  )}
-                  <span className={`relative z-10 flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full border-2 ${
-                    step.done ? "border-brand bg-brand" : "border-slate-200 bg-white"
-                  }`}>
-                    {step.done
-                      ? <CheckCircle2 size={9} className="text-white" />
-                      : <XCircle size={9} className="text-slate-300" />}
-                  </span>
-                  <p className={`mt-1.5 text-center text-[9px] font-semibold leading-tight px-0.5 ${
-                    step.done ? "text-navy" : "text-slate-400"
-                  }`}>{step.label}</p>
-                  <p className="text-center text-[9px] text-slate-400 capitalize leading-tight px-0.5">{step.detail}</p>
-                </div>
-              ))}
+          <div className="px-4 py-4">
+            {/* Desktop / tablet horizontal stepper */}
+            <div className="hidden overflow-x-auto sm:block">
+              <div className="flex min-w-[500px] items-start">
+                {timeline.map((step, idx) => (
+                  <div key={step.label} className="relative flex flex-1 flex-col items-center px-1.5">
+                    {idx < timeline.length - 1 && (
+                      <div
+                        aria-hidden="true"
+                        className={`absolute left-1/2 top-3 h-0.5 w-full ${
+                          step.done ? "bg-brand" : "bg-slate-200"
+                        }`}
+                      />
+                    )}
+                    <span
+                      className={`relative z-10 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-2 ${
+                        step.done ? "border-brand bg-brand" : "border-slate-200 bg-white"
+                      }`}
+                    >
+                      {step.done
+                        ? <CheckCircle2 size={12} className="text-white" />
+                        : <XCircle size={12} className="text-slate-300" />}
+                    </span>
+                    <p className={`mt-2 text-center text-[11px] font-semibold leading-snug ${
+                      step.done ? "text-navy" : "text-slate-400"
+                    }`}>
+                      {step.label}
+                    </p>
+                    <p className="mt-0.5 text-center text-[11px] capitalize leading-snug text-slate-500">
+                      {step.detail}
+                    </p>
+                  </div>
+                ))}
+              </div>
             </div>
+
+            {/* Mobile vertical timeline */}
+            <ol className="space-y-3 sm:hidden">
+              {timeline.map((step, idx) => (
+                <li key={step.label} className="relative flex items-start gap-3">
+                  {idx < timeline.length - 1 && (
+                    <span
+                      aria-hidden="true"
+                      className={`absolute left-[11px] top-6 h-[calc(100%-6px)] w-0.5 ${
+                        step.done ? "bg-brand" : "bg-slate-200"
+                      }`}
+                    />
+                  )}
+                  <span
+                    className={`relative z-10 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-2 ${
+                      step.done ? "border-brand bg-brand" : "border-slate-200 bg-white"
+                    }`}
+                  >
+                    {step.done
+                      ? <CheckCircle2 size={12} className="text-white" />
+                      : <XCircle size={12} className="text-slate-300" />}
+                  </span>
+                  <div className="min-w-0 pt-0.5">
+                    <p className={`text-xs font-semibold leading-snug ${
+                      step.done ? "text-navy" : "text-slate-400"
+                    }`}>
+                      {step.label}
+                    </p>
+                    <p className="text-xs capitalize text-slate-500">{step.detail}</p>
+                  </div>
+                </li>
+              ))}
+            </ol>
           </div>
         </div>
+      </div>
 
-        {/* actions */}
-        <div className="border-t border-slate-100 pt-4 flex flex-wrap gap-2">
-          <Link to="/issuerdashboard/revocations"
-            className="inline-flex items-center gap-2 rounded-xl bg-brand px-4 py-2.5 text-sm font-bold text-white shadow-sm transition hover:bg-brand/90">
-            <ExternalLink size={14} /> Manage in Revocations
-          </Link>
-          <Link to="/issuerdashboard/certificates"
-            className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-navy transition hover:bg-slate-50">
-            <ArrowUpRight size={14} /> View Certificate
-          </Link>
-        </div>
+      {/* sticky footer actions */}
+      <div className="flex shrink-0 flex-wrap gap-2 border-t border-slate-100 bg-slate-50/50 px-5 py-3.5 sm:px-6">
+        <Link to="/issuerdashboard/revocations"
+          className="inline-flex items-center gap-2 rounded-xl bg-brand px-4 py-2 text-sm font-bold text-white shadow-sm transition hover:bg-brand/90">
+          <ExternalLink size={14} /> Manage in Revocations
+        </Link>
+        <Link to="/issuerdashboard/certificates"
+          className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-navy transition hover:bg-slate-50">
+          <ArrowUpRight size={14} /> View Certificate
+        </Link>
       </div>
     </article>
   );
@@ -806,18 +842,13 @@ export default function FraudAlerts() {
   return (
     <div className="font-figtree space-y-4">
 
-      {/* summary cards */}
+      {/* summary cards (static, non-clickable) */}
       <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5" aria-label="Alert summary">
-        <SummaryCard label="Total flagged" value={loading ? "—" : counts.total} icon={Activity} tone="blue"
-          active={tab === "All"} onClick={() => handleTabClick("All")} />
-        <SummaryCard label="High risk" value={loading ? "—" : counts.high} icon={ShieldAlert} tone="rose"
-          active={tab === "High Risk"} onClick={() => handleTabClick("High Risk")} />
-        <SummaryCard label="Medium risk" value={loading ? "—" : counts.medium} icon={AlertTriangle} tone="amber"
-          active={tab === "Medium Risk"} onClick={() => handleTabClick("Medium Risk")} />
-        <SummaryCard label="Low risk" value={loading ? "—" : counts.low} icon={ShieldCheck} tone="emerald"
-          active={tab === "Low Risk"} onClick={() => handleTabClick("Low Risk")} />
-        <SummaryCard label="Resolved" value={loading ? "—" : counts.resolved} icon={CheckCircle2} tone="blue"
-          active={tab === "Resolved"} onClick={() => handleTabClick("Resolved")} />
+        <SummaryCard label="Total flagged" value={loading ? "—" : counts.total} icon={Activity} tone="blue" />
+        <SummaryCard label="High risk" value={loading ? "—" : counts.high} icon={ShieldAlert} tone="rose" />
+        <SummaryCard label="Medium risk" value={loading ? "—" : counts.medium} icon={AlertTriangle} tone="amber" />
+        <SummaryCard label="Low risk" value={loading ? "—" : counts.low} icon={ShieldCheck} tone="emerald" />
+        <SummaryCard label="Resolved" value={loading ? "—" : counts.resolved} icon={CheckCircle2} tone="blue" />
       </section>
 
       {error && (
