@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto";
 import { and, asc, desc, eq, inArray, lt, or, sql } from "drizzle-orm";
 import { PDFDocument } from "pdf-lib";
-import PDFDocumentKit from "pdfkit";
 import { db, pool } from "../db/index.js";
 import {
   bulkVerificationItems,
@@ -59,12 +58,6 @@ function extractedValue(extracted: Record<string, unknown> | null | undefined, k
 function sanitizeErrorMessage(error: unknown): string {
   const message = error instanceof Error ? error.message : "Bulk verification failed.";
   return message.replace(/https?:\/\/[^\s"'<>]+/gi, "[redacted-url]").slice(0, 1000);
-}
-
-function csvSafe(value: unknown): string {
-  let text = String(value ?? "");
-  if (/^[=+@\-]/.test(text)) text = `'${text}`;
-  return `"${text.split('"').join('""')}"`;
 }
 
 export function getBulkVerificationKey(hash: string): string {
@@ -465,52 +458,4 @@ export async function retryBulkVerificationJob(clerkUserId: string, jobId: numbe
     updatedAt: new Date(),
   }).where(eq(bulkVerificationJobs.id, jobId));
   return getBulkVerificationJobForClerk(clerkUserId, jobId);
-}
-
-export async function getBulkVerificationCsv(clerkUserId: string, jobId: number) {
-  const data = await getBulkVerificationJobForClerk(clerkUserId, jobId);
-  const header = [
-    "Job ID", "Page number", "Certificate holder", "Certificate number", "Issuer",
-    "OCR confidence", "OCR status", "Database matching result", "Blockchain result",
-    "Final verification status", "Reason", "Processing timestamp",
-  ];
-  const rows = data.items.map((item) => [
-    jobId, item.pageNumber, item.holderName ?? "", item.certificateNumber ?? "",
-    item.issuerName ?? "", item.ocrConfidence ?? "", item.ocrStatus,
-    item.databaseResult ?? "", item.blockchainResult ?? "", item.finalStatus ?? "PENDING",
-    item.reason ?? item.error ?? "", item.processedAt?.toISOString() ?? "",
-  ]);
-  return [header, ...rows].map((row) => row.map(csvSafe).join(",")).join("\r\n");
-}
-
-export async function getBulkVerificationPdfReport(clerkUserId: string, jobId: number) {
-  const data = await getBulkVerificationJobForClerk(clerkUserId, jobId);
-  const doc = new PDFDocumentKit({ margin: 50 });
-  const chunks: Buffer[] = [];
-  doc.on("data", (chunk: Buffer) => chunks.push(chunk));
-  const finished = new Promise<Buffer>((resolve, reject) => {
-    doc.on("end", () => resolve(Buffer.concat(chunks)));
-    doc.on("error", reject);
-  });
-  doc.fontSize(18).fillColor("#0B1F4D").text("CertifyVault Bulk Certificate Verification Report");
-  doc.moveDown(0.5).fontSize(10).fillColor("#334155");
-  doc.text(`Job ID: ${data.job.id}`);
-  doc.text(`Original filename: ${data.job.originalFilename}`);
-  doc.text(`Uploaded: ${data.job.createdAt.toISOString()}`);
-  doc.text(`Completed: ${data.job.completedAt?.toISOString() ?? "Pending"}`);
-  doc.text(`Pages: ${data.job.totalCount} · Status: ${data.job.status}`);
-  doc.moveDown();
-  doc.text(`Verified: ${data.job.verifiedCount}  Invalid: ${data.job.invalidCount}  Inconclusive: ${data.job.inconclusiveCount}`);
-  doc.text(`Manual review: ${data.job.manualReviewCount}  Not found: ${data.job.notFoundCount}  Revoked: ${data.job.revokedCount}  Expired: ${data.job.expiredCount}`);
-  doc.moveDown();
-  for (const item of data.items) {
-    doc.moveDown(0.25).fontSize(11).fillColor("#0B1F4D").text(`Page ${item.pageNumber} — ${item.finalStatus ?? "PENDING"}`);
-    doc.fontSize(9).fillColor("#334155");
-    doc.text(`Holder: ${item.holderName ?? "Unknown"}  Certificate: ${item.certificateNumber ?? "Unknown"}`);
-    doc.text(`Issuer: ${item.issuerName ?? "Unknown"}  OCR confidence: ${item.ocrConfidence ?? "N/A"}`);
-    doc.text(`Database: ${item.databaseResult ?? "Not checked"}  Blockchain: ${item.blockchainResult ?? "Not checked"}`);
-    doc.text(`Reason: ${item.reason ?? item.error ?? "No result available."}`, { width: 495 });
-  }
-  doc.end();
-  return finished;
 }

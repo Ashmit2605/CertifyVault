@@ -226,6 +226,11 @@ export interface OcrAnalysisResponse {
       bbox: number[][];
       confidence: number;
       source: "text_layer" | "ocr";
+      font_name?: string | null;
+      font_size?: number | null;
+      font_weight?: "normal" | "bold" | null;
+      font_style?: "normal" | "italic" | null;
+      font_color?: string | null;
     }>;
     warnings: string[];
   }>;
