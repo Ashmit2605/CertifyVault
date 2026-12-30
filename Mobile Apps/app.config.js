@@ -25,6 +25,22 @@ const allowCleartextTraffic =
 
 module.exports = ({ config }) => ({
   ...config,
+  ios: {
+    ...(config.ios ?? {}),
+    infoPlist: {
+      ...(config.ios?.infoPlist ?? {}),
+      ...(allowCleartextTraffic
+        ? {
+            NSAppTransportSecurity: {
+              ...(config.ios?.infoPlist?.NSAppTransportSecurity ?? {}),
+              NSAllowsLocalNetworking: true,
+            },
+            NSLocalNetworkUsageDescription:
+              'Connect to the CertifyVault development API on your local network.',
+          }
+        : {}),
+    },
+  },
   plugins: [
     ...(config.plugins ?? []),
     ['expo-build-properties', { android: { usesCleartextTraffic: allowCleartextTraffic } }],
