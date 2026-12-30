@@ -16,14 +16,18 @@ import {
 } from "../services/verifier-reference.service.js";
 import {
   createBulkVerificationJob,
-  getBulkVerificationCsv,
   getBulkVerificationJobForClerk,
-  getBulkVerificationPdfReport,
   listBulkVerificationItems,
   listBulkVerificationJobs,
   retryBulkVerificationJob,
   BulkVerificationError,
 } from "../services/bulk-verification.service.js";
+import { generateBulkVerificationCsv } from "../services/bulk-verification-report-csv.service.js";
+import {
+  bulkReportFilename,
+  loadBulkVerificationReport,
+} from "../services/bulk-verification-report-data.service.js";
+import { generateBulkVerificationPdf } from "../services/bulk-verification-report-pdf.service.js";
 
 async function verify(
   certificateId: string,
@@ -402,7 +406,8 @@ export async function retryBulkVerification(
   }
 }
 
-export async function downloadBulkVerificationCsv(
+async function sendBulkVerificationReport(
+  format: "csv" | "pdf",
   req: Request,
   res: Response,
   next: NextFunction,
@@ -413,11 +418,23 @@ export async function downloadBulkVerificationCsv(
     return;
   }
   try {
-    const csv = await getBulkVerificationCsv(clerkUserId, Number(req.params.jobId));
+    const report = await loadBulkVerificationReport(clerkUserId, Number(req.params.jobId));
+    let body: string | Buffer;
+    try {
+      body = format === "pdf"
+        ? await generateBulkVerificationPdf(report)
+        : generateBulkVerificationCsv(report);
+    } catch (error) {
+      console.error(`Bulk verification ${format} report for job ${report.jobId} failed:`, error);
+      throw new BulkVerificationError(
+        `The ${format.toUpperCase()} report could not be generated. Please try again.`,
+        500,
+      );
+    }
     res.set("Cache-Control", "no-store")
-      .set("Content-Disposition", `attachment; filename="bulk-verification-${req.params.jobId}.csv"`)
-      .type("text/csv")
-      .send(csv);
+      .set("Content-Disposition", `attachment; filename="${bulkReportFilename(report, format)}"`)
+      .type(format === "pdf" ? "application/pdf" : "text/csv")
+      .send(body);
   } catch (error) {
     if (error instanceof BulkVerificationError) {
       res.status(error.statusCode).json({ success: false, message: error.message });
@@ -427,27 +444,18 @@ export async function downloadBulkVerificationCsv(
   }
 }
 
+export async function downloadBulkVerificationCsv(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  await sendBulkVerificationReport("csv", req, res, next);
+}
+
 export async function downloadBulkVerificationPdf(
   req: Request,
   res: Response,
   next: NextFunction,
 ) {
-  const clerkUserId = bulkClerkUserId(res);
-  if (!clerkUserId) {
-    res.status(401).json({ success: false, message: "Authentication required." });
-    return;
-  }
-  try {
-    const pdf = await getBulkVerificationPdfReport(clerkUserId, Number(req.params.jobId));
-    res.set("Cache-Control", "no-store")
-      .set("Content-Disposition", `attachment; filename="bulk-verification-${req.params.jobId}.pdf"`)
-      .type("application/pdf")
-      .send(pdf);
-  } catch (error) {
-    if (error instanceof BulkVerificationError) {
-      res.status(error.statusCode).json({ success: false, message: error.message });
-      return;
-    }
-    next(error);
-  }
+  await sendBulkVerificationReport("pdf", req, res, next);
 }

@@ -164,6 +164,11 @@ export interface TemplateOcrField {
   confidence: number;
   source: "text_layer" | "ocr";
   matchedAcademicField: string | null;
+  fontName: string | null;
+  fontSize: number | null;
+  fontWeight: "normal" | "bold" | null;
+  fontStyle: "normal" | "italic" | null;
+  fontColor: string | null;
 }
 
 export interface TemplateOcrPageSummary {

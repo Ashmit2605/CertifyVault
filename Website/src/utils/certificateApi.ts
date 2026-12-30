@@ -1027,10 +1027,13 @@ export async function downloadBulkVerificationReport(
   token: string,
   jobId: number,
   format: "csv" | "pdf",
-): Promise<Blob> {
+): Promise<{ blob: Blob; filename: string }> {
   const response = await fetch(`${apiBaseUrl}/verification/bulk/${jobId}/report.${format}`, {
     headers: { Authorization: `Bearer ${token}` },
   });
   if (!response.ok) await parseResponse(response);
-  return response.blob();
+  const filename =
+    /filename="([^"]+)"/.exec(response.headers.get("Content-Disposition") ?? "")?.[1] ??
+    `CertifyVault_Bulk_Verification_${format === "pdf" ? "Report" : "Data"}_Job_${jobId}_${new Date().toISOString().slice(0, 10)}.${format}`;
+  return { blob: await response.blob(), filename };
 }

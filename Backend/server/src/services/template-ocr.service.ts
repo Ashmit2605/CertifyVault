@@ -27,6 +27,11 @@ export interface TemplateOcrField {
   confidence: number;
   source: "text_layer" | "ocr";
   matchedAcademicField: string | null;
+  fontName: string | null;
+  fontSize: number | null;
+  fontWeight: "normal" | "bold" | null;
+  fontStyle: "normal" | "italic" | null;
+  fontColor: string | null;
 }
 
 export interface TemplateOcrPageSummary {
@@ -209,6 +214,11 @@ export function mapOcrResultToTemplateFields(
         confidence: Number.isFinite(block.confidence) ? block.confidence : 0,
         source: block.source === "text_layer" ? "text_layer" : "ocr",
         matchedAcademicField: matchedKey,
+        fontName: typeof block.font_name === "string" ? block.font_name : null,
+        fontSize: typeof block.font_size === "number" && Number.isFinite(block.font_size) ? block.font_size : null,
+        fontWeight: block.font_weight === "bold" ? "bold" : block.source === "text_layer" ? "normal" : null,
+        fontStyle: block.font_style === "italic" ? "italic" : block.source === "text_layer" ? "normal" : null,
+        fontColor: typeof block.font_color === "string" ? block.font_color : null,
       });
     }
 
